@@ -206,6 +206,24 @@ impl AppHooks {
         }
     }
 
+    /// A saved task's run ended: the slot of `after_task` (question 160;
+    /// reserved by lane P6). It sends nothing yet: lane HK sends a
+    /// `hook/after` with [`diroxide_plugins::hooks::HookTask`] to each
+    /// plugin whose hook wakes for `after_task`. Lane KA's run calls it
+    /// through `Runtime::task_ran`.
+    #[allow(dead_code, reason = "lane KA's run calls it (lane P6)")]
+    pub(crate) fn task_ran(&self, run: &diroxide_ops::tasks::TaskRun) {
+        let _ = run;
+    }
+
+    /// A watched folder changed: the slot of `folder_changed` (reserved
+    /// by lane P6). It sends nothing yet: lane HK sends it at most once a
+    /// folder an interval, debounced as the navigation events are. The
+    /// panels' watchers call it from their own thread.
+    pub(crate) fn folder_changed(&self, place: &Place, event: &diroxide_vfs::WatchEvent) {
+        let _ = (place, event);
+    }
+
     /// Tells each plugin whose hook wakes for a navigation event, once.
     fn notify(&self, event: &NavEvent) {
         let (place, after) = match event {
@@ -219,6 +237,7 @@ impl AppHooks {
                     place: Some(place.to_string()),
                     selection_count: None,
                     cursor: None,
+                    task: None,
                 },
             ),
             NavEvent::Select {
@@ -235,6 +254,7 @@ impl AppHooks {
                     place: Some(place.to_string()),
                     selection_count: Some(*count),
                     cursor: cursor.clone(),
+                    task: None,
                 },
             ),
         };
@@ -328,6 +348,7 @@ impl HookRunner for AppHooks {
             place: None,
             selection_count: None,
             cursor: None,
+            task: None,
         };
         for plugin in self.plugins() {
             let wakes_here = plugin.hooks.iter().any(|spec| {

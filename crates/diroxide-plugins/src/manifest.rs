@@ -502,6 +502,9 @@ pub const HOOK_EVENTS: &[&str] = &[
     "enter_folder",
     "select",
     "folder_changed",
+    // A saved task ran (alpha 6, question 160; reserved by lane P6,
+    // sent by lane HK): a notice with the run's report, never a veto.
+    "after_task",
 ];
 
 /// What a `before_*` hook's silence means.

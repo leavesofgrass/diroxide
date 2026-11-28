@@ -100,6 +100,28 @@ pub struct HookAfter {
     /// The entry under the cursor, for `select`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<String>,
+    /// The run's report, for `after_task` (alpha 6; reserved by lane P6,
+    /// sent by lane HK). Left out of every other event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<HookTask>,
+}
+
+/// What `after_task` says of a saved task's run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HookTask {
+    /// The task's name, its file's stem: `photos-to-nas`.
+    pub name: String,
+    /// Steps done.
+    pub done: u64,
+    /// Steps that failed.
+    pub failed: u64,
+    /// Whether nobody was there to answer (`diro task run --unattended`).
+    #[serde(default)]
+    pub unattended: bool,
+    /// Why an unattended run stopped before any change, in words, when it
+    /// did: "Stopped: Photos to nas needs an answer".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<String>,
 }
 
 /// What the engine does after a `before_*` hook.
@@ -300,6 +322,21 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(after.selection_count, Some(2));
+        assert_eq!(after.task, None);
+        // after_task's shape (alpha 6, lane P6): the run's report, and no
+        // task key on any other event.
+        let ran: HookAfter = serde_json::from_value(json!({
+            "event": "after_task",
+            "task": {"name": "photos-to-nas", "done": 2, "failed": 0, "unattended": true}
+        }))
+        .unwrap();
+        let task = ran.task.as_ref().unwrap();
+        assert_eq!(task.name, "photos-to-nas");
+        assert_eq!((task.done, task.failed), (2, 0));
+        assert_eq!(task.stopped, None);
+        assert!(task.unattended);
+        assert!(!serde_json::to_string(&after).unwrap().contains("task"));
+        assert!(crate::manifest::HOOK_EVENTS.contains(&"after_task"));
     }
 
     /// Through the host: the hook's answer, attributed, decides the job.
@@ -345,6 +382,7 @@ mod tests {
             place: None,
             selection_count: None,
             cursor: None,
+            task: None,
         };
         host.hook_after("line-counter", &after).unwrap();
         host.shutdown_all(QUIT_BUDGET);

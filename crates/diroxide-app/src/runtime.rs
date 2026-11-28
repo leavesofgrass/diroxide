@@ -2403,7 +2403,11 @@ impl Runtime {
         };
         let shared = Arc::clone(&self.shared);
         let watched = place.clone();
+        // The slot of the `folder_changed` hook (alpha 6, reserved by lane
+        // P6): it sends nothing until lane HK fills it.
+        let hooks = Arc::clone(&self.hooks);
         let sink = Box::new(move |event| {
+            hooks.folder_changed(&watched, &event);
             shared.send(AppEvent::Watched {
                 side,
                 place: watched.clone(),
