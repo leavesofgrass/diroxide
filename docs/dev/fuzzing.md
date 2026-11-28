@@ -20,7 +20,7 @@ In `fuzz/`:
 - `archive_7z`: 7z reading, with the coders' pre-scan and passwords.
 - `archive_roundtrip`: diroxide's archive writers against its readers.
 - `archive_slt`: the 7z tool backend's listing parser. The input is a `7z l -slt` listing, as 7-Zip prints it or as a hostile member name might twist it, parsed and indexed under the strict limits. Nothing may panic, every record must point at an item that exists, and no indexed path may climb out. The body is `diroxide_archive::fuzzing::slt`. It has no seeds folder: its samples are `SLT_SAMPLES` in `crates/diroxide-archive/src/fuzzing.rs`, replayed by the crate's tests. Its own comment asks for `-max_len=262144`.
-- `highlight_hang`: the highlighter, which must never hang; the first byte picks the language.
+- `highlight_hang`: the highlighter, which must never hang; the first byte picks the language. It keeps the viewer's budget with lines of at most 64 bytes.
 - `preview_image_header`: the picture words' header readers, with small limits; a header that reads must give words, and the bytes taken from the file must stay within the limit. The limit counts bytes taken, not the position reached: [What the nightly run found](#what-the-nightly-run-found) says why.
 - `preview_container`: the previews' read path for zip-based documents, through its member checks and its nesting cut, with small caps.
 - `component_manifest`: the optional components list, `components.toml`.
@@ -89,7 +89,7 @@ The SFTP target runs the same way from its own folder:
 cargo +nightly fuzz run --fuzz-dir plugins/diro-sftp/fuzz sftp_packet plugins/diro-sftp/fuzz/corpus/sftp_packet fixtures/sftp/seeds/sftp_packet -- -max_total_time=60
 ```
 
-`cargo +nightly fuzz list --fuzz-dir fuzz` lists the targets. Some take limits, written in the comment at the top of each target and used by the nightly run as well: `archive_zip`, `archive_7z` and `archive_roundtrip` take `-max_len=1048576`; `archive_stream`, `archive_xz` and `archive_slt` take `-max_len=262144`; `preview_image_header` and `preview_container` take `-max_len=1048576`; `highlight_hang` takes `-timeout=2`, the viewer's deadline.
+`cargo +nightly fuzz list --fuzz-dir fuzz` lists the targets. Some take limits, written in the comment at the top of each target and used by the nightly run as well: `archive_zip`, `archive_7z` and `archive_roundtrip` take `-max_len=1048576`; `archive_stream`, `archive_xz` and `archive_slt` take `-max_len=262144`; `preview_image_header` and `preview_container` take `-max_len=1048576`; `highlight_hang` takes `-timeout=2` ([The highlighter's timeouts](#the-highlighters-timeouts) says what a timeout there means).
 
 The disk and git targets run the same way from their plugin's folder, and each plugin's own tests replay them. The git targets' seeds are in `plugins/diro-git/fixtures/seeds/TARGET`:
 
@@ -144,6 +144,30 @@ The first nights failed five targets, from four causes. Each was fixed, and each
 - A tar whose first member was named like another format's start was taken for that format (`archive_roundtrip`). A plain tar written with a first member named `hsqs/` or `KDMVw/` began with those bytes, so the sniffer took it for a squashfs or a VMDK, and the reader refused what the writer had made. The sniffer now looks first for a tar header whose checksum holds, and only then for the start magics.
 
 One possible overflow was judged unreachable and left alone: the sums of the ISO reader's extents, which are 32-bit numbers.
+
+### The highlighter's timeouts
+
+From November 16, 2026, `highlight_hang` timed out on most nights. The failing input was not downloaded; the cause was found by building inputs and measuring them. Two causes, neither a loop that never ends:
+
+- One line's parse grows faster than its length and cannot be stopped partway. syntect compiles and runs a grammar's backreference patterns again at every token of a line, each up to the regex engine's backtracking limit. The target gave the grammar every line whole, with no deadline.
+- A grammar's first use compiles its patterns inside one line's parse. A Markdown fence that names a language loads that language's grammar, even one off the nine-language allow-list.
+
+The fix keeps the budget inside the highlighter, whoever calls it. The deadline and the cancel are checked before every line. The grammar is given no line over 500 bytes or 500 characters, whatever the `highlight_max_line_chars` setting says; a longer line stays plain and is still shown and read whole. A fence naming a language off the allow-list reaches the grammar without its name, as a plain code block. The nine grammars are loaded and warmed on the worker before a file's deadline starts. The tests prove the budget by counting the work given to the grammar, never by a clock.
+
+Under the sanitizer and coverage the highlighter runs about a hundred times slower than a release build: 100 backticks on one line took 1.3 to 1.5 seconds. So the target keeps the product's budget on the product's code path with one value changed, lines of at most 64 bytes, and warms the syntax set in libFuzzer's init. A timeout there now means growth, not the sanitizer's slowdown. The workflow's 2 seconds stay.
+
+The worst line built at each length, measured on Saturday, November 28, 2026, in a release build on Windows, the second of two runs so the grammar was warm, while other agents' builds ran on the same machine:
+
+| Line length | Worst time | Worst line |
+| --- | --- | --- |
+| 250 bytes | 0.06 seconds | Markdown, a line of double backticks |
+| 400 bytes | 0.11 seconds | Markdown, a line of double backticks |
+| 500 bytes | 0.25 seconds | Markdown, a line of double tildes |
+| 750 bytes | 0.47 seconds | Markdown, a line of tildes |
+| 1,000 bytes | 0.87 seconds | Markdown, a line of tildes |
+| 2,000 bytes | 3.3 seconds | Markdown, a line of backticks, an earlier run |
+
+The ceiling is the largest round length whose worst line takes at most a quarter of the default 2-second deadline. 750 bytes passed by 6 percent while repeated runs varied by 30 to 50 percent, so the ceiling is 500. A Markdown file whose fences named twelve languages took 2.4 seconds on first use and 84 ms after, before the fence rule. The probes that made these numbers are ignored tests in `crates/diroxide-preview/src/highlight/tests.rs`, run with `cargo test -p diroxide-preview --release --lib fz6_probe -- --ignored --nocapture`. The seeds `hang-seed-*.txt` in `fixtures/viewer/code` start the fuzzer from these inputs; their first byte picks the language.
 
 ## By day
 
