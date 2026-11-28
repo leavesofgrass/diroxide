@@ -29,9 +29,10 @@ thiserror.workspace = true
 # The conversion recipes' TOML: the embedded conversions.toml and the
 # recipes a plugin or the owner's file gives (alpha 4, lane CL).
 toml.workspace = true
-# The rename rules' Unicode forms (alpha 6's contract step, plan question
-# 152).
+# The rename rules' Unicode forms and their ASCII transliteration (alpha
+# 6's contract step, plan question 152).
 unicode-normalization.workspace = true
+deunicode.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

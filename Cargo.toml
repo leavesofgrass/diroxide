@@ -242,6 +242,9 @@ exacl = "0.13.0"
 # in the tree through carta's readers and lopdf's stringprep;
 # (MIT OR Apache-2.0) AND Unicode-3.0.
 unicode-normalization = "0.1.26"
+# Their transliteration to plain ASCII (question 152): new to the tree,
+# pure Rust, no dependencies; BSD-3-Clause.
+deunicode = "1.6.2"
 # Terminal and window.
 ratatui = "0.30.2"
 crossterm = "0.29.0"
