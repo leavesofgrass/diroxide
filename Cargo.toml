@@ -247,7 +247,11 @@ unicode-normalization = "0.1.26"
 deunicode = "1.6.2"
 # Terminal and window.
 ratatui = "0.30.2"
-crossterm = "0.29.0"
+# `use-dev-tty` (alpha 6's contract step, plan question 156): on macOS
+# crossterm reads keys from /dev/tty, so `diro -` has keys while its
+# standard input is a pipe. It brings filedescriptor (MIT), already in
+# the lock, and rustix's `process` feature, already on.
+crossterm = { version = "0.29.0", features = ["use-dev-tty"] }
 # Gives the terminal back on a terminate signal or Ctrl+Break (W1d-2's
 # contract request 1); pure Rust.
 ctrlc = { version = "3.5.2", features = ["termination"] }
