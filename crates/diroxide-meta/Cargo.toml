@@ -16,6 +16,9 @@ publish.workspace = true
 [dependencies]
 diroxide-core.workspace = true
 diroxide-vfs.workspace = true
+# The job engine, so the metadata crate implements the rename rules'
+# FieldLookup (alpha 6's contract step, lane P6's request for RT).
+diroxide-ops.workspace = true
 thiserror.workspace = true
 # The readers and engines the metadata lane builds here (commits 45 to
 # 50), declared now so the lock and the native gate hold them: audio

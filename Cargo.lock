@@ -1801,6 +1801,7 @@ dependencies = [
  "blake3",
  "crc32fast",
  "diroxide-core",
+ "diroxide-ops",
  "diroxide-vfs",
  "img-parts",
  "lofty",
