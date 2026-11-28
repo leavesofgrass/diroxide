@@ -88,15 +88,17 @@ globset = "0.4.18"
 grep-regex = "0.1.14"
 grep-searcher = "0.1.17"
 # Archives (research/archives.md section 15 F; plan question 6 closed by
-# answer 26). zip 9.0.1 exactly, as decided (9.0.4 exists, but it moved
-# to lzma-rust2 0.22; a bump is the orchestrator's, with sevenz-rust2).
-# lzma-rust2 on the 0.21 line that zip 9.0.1 and sevenz-rust2 0.23 share,
-# so one copy is compiled (`cargo tree -d` shows one); `optimization` on
+# answer 26). zip 9.0.5 exactly since alpha 6's contract step (O2, the
+# orchestrator's ruling): 9.0.1 was pinned so zip and sevenz-rust2 share
+# one lzma-rust2, but RUSTSEC-2026-0548 (ZipStreamReader trusts the local
+# headers' names) is fixed only from 9.0.5, which takes lzma-rust2 0.22.
+# So two copies compile now: 0.22 for zip, and the 0.21 line below for
+# sevenz-rust2 0.23, until sevenz-rust2 moves too. `optimization` on
 # (owner question 5's default, hand-written `unsafe` inside the crate).
 # liblzma has left the main workspace under the plugin boundary; there is
 # no `xz-c` feature. Since the alpha.2 contract step (P2) the archive
 # crate depends on these, so the license and native gates read them.
-zip = { version = "=9.0.1", default-features = false, features = ["deflate-flate2-zlib-rs", "bzip2", "aes-crypto", "lzma", "xz", "ppmd", "deflate64"] }
+zip = { version = "=9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs", "bzip2", "aes-crypto", "lzma", "xz", "ppmd", "deflate64"] }
 lzma-rust2 = { version = "0.21.0", default-features = false, features = ["std", "encoder", "xz", "optimization"] }
 sevenz-rust2 = { version = "=0.23.0", default-features = false, features = ["compress", "aes256", "bzip2", "ppmd", "util"] }
 tar = { version = "0.4.46", default-features = false }
@@ -235,9 +237,21 @@ roxmltree = "0.21.2"
 oem_cp = "2.1.2"
 # macOS access lists, read only, through the system's own library (MIT).
 exacl = "0.13.0"
+# Alpha 6's contract step (O2, spike S7, plan question 152): the rename
+# rules' Unicode forms (NFC, NFD, NFKC, NFKD), for the job engine. Already
+# in the tree through carta's readers and lopdf's stringprep;
+# (MIT OR Apache-2.0) AND Unicode-3.0.
+unicode-normalization = "0.1.26"
+# Their transliteration to plain ASCII (question 152): new to the tree,
+# pure Rust, no dependencies; BSD-3-Clause.
+deunicode = "1.6.2"
 # Terminal and window.
 ratatui = "0.30.2"
-crossterm = "0.29.0"
+# `use-dev-tty` (alpha 6's contract step, plan question 156): on macOS
+# crossterm reads keys from /dev/tty, so `diro -` has keys while its
+# standard input is a pipe. It brings filedescriptor (MIT), already in
+# the lock, and rustix's `process` feature, already on.
+crossterm = { version = "0.29.0", features = ["use-dev-tty"] }
 # Gives the terminal back on a terminate signal or Ctrl+Break (W1d-2's
 # contract request 1); pure Rust.
 ctrlc = { version = "3.5.2", features = ["termination"] }
