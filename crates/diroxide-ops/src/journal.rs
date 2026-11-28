@@ -200,6 +200,49 @@ impl Journal {
         self.folder.join(format!("job-{:020}.jsonl", job.get()))
     }
 
+    /// Claims the next free job id for a process that numbers its jobs
+    /// on its own, such as the command line, so two processes can never
+    /// share a journal file (alpha 6, ruling R8). The id is above `after`
+    /// and above every journal in the folder; its file is made with
+    /// `create_new`, so a name another process took first is passed over,
+    /// never opened. The claimed file is empty until the job's
+    /// [`Journal::start`] writes its header into it; an empty journal is
+    /// read as nothing, and never pruned.
+    ///
+    /// Lane CL calls it for every command-line job. The app keeps naming
+    /// its journals by its own job ids.
+    pub fn claim_next_id(&self, after: JobId) -> io::Result<JobId> {
+        /// Names tried past the highest seen before giving up in words.
+        const TRIES: u64 = 10_000;
+        fs::create_dir_all(&self.folder)?;
+        let highest = fs::read_dir(&self.folder)?
+            .filter_map(|item| item.ok())
+            .filter_map(|item| {
+                let name = item.file_name();
+                let name = name.to_str()?;
+                name.strip_prefix("job-")?
+                    .strip_suffix(".jsonl")?
+                    .parse::<u64>()
+                    .ok()
+            })
+            .max()
+            .unwrap_or(0);
+        let first = highest.max(after.get()).saturating_add(1);
+        for raw in first..first.saturating_add(TRIES) {
+            let job = JobId::new(raw);
+            match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(self.path_of(job))
+            {
+                Ok(_) => return Ok(job),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(io::Error::other("No free journal name: 10,000 were taken."))
+    }
+
     /// Starts a job's journal: the header, durable before the first step.
     pub(crate) fn start(
         &self,
@@ -355,5 +398,60 @@ impl Journal {
                 let _ = fs::remove_file(&path);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod claim_tests {
+    use super::*;
+
+    /// Ruling R8: a claimed id is above every journal and every earlier
+    /// claim, a header alpha 5 wrote still reads beside it, and the job
+    /// started on a claimed id writes into its own file.
+    #[test]
+    fn a_claimed_id_is_never_shared_and_alpha_5_headers_still_read() {
+        let root = tempfile::tempdir().unwrap();
+        let journal = Journal::new(root.path());
+        fs::create_dir_all(journal.folder()).unwrap();
+        // A finished journal as alpha 5 wrote it, job 7, a hot folder's.
+        let old = concat!(
+            r#"{"journal":1,"job":7,"kind":"trash","origin":{"hot-folder":"scans"},"steps":1}"#,
+            "\n",
+            r#"{"step":0,"outcome":"done","moves":[],"trashed":[],"created":[]}"#,
+            "\n",
+            r#"{"end":"finished","left":[]}"#,
+            "\n",
+        );
+        fs::write(journal.path_of(JobId::new(7)), old).unwrap();
+
+        let first = journal.claim_next_id(JobId::new(1)).unwrap();
+        assert_eq!(first, JobId::new(8));
+        let second = journal.claim_next_id(JobId::new(1)).unwrap();
+        assert_eq!(second, JobId::new(9));
+        assert_eq!(
+            journal.claim_next_id(JobId::new(40)).unwrap(),
+            JobId::new(41)
+        );
+        // Empty claims read as nothing; the old journal reads whole.
+        let records = journal.records();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].origin, JobOrigin::HotFolder("scans".to_owned()));
+        assert!(journal.interrupted().is_empty());
+
+        let mut writer = journal
+            .start(
+                second,
+                JobKind::Copy,
+                &JobOrigin::Task("photos-to-nas".to_owned()),
+                0,
+            )
+            .unwrap();
+        writer.end("finished", &[]).unwrap();
+        let records = journal.records();
+        assert_eq!(records.len(), 2);
+        assert_eq!(
+            records[1].origin,
+            JobOrigin::Task("photos-to-nas".to_owned())
+        );
     }
 }
