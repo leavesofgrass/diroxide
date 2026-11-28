@@ -86,6 +86,13 @@ mod duplicates;
 mod lists;
 mod renaming;
 mod syncing;
+// Reserved for alpha 6's app lanes by the contract step (lane P6): saved
+// tasks and Save as script (KA), the folder tree (TA), the
+// extended-attribute editor (XA), tags and labels as text (GA).
+mod extended;
+mod tags;
+mod tasks;
+mod tree;
 
 pub(crate) use space::{question_lines, room_words};
 
@@ -1810,6 +1817,11 @@ impl Runtime {
             Request::Sync(ask) => self.sync_request(*ask),
             Request::Duplicates(ask) => self.dups_request(*ask),
             Request::Lists(ask) => self.lists_request(*ask),
+            // Reserved for alpha 6's app lanes (lane P6).
+            Request::Tasks(ask) => self.tasks_request(*ask),
+            Request::Tree(ask) => self.tree_request(*ask),
+            Request::Extended(ask) => self.extended_request(*ask),
+            Request::Tags(ask) => self.tags_request(*ask),
             Request::SaveTabSets(sets) => {
                 if let Some(paths) = &self.paths
                     && let Err(error) = crate::tabs::save(paths, &sets)

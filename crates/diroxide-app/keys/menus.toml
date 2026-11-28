@@ -112,6 +112,15 @@ command = "file.save-as-collection"
 [[menu.item]]
 command = "file.collect"
 
+# Reserved for alpha 6's app lanes (lane P6): Extended attributes (XA)
+# and Edit tags (GA). No access keys yet.
+[[menu.item]]
+command = "file.extended"
+
+[[menu.item]]
+command = "file.edit-tags"
+when = "writable"
+
 [[menu.item]]
 command = "file.duplicate"
 access = "u"
@@ -355,6 +364,10 @@ access = "6"
 command = "label.favorite-7"
 access = "7"
 
+# Reserved for alpha 6's lane GA (lane P6): Edit labels as text.
+[[menu.item]]
+command = "label.edit-as-text"
+
 [[menu]]
 id = "view"
 title = "View"
@@ -461,6 +474,10 @@ access = "a"
 # Reserved for alpha 5's lane LA (lane P5): the flat view.
 [[menu.item]]
 command = "view.flat"
+
+# Reserved for alpha 6's lane TA (lane P6): the folder tree.
+[[menu.item]]
+command = "view.tree"
 
 # Tabs (alpha 5, lane TB): the tab list, and every tab command in the
 # Tabs submenu, the terminal's way to them.
@@ -1135,6 +1152,17 @@ access = "y"
 [[menu.item]]
 command = "dups.find"
 access = "u"
+
+# Reserved for alpha 6's lane KA (lane P6): Tasks, Save as task and Save
+# as script. No access keys yet.
+[[menu.item]]
+command = "app.tasks"
+
+[[menu.item]]
+command = "tasks.save"
+
+[[menu.item]]
+command = "script.save"
 
 [[menu]]
 id = "keys"

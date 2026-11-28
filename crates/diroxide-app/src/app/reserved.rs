@@ -1,20 +1,26 @@
-//! The commands reserved for alpha 5's app lanes by the pre-wiring step
-//! (lane P5), and the one line their stubs said until a lane filled them.
+//! The commands reserved for the app lanes by each alpha's contract step,
+//! and the one line their stubs say until a lane fills them.
 //!
-//! Each lane's dispatch (`renaming.rs`, `syncing.rs`, `duplicates.rs`,
-//! `collections.rs`) routes its ids to functions in its own files. Each
-//! such function started as a stub that said "Not built yet: NAME." with
-//! the command's catalog name. Every lane has filled its arms, so the
-//! stub is gone, and a test holds that no reserved command says the
-//! line again.
+//! Alpha 5's (lane P5): each lane's dispatch (`renaming.rs`, `syncing.rs`,
+//! `duplicates.rs`, `collections.rs`) routes its ids to functions in its
+//! own files; every lane has filled its arms, and a test that is on holds
+//! that none says the line again.
+//!
+//! Alpha 6's (lane P6): the dispatches of `app/tasks.rs` and
+//! `app/scripts.rs` (KA), `app/tree.rs` (TA), `app/extended.rs` (XA),
+//! `app/tags.rs` (GA) and two functions of `app/duplicates.rs` (FA) route
+//! their ids to functions that start as [`App::not_built`], which says
+//! "Not built yet: NAME." with the command's catalog name. The test that
+//! none of them still says it is ignored until the close of the wave
+//! (commit 108), when the orchestrator turns it on.
 
-use diroxide_core::CommandId;
+use diroxide_core::{CommandId, Message};
 
-use crate::commands::ids;
+use super::{App, Effect};
+use crate::commands::{self, ids};
 
-/// The start of the line a reserved command said until its lane filled it.
-#[cfg(test)]
-const NOT_BUILT: &str = "Not built yet: ";
+/// The start of the line a reserved command says until its lane fills it.
+pub(super) const NOT_BUILT: &str = "Not built yet: ";
 
 /// Every reserved command, with the lane that fills it: the tests walk it.
 #[cfg_attr(not(test), allow(dead_code, reason = "read by the tests"))]
@@ -44,6 +50,53 @@ pub(super) const RESERVED: [(CommandId, &str); 24] = [
     (ids::COLLECTION_REMOVE_MISSING, "LA"),
     (ids::RECENT_CLEAR, "LA"),
 ];
+
+/// Alpha 6's reserved commands with no default key, with the lane that
+/// fills each (lane P6): a second list, so turning its not-built test off
+/// keeps alpha 5's guard on (should-fix finding 5).
+#[cfg_attr(not(test), allow(dead_code, reason = "read by the tests"))]
+pub(super) const RESERVED_ALPHA6: [(CommandId, &str); 18] = [
+    (ids::TASKS_LIST, "KA"),
+    (ids::TASKS_SAVE, "KA"),
+    (ids::TASKS_NEW, "KA"),
+    (ids::TASKS_EDIT, "KA"),
+    (ids::TASKS_RUN, "KA"),
+    (ids::TASKS_DRY_RUN, "KA"),
+    (ids::TASKS_RUNS, "KA"),
+    (ids::TASKS_SCHEDULE, "KA"),
+    (ids::SCRIPT_SAVE, "KA"),
+    (ids::TREE_FOCUS, "TA"),
+    (ids::FILE_EXTENDED, "XA"),
+    (ids::EXTENDED_ADD, "XA"),
+    (ids::EXTENDED_EDIT, "XA"),
+    (ids::EXTENDED_REMOVE, "XA"),
+    (ids::EDIT_TAGS, "GA"),
+    (ids::LABELS_AS_TEXT, "GA"),
+    (ids::DUPS_LINK, "FA"),
+    (ids::DUPS_DELETE_FOR_GOOD, "FA"),
+];
+
+/// Alpha 6's reserved commands that have a default key, all lane TA's:
+/// view.tree and the tree's own layer. Kept out of [`RESERVED_ALPHA6`],
+/// whose test holds that a reserved command has no key (ruling R4).
+#[cfg_attr(not(test), allow(dead_code, reason = "read by the tests"))]
+pub(super) const RESERVED_KEYED: [(CommandId, &str); 6] = [
+    (ids::VIEW_TREE, "TA"),
+    (ids::TREE_EXPAND, "TA"),
+    (ids::TREE_COLLAPSE, "TA"),
+    (ids::TREE_SHOW_IN_PANEL, "TA"),
+    (ids::TREE_COPY_INTO, "TA"),
+    (ids::TREE_MOVE_INTO, "TA"),
+];
+
+impl App {
+    /// What a reserved command says until its lane fills it: "Not built
+    /// yet: Edit tags." with the command's catalog name.
+    pub(super) fn not_built(&mut self, id: &CommandId) -> Vec<Effect> {
+        let name = commands::name_of(id);
+        vec![self.say(Message::info(format!("{NOT_BUILT}{name}.")))]
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -204,6 +257,59 @@ mod tests {
         let (mut app, mut runtime) = started();
         let left: Vec<String> = RESERVED
             .iter()
+            .filter(|(id, _)| {
+                said(&mut app, &mut runtime, id)
+                    .iter()
+                    .any(|line| line.starts_with(NOT_BUILT))
+            })
+            .map(|(id, lane)| format!("{id} ({lane})"))
+            .collect();
+        assert!(left.is_empty(), "not built yet: {left:?}");
+    }
+
+    /// Alpha 6's reserved commands (lane P6): each keyless one is in the
+    /// catalog with no key, each keyed one with its key, every one
+    /// answers, and a stub's line names the command within 40 cells:
+    /// every name is 24 cells or fewer (should-fix finding 4).
+    #[test]
+    fn every_alpha_6_reserved_command_is_in_the_catalog_and_answers() {
+        let (mut app, mut runtime) = started();
+        let (keyless, keyed) = (RESERVED_ALPHA6, RESERVED_KEYED);
+        let walked = keyless.iter().map(|entry| (entry, false));
+        let walked = walked.chain(keyed.iter().map(|entry| (entry, true)));
+        let mut longest = 0;
+        for ((id, lane), has_key) in walked {
+            let info = commands::info(id).unwrap_or_else(|| panic!("{id} ({lane}) not in CATALOG"));
+            assert_eq!(
+                !(info.terminal.is_empty() && info.gui.is_empty()),
+                has_key,
+                "{id}: a key where none was meant, or none where one was"
+            );
+            assert!(info.name.chars().count() <= 24, "{}", info.name);
+            let said = said(&mut app, &mut runtime, id);
+            assert!(!said.is_empty(), "{id} ({lane}) said nothing");
+            for line in &said {
+                if line.starts_with(NOT_BUILT) {
+                    assert_eq!(*line, format!("{NOT_BUILT}{}.", info.name));
+                    assert!(line.chars().count() <= 40, "{line}: over 40 cells");
+                    longest = longest.max(line.chars().count());
+                }
+            }
+        }
+        // "Not built yet: Delete copies for good." is the longest, 38.
+        assert!(longest <= 40);
+    }
+
+    /// Ignored until the close of alpha 6's wave (commit 108): every lane
+    /// has filled its arms.
+    #[test]
+    #[ignore = "alpha 6's lanes fill the arms; turned on at the wave's close"]
+    fn no_alpha_6_reserved_command_is_left_unbuilt() {
+        let (mut app, mut runtime) = started();
+        let (keyless, keyed) = (RESERVED_ALPHA6, RESERVED_KEYED);
+        let left: Vec<String> = keyless
+            .iter()
+            .chain(keyed.iter())
             .filter(|(id, _)| {
                 said(&mut app, &mut runtime, id)
                     .iter()

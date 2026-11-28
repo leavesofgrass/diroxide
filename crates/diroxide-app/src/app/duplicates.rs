@@ -107,9 +107,17 @@ impl DupsWants {
 enum Do {
     Find,
     Keep,
+    // Alpha 6's two actions (lane FA; reserved by lane P6).
+    Link,
+    DeleteForGood,
 }
 
-const ROUTES: [(CommandId, Do); 2] = [(ids::FIND_DUPLICATES, Do::Find), (ids::DUPS_KEEP, Do::Keep)];
+const ROUTES: [(CommandId, Do); 4] = [
+    (ids::FIND_DUPLICATES, Do::Find),
+    (ids::DUPS_KEEP, Do::Keep),
+    (ids::DUPS_LINK, Do::Link),
+    (ids::DUPS_DELETE_FOR_GOOD, Do::DeleteForGood),
+];
 
 fn route(id: &CommandId) -> Option<Do> {
     ROUTES
@@ -159,7 +167,22 @@ impl App {
         Some(match action {
             Do::Find => self.find_duplicates(command),
             Do::Keep => self.keep_copies(command),
+            Do::Link => self.link_duplicates(command),
+            Do::DeleteForGood => self.delete_duplicates_for_good(command),
         })
+    }
+
+    /// Link duplicates: the marked copies replaced with links to the ones
+    /// kept, after a byte-for-byte reread (alpha 6, lane FA; reserved by
+    /// lane P6, ruling R12).
+    fn link_duplicates(&mut self, command: &Command) -> Vec<Effect> {
+        self.not_built(&command.id)
+    }
+
+    /// Delete copies for good: the marked copies, behind the typed count
+    /// (alpha 6, lane FA; reserved by lane P6).
+    fn delete_duplicates_for_good(&mut self, command: &Command) -> Vec<Effect> {
+        self.not_built(&command.id)
     }
 
     /// Find duplicates: where to look, a list.

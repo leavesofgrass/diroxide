@@ -931,6 +931,42 @@ pub mod ids {
         TREE_COPY_INTO = "tree.copy-into";
         /// In the folder tree, moves the marked entries into it.
         TREE_MOVE_INTO = "tree.move-into";
+        /// Move the focus into the folder tree (lane TA).
+        TREE_FOCUS = "tree.focus";
+        /// List the saved tasks (lane KA).
+        TASKS_LIST = "app.tasks";
+        /// Save the open plan as a task.
+        TASKS_SAVE = "tasks.save";
+        /// Make a task from an empty form.
+        TASKS_NEW = "tasks.new";
+        /// Open the focused task's form.
+        TASKS_EDIT = "tasks.edit";
+        /// Run the focused task.
+        TASKS_RUN = "tasks.run";
+        /// List what the focused task would change.
+        TASKS_DRY_RUN = "tasks.dry-run";
+        /// List the focused task's runs.
+        TASKS_RUNS = "tasks.runs";
+        /// Show the focused task's schedule line.
+        TASKS_SCHEDULE = "tasks.schedule";
+        /// Save the open plan or the focused task as a script.
+        SCRIPT_SAVE = "script.save";
+        /// List the focused entry's extended attributes (lane XA).
+        FILE_EXTENDED = "file.extended";
+        /// Add an extended attribute.
+        EXTENDED_ADD = "extended.add";
+        /// Change the focused extended attribute's value.
+        EXTENDED_EDIT = "extended.edit";
+        /// Remove the focused extended attribute.
+        EXTENDED_REMOVE = "extended.remove";
+        /// Edit the tags of audio files (lane GA).
+        EDIT_TAGS = "file.edit-tags";
+        /// Edit the marked entries' labels as text.
+        LABELS_AS_TEXT = "label.edit-as-text";
+        /// Replace the marked duplicates with links (lane FA).
+        DUPS_LINK = "dups.link";
+        /// Delete the marked duplicates for good.
+        DUPS_DELETE_FOR_GOOD = "dups.delete-for-good";
     }
 }
 
@@ -956,7 +992,7 @@ const fn command(
 }
 
 /// Every built-in command, in the order the keyboard page lists them.
-pub static CATALOG: [CommandInfo; 335] = [
+pub static CATALOG: [CommandInfo; 353] = [
     command(
         ids::QUIT,
         "Quit",
@@ -3642,6 +3678,154 @@ pub static CATALOG: [CommandInfo; 335] = [
         ids::RECENT_CLEAR,
         "Clear recent files",
         "Forgets every recent file; no file is touched.",
+        List,
+        &[],
+        &[],
+    ),
+    // Reserved by the contract step (alpha 6, lane P6) for the app lanes
+    // of stages 3 to 5, none with a default key; each says "Not built
+    // yet: NAME." until its lane fills it. The folder tree's own
+    // commands, with their keys, are with the tree's layer above.
+    command(
+        ids::TREE_FOCUS,
+        "Go to the folder tree",
+        "Moves the focus into the folder tree, showing it first.",
+        Global,
+        &[],
+        &[],
+    ),
+    command(
+        ids::TASKS_LIST,
+        "Tasks",
+        "Lists the saved tasks, each with its kind and its places.",
+        Global,
+        &[],
+        &[],
+    ),
+    command(
+        ids::TASKS_SAVE,
+        "Save as task",
+        "Saves the open synchronize plan or batch rename as a task by a name.",
+        Global,
+        &[],
+        &[],
+    ),
+    command(
+        ids::TASKS_NEW,
+        "New task",
+        "In the Tasks list, makes a task from an empty form.",
+        List,
+        &[],
+        &[],
+    ),
+    command(
+        ids::TASKS_EDIT,
+        "Edit task",
+        "In the Tasks list, opens the focused task's form.",
+        List,
+        &[],
+        &[],
+    ),
+    command(
+        ids::TASKS_RUN,
+        "Run task",
+        "In the Tasks list, runs the focused task after its question.",
+        List,
+        &[],
+        &[],
+    ),
+    command(
+        ids::TASKS_DRY_RUN,
+        "Dry run task",
+        "In the Tasks list, lists what the focused task would change, and changes nothing.",
+        List,
+        &[],
+        &[],
+    ),
+    command(
+        ids::TASKS_RUNS,
+        "Task runs",
+        "In the Tasks list, lists the focused task's runs, newest first.",
+        List,
+        &[],
+        &[],
+    ),
+    command(
+        ids::TASKS_SCHEDULE,
+        "Schedule line",
+        "In the Tasks list, shows a line that runs the focused task on a schedule; nothing is registered.",
+        List,
+        &[],
+        &[],
+    ),
+    command(
+        ids::SCRIPT_SAVE,
+        "Save as script",
+        "Saves the open plan or the focused task as a script that changes nothing until it is started to run.",
+        Global,
+        &[],
+        &[],
+    ),
+    command(
+        ids::FILE_EXTENDED,
+        "Extended attributes",
+        "Lists the focused entry's extended attributes, or its streams on Windows.",
+        Panel,
+        &[],
+        &[],
+    ),
+    command(
+        ids::EXTENDED_ADD,
+        "Add attribute",
+        "In the extended attributes, adds an item by its name and value.",
+        List,
+        &[],
+        &[],
+    ),
+    command(
+        ids::EXTENDED_EDIT,
+        "Edit attribute value",
+        "In the extended attributes, changes the focused item's value.",
+        List,
+        &[],
+        &[],
+    ),
+    command(
+        ids::EXTENDED_REMOVE,
+        "Remove attribute",
+        "In the extended attributes, removes the focused item after a question.",
+        List,
+        &[],
+        &[],
+    ),
+    command(
+        ids::EDIT_TAGS,
+        "Edit tags",
+        "Edits the tags of the focused or marked audio files; the old files go to the trash.",
+        Panel,
+        &[],
+        &[],
+    ),
+    command(
+        ids::LABELS_AS_TEXT,
+        "Edit labels as text",
+        "Opens the marked entries' labels in your text editor, one line a file.",
+        Panel,
+        &[],
+        &[],
+    ),
+    command(
+        ids::DUPS_LINK,
+        "Link duplicates",
+        "In the duplicates, replaces the marked copies with links to the ones kept.",
+        List,
+        &[],
+        &[],
+    ),
+    command(
+        ids::DUPS_DELETE_FOR_GOOD,
+        "Delete copies for good",
+        "In the duplicates, deletes the marked copies for good, after you type their count.",
         List,
         &[],
         &[],
