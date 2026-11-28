@@ -237,6 +237,11 @@ roxmltree = "0.21.2"
 oem_cp = "2.1.2"
 # macOS access lists, read only, through the system's own library (MIT).
 exacl = "0.13.0"
+# Alpha 6's contract step (O2, spike S7, plan question 152): the rename
+# rules' Unicode forms (NFC, NFD, NFKC, NFKD), for the job engine. Already
+# in the tree through carta's readers and lopdf's stringprep;
+# (MIT OR Apache-2.0) AND Unicode-3.0.
+unicode-normalization = "0.1.26"
 # Terminal and window.
 ratatui = "0.30.2"
 crossterm = "0.29.0"
