@@ -17,20 +17,46 @@
 //!
 //! A missing `name` takes the file's. The job engine then checks each task
 //! in full (its folders, its words, loops between tasks:
-//! `diroxide_ops::hot`), and the app says those problems too. Nothing
-//! here writes a task file: the owner writes them.
+//! `diroxide_ops::hot`), and the app says those problems too.
+//!
+//! One writer, [`save_task`] (alpha 6, ruling R3), for Save as task and
+//! the task form: a plain file stem, never over a file that holds a
+//! different task, and through `toml_edit` one value at a time, as the
+//! settings are saved, so the owner's comments survive.
 
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::PathBuf;
 
+use toml_edit::DocumentMut;
+
 use crate::paths::Paths;
-use crate::store::{ConfigProblem, Loaded, ReadText, line_of, read_text};
+use crate::store::{
+    ConfigProblem, Loaded, ReadText, line_of, read_text, set_in_document, write_atomic,
+};
 use crate::tasks::TaskConfig;
 
-/// The keys a task file may hold at its top, and in each table.
-pub const TASK_KEYS: [&str; 10] = [
-    "name", "about", "kind", "recipe", "script", "plugin", "to", "trigger", "run", "say",
+/// The keys a task file may hold at its top, and in each table; the last
+/// eight are alpha 6's, for the one-plan kinds.
+pub const TASK_KEYS: [&str; 18] = [
+    "name",
+    "about",
+    "kind",
+    "recipe",
+    "script",
+    "plugin",
+    "to",
+    "trigger",
+    "run",
+    "say",
+    "places",
+    "here",
+    "there",
+    "mode",
+    "preset",
+    "rename",
+    "filter",
+    "on-question",
 ];
 /// The keys of `[trigger]`.
 pub const TRIGGER_KEYS: [&str; 6] = ["kind", "home", "match", "filter", "settle", "catch-up"];
@@ -226,6 +252,142 @@ pub fn load_tasks(paths: &Paths) -> Loaded<Vec<TaskFile>> {
     }
 }
 
+/// The task as a TOML table, its absent keys left out.
+fn table_of(task: &TaskConfig, stem: &str) -> Result<toml::Table, String> {
+    match toml::Value::try_from(task) {
+        Ok(toml::Value::Table(table)) => Ok(table),
+        Ok(_) => Err(format!("Task {stem} not saved: it is not a table.")),
+        Err(error) => Err(format!("Task {stem} not saved: {error}.")),
+    }
+}
+
+/// Every value that differs between two tables, by dotted key: a table
+/// is walked into, anything else is one value; `None` removes the key.
+fn changes_between(
+    before: &toml::Table,
+    after: &toml::Table,
+    prefix: &str,
+    out: &mut Vec<(String, Option<toml::Value>)>,
+) {
+    let dotted = |key: &str| {
+        if prefix.is_empty() {
+            key.to_owned()
+        } else {
+            format!("{prefix}.{key}")
+        }
+    };
+    for (key, value) in after {
+        match (before.get(key), value) {
+            (Some(toml::Value::Table(old)), toml::Value::Table(new)) => {
+                changes_between(old, new, &dotted(key), out);
+            }
+            (Some(old), new) if old == new => {}
+            (_, toml::Value::Table(new)) => {
+                changes_between(&toml::Table::new(), new, &dotted(key), out);
+            }
+            (_, new) => out.push((dotted(key), Some(new.clone()))),
+        }
+    }
+    for key in before.keys() {
+        if !after.contains_key(key) {
+            out.push((dotted(key), None));
+        }
+    }
+}
+
+/// Saves a task to `tasks/NAME.toml`, `NAME` the task's name, and gives
+/// the file's path (alpha 6, ruling R3). Every refusal is a sentence that
+/// names the task first, and nothing is written:
+///
+/// - a name that is not a plain stem (letters, digits, `-` and `_`);
+/// - with `was` as `None`, a new task: any file of that name, which
+///   holds another task ("Task photos-to-nas exists already; nothing was
+///   saved.");
+/// - with `was` as the task this caller read, an edit: a file that is
+///   gone, cannot be read, or no longer holds that task ("Task
+///   photos-to-nas changed on disk; nothing was saved.").
+///
+/// A new file holds only the keys that differ from a task's defaults,
+/// with `name` and `kind` always. An edit changes only the values that
+/// changed, so the owner's comments, blank lines and order survive.
+pub fn save_task(
+    paths: &Paths,
+    task: &TaskConfig,
+    was: Option<&TaskConfig>,
+) -> Result<PathBuf, String> {
+    let stem = task.name.trim();
+    if !is_plain(stem) {
+        return Err(format!(
+            "Task {stem} not saved: a task's name may hold only letters, digits, - and _."
+        ));
+    }
+    let path = task_path(paths, stem);
+    let file = format!("{}/{stem}.toml", Paths::TASKS);
+    let mut named = task.clone();
+    named.name = stem.to_owned();
+    let after = table_of(&named, stem)?;
+    match was {
+        None => {
+            let mut changes = Vec::new();
+            changes_between(
+                &table_of(&TaskConfig::default(), stem)?,
+                &after,
+                "",
+                &mut changes,
+            );
+            let mut document = DocumentMut::new();
+            for key in ["name", "kind"] {
+                if let Some(value) = after.get(key) {
+                    set_in_document(&mut document, key, Some(value));
+                }
+            }
+            for (key, value) in &changes {
+                set_in_document(&mut document, key, value.as_ref());
+            }
+            if let Some(folder) = path.parent() {
+                fs::create_dir_all(folder)
+                    .map_err(|error| format!("Task {stem} not saved: {error}."))?;
+            }
+            let mut out = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .map_err(|error| match error.kind() {
+                    io::ErrorKind::AlreadyExists => {
+                        format!("Task {stem} exists already; nothing was saved.")
+                    }
+                    _ => format!("Task {stem} not saved: {error}."),
+                })?;
+            out.write_all(document.to_string().as_bytes())
+                .and_then(|()| out.sync_all())
+                .map_err(|error| format!("Task {stem} not saved: {error}."))?;
+        }
+        Some(was) => {
+            let changed = || format!("Task {stem} changed on disk; nothing was saved.");
+            let text = match read_text(&path, &file) {
+                ReadText::Text(text) => text,
+                ReadText::Missing | ReadText::Failed(_) => return Err(changed()),
+            };
+            match read_task(&text, stem) {
+                Ok(on_disk) if on_disk == *was => {}
+                _ => return Err(changed()),
+            }
+            let mut document: DocumentMut = text.parse().map_err(|_| changed())?;
+            let mut changes = Vec::new();
+            changes_between(&table_of(was, stem)?, &after, "", &mut changes);
+            if changes.is_empty() {
+                return Ok(path);
+            }
+            for (key, value) in &changes {
+                set_in_document(&mut document, key, value.as_ref());
+            }
+            write_atomic(&path, &document.to_string())
+                .map_err(|error| format!("Task {stem} not saved: {error}."))?;
+        }
+    }
+    Ok(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -331,6 +493,144 @@ mod tests {
         assert_eq!(
             task_path(&paths, "scans"),
             paths.config_dir.join("tasks").join("scans.toml")
+        );
+    }
+
+    /// Alpha 5's demo task, as `cargo xtask demo-tools` writes it.
+    const ALPHA5_SCANS: &str = "# The demo's watched folder (cargo xtask demo-tools): a PNG that\n# arrives in in and stops changing for 2 seconds becomes a JPEG in\n# out; the PNG moves to processed, or to failed when it fails.\nname = \"scans\"\nabout = \"Scans become JPEG pictures.\"\nkind = \"convert\"\nrecipe = \"image-to-jpeg\"\n\n[trigger]\nkind = \"folder\"\nhome = 'D:\\dirocheck5\\hot\\scans'\nmatch = [\"*.png\"]\nsettle = \"2s\"\n\n[run]\nafter = \"move\"\nconflicts = \"keep-both\"\n";
+
+    /// A synchronize task as alpha 6 writes one.
+    const PHOTOS: &str = "# Kept in step by hand.\nname = \"photos-to-nas\"\nkind = \"synchronize\"\nhere = 'D:\\photos'\nthere = 'E:\\nas\\photos'\nmode = \"update-there\"\non-question = \"stop\"\n\n[trigger]\nkind = \"manual\"\n";
+
+    /// Alpha 6's task file: the new kinds and keys read, alpha 5's file
+    /// reads as it did, an unknown word still names the file and the
+    /// line, and only a folder's per-file task is a watched folder.
+    #[test]
+    fn alpha_6_tasks_read_and_alpha_5_files_are_unchanged() {
+        use crate::tasks::{OnQuestion, TaskPlaces, TaskSyncMode, TriggerKind};
+        let old = read_task(ALPHA5_SCANS, "scans").unwrap();
+        assert_eq!(old.kind, TaskKind::Convert);
+        assert_eq!(old.here, None);
+        assert_eq!(old.mode, None);
+        assert!(old.is_watched_folder());
+        // Nothing new is written for an alpha 5 task (ruling R1).
+        let written = toml::to_string(&old).unwrap();
+        for key in [
+            "places",
+            "here",
+            "there",
+            "mode",
+            "preset",
+            "rename",
+            "filter",
+            "on-question",
+        ] {
+            assert!(
+                !written.lines().any(|line| line.starts_with(key)),
+                "{key} in {written}"
+            );
+        }
+
+        let photos = read_task(PHOTOS, "photos-to-nas").unwrap();
+        assert_eq!(photos.kind, TaskKind::Synchronize);
+        assert_eq!(photos.trigger.kind, TriggerKind::Manual);
+        assert_eq!(photos.here.as_deref(), Some("D:\\photos"));
+        assert_eq!(photos.mode, Some(TaskSyncMode::UpdateThere));
+        assert_eq!(photos.on_question, Some(OnQuestion::Stop));
+        assert!(!photos.is_watched_folder());
+        let panels = read_task(
+            "kind = \"trash\"\nplaces = \"panels\"\nfilter = \"name *.tmp\"\n",
+            "tidy",
+        )
+        .unwrap();
+        assert_eq!(panels.places, Some(TaskPlaces::Panels));
+        // A trash task with no trigger table is still not a watched folder.
+        assert!(!panels.is_watched_folder());
+        let tidy = read_task(
+            "kind = \"rename\"\n[trigger]\nkind = \"manual\"\n\n[[rename.passes]]\n[[rename.passes.rules]]\nkind = \"replace\"\nfind = \" \"\nwith = \"-\"\n",
+            "tidy-names",
+        )
+        .unwrap();
+        assert_eq!(tidy.kind, TaskKind::Rename);
+        assert!(tidy.rename.is_some());
+
+        let say = |text: &str| read_task(text, "photos-to-nas").unwrap_err();
+        assert_eq!(
+            say(&PHOTOS.replace("update-there", "update-everything"))
+                .split(':')
+                .next(),
+            Some("Task photos-to-nas")
+        );
+        assert!(
+            say(&PHOTOS.replace("update-there", "update-everything")).contains("line 6"),
+            "{}",
+            say(&PHOTOS.replace("update-there", "update-everything"))
+        );
+        assert!(
+            say(&PHOTOS.replace("\"stop\"", "\"ask\"")).contains("line 7"),
+            "{}",
+            say(&PHOTOS.replace("\"stop\"", "\"ask\""))
+        );
+        assert_eq!(
+            say(&PHOTOS.replace("there =", "thier =")),
+            "Task photos-to-nas: thier is not a task key, line 5."
+        );
+    }
+
+    /// Ruling R3: the writer takes a plain stem, never writes over a file
+    /// that holds a different task, round-trips a new task, and keeps the
+    /// owner's comments on an edit.
+    #[test]
+    fn the_writer_keeps_comments_and_never_overwrites_another_task() {
+        let dir = scratch();
+        let paths = Paths::new(dir.path().join("config"), dir.path().join("state"));
+        let photos = read_task(PHOTOS, "photos-to-nas").unwrap();
+
+        // A new task round-trips, the defaults left out.
+        let path = save_task(&paths, &photos, None).unwrap();
+        assert_eq!(path, task_path(&paths, "photos-to-nas"));
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(
+            text.starts_with("name = \"photos-to-nas\"\nkind = \"synchronize\"\n"),
+            "{text}"
+        );
+        assert!(!text.contains("settle"), "{text}");
+        assert!(!text.contains("[run]"), "{text}");
+        assert_eq!(read_task(&text, "photos-to-nas").unwrap(), photos);
+        assert_eq!(load_tasks(&paths).value[0].task, photos);
+
+        // Never over a file that is there.
+        assert_eq!(
+            save_task(&paths, &photos, None).unwrap_err(),
+            "Task photos-to-nas exists already; nothing was saved."
+        );
+
+        // An edit keeps the owner's comment and changes one value.
+        let commented = format!("# Mine, by hand.\n{text}");
+        fs::write(&path, &commented).unwrap();
+        let mut changed = photos.clone();
+        changed.mode = Some(crate::tasks::TaskSyncMode::BothWays);
+        save_task(&paths, &changed, Some(&photos)).unwrap();
+        let after = fs::read_to_string(&path).unwrap();
+        assert!(after.starts_with("# Mine, by hand.\n"), "{after}");
+        assert!(after.contains("mode = \"both-ways\""), "{after}");
+        assert_eq!(read_task(&after, "photos-to-nas").unwrap(), changed);
+
+        // An edit over a file that changed since it was read is refused.
+        let refused = save_task(&paths, &photos, Some(&photos)).unwrap_err();
+        assert_eq!(
+            refused,
+            "Task photos-to-nas changed on disk; nothing was saved."
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), after);
+
+        // A name that is not plain.
+        let mut odd = photos.clone();
+        odd.name = "Photos to nas".to_owned();
+        assert!(
+            save_task(&paths, &odd, None)
+                .unwrap_err()
+                .starts_with("Task Photos to nas not saved: a task's name may hold only")
         );
     }
 }

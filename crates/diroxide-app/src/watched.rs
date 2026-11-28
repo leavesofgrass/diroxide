@@ -29,8 +29,12 @@ use diroxide_vfs::CancelToken;
 
 use crate::conversions::{RegistryTyping, recipe_book};
 
-/// The tasks of this computer that may run, and every problem met while
-/// reading and checking them, each a sentence naming its task first.
+/// The watched folders of this computer that may run, and every problem
+/// met while reading and checking them, each a sentence naming its task
+/// first. Only a folder's per-file tasks are watched folders: alpha 6's
+/// one-plan tasks (synchronize, rename, trash, or any task started by
+/// hand) are left to the Tasks list, which reads every task file (lane
+/// P6, commit 6).
 pub fn load_tasks(paths: &Paths) -> (Vec<(Task, PathBuf)>, Vec<String>) {
     let loaded = diroxide_config::task_files::load_tasks(paths);
     let mut problems: Vec<String> = loaded
@@ -41,6 +45,7 @@ pub fn load_tasks(paths: &Paths) -> (Vec<(Task, PathBuf)>, Vec<String>) {
     let written: Vec<(String, diroxide_config::TaskConfig)> = loaded
         .value
         .iter()
+        .filter(|file| file.task.is_watched_folder())
         .map(|file| (file.file.clone(), file.task.clone()))
         .collect();
     let around = Surroundings::of_this_computer(&paths.config_dir, &paths.state_dir);
@@ -485,5 +490,54 @@ mod tests {
         assert_eq!(actions.tool_version("magick"), None);
         let kind = actions.typing().kind_of("photo.png", &[]);
         assert_eq!(kind.type_id.as_deref(), Some("png"));
+    }
+
+    /// Ruling R1 and lane P6's commit 6: alpha 5's demo task, read by the
+    /// config loader with alpha 6's keys, still passes the engine's strict
+    /// shape through `check_tasks`, and an alpha 6 synchronize task beside
+    /// it is left to the Tasks list, not offered as a watched folder.
+    #[test]
+    fn alpha_5_watched_folders_still_check_beside_alpha_6_tasks() {
+        // Not beside the test program: a home there is diroxide's own
+        // program folder, which a task refuses.
+        let dir = tempfile::Builder::new()
+            .prefix("watched-")
+            .tempdir()
+            .unwrap();
+        let paths = Paths::new(dir.path().join("config"), dir.path().join("state"));
+        let home = dir.path().join("hot").join("scans");
+        for part in ["in", "out", "processed", "failed"] {
+            std::fs::create_dir_all(home.join(part)).unwrap();
+        }
+        // Alpha 5's demo task, as `cargo xtask demo-tools` writes it.
+        let scans = format!(
+            "# The demo's watched folder (cargo xtask demo-tools).\nname = \"scans\"\nabout = \"Scans become JPEG pictures.\"\nkind = \"convert\"\nrecipe = \"image-to-jpeg\"\n\n[trigger]\nkind = \"folder\"\nhome = '{}'\nmatch = [\"*.png\"]\nsettle = \"2s\"\n\n[run]\nafter = \"move\"\nconflicts = \"keep-both\"\n",
+            home.display()
+        );
+        let photos = format!(
+            "kind = \"synchronize\"\nhere = '{}'\nthere = '{}'\nmode = \"mirror-there\"\n\n[trigger]\nkind = \"manual\"\n",
+            dir.path().join("here").display(),
+            dir.path().join("there").display()
+        );
+        let folder = paths.config_dir.join(Paths::TASKS);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("scans.toml"), &scans).unwrap();
+        std::fs::write(folder.join("photos-to-nas.toml"), &photos).unwrap();
+
+        // Straight through the engine's check, as the config reads it.
+        let read = diroxide_config::task_files::read_task(&scans, "scans").unwrap();
+        let around = Surroundings::of_this_computer(&paths.config_dir, &paths.state_dir);
+        let checked = check_tasks(&[("tasks/scans.toml".to_owned(), read)], &around);
+        assert!(checked.problems.is_empty(), "{:?}", checked.problems);
+        assert_eq!(checked.tasks.len(), 1);
+
+        let (tasks, problems) = load_tasks(&paths);
+        assert!(problems.is_empty(), "{problems:?}");
+        let names: Vec<&str> = tasks.iter().map(|(task, _)| task.name.as_str()).collect();
+        assert_eq!(names, ["scans"]);
+        assert_eq!(
+            diroxide_config::task_files::load_tasks(&paths).value.len(),
+            2
+        );
     }
 }
