@@ -77,7 +77,7 @@ mbrman = "0.6.1"
 # (bundle.zip!disk.iso!EFI through the zip, as the app reads it); tests
 # only, pure Rust, already in the main workspace's lock.
 diroxide-archive = { path = "../../crates/diroxide-archive", version = "0.1.0-alpha.5" }
-zip = { version = "=9.0.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "=9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 proptest = "1.11.0"
 tempfile = "3.27.0"
 
