@@ -205,8 +205,8 @@ impl Journal {
     /// share a journal file (alpha 6, ruling R8). The id is above `after`
     /// and above every journal in the folder; its file is made with
     /// `create_new`, so a name another process took first is passed over,
-    /// never opened. The claimed file is empty until the job's
-    /// [`Journal::start`] writes its header into it; an empty journal is
+    /// never opened. The claimed file is empty until the engine, running
+    /// the job on that id, writes its header into it; an empty journal is
     /// read as nothing, and never pruned.
     ///
     /// Lane CL calls it for every command-line job. The app keeps naming
