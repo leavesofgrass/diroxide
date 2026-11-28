@@ -913,9 +913,28 @@ pub mod ids {
         /// Forget every recent file.
         RECENT_CLEAR = "recent.clear";
     }
+
+    // Reserved by the contract step (alpha 6, lane P6) for the app lanes
+    // of stages 3 to 5: each id is in the catalog and the menus, and its
+    // arm calls a stub in the lane's own file until the lane fills it
+    // (`crate::app::reserved`).
+    ids! {
+        /// Show or hide the folder tree (lane TA).
+        VIEW_TREE = "view.tree";
+        /// In the folder tree, opens the focused folder.
+        TREE_EXPAND = "tree.expand";
+        /// In the folder tree, closes the focused folder.
+        TREE_COLLAPSE = "tree.collapse";
+        /// In the folder tree, shows the focused folder in the panel.
+        TREE_SHOW_IN_PANEL = "tree.show-in-panel";
+        /// In the folder tree, copies the marked entries into it.
+        TREE_COPY_INTO = "tree.copy-into";
+        /// In the folder tree, moves the marked entries into it.
+        TREE_MOVE_INTO = "tree.move-into";
+    }
 }
 
-use Layer::{Dialog, Global, List, Panel, Preview, Viewer};
+use Layer::{Dialog, Global, List, Panel, Preview, Tree, Viewer};
 
 const fn command(
     id: CommandId,
@@ -937,7 +956,7 @@ const fn command(
 }
 
 /// Every built-in command, in the order the keyboard page lists them.
-pub static CATALOG: [CommandInfo; 329] = [
+pub static CATALOG: [CommandInfo; 335] = [
     command(
         ids::QUIT,
         "Quit",
@@ -3058,6 +3077,57 @@ pub static CATALOG: [CommandInfo; 329] = [
         Preview,
         &["alt+p"],
         &["alt+p"],
+    ),
+    // The folder tree (alpha 6, lane TA; reserved by lane P6): its key
+    // where the plan promised it, and the tree's own layer, looked up
+    // before a list's (spike S8, ruling R14).
+    command(
+        ids::VIEW_TREE,
+        "Folder tree",
+        "Shows or hides the folder tree beside the panels.",
+        Global,
+        &[],
+        &["ctrl+shift+e"],
+    ),
+    command(
+        ids::TREE_EXPAND,
+        "Open in the tree",
+        "In the folder tree, opens the focused folder; pressed again, goes to its first folder.",
+        Tree,
+        &["right"],
+        &["right"],
+    ),
+    command(
+        ids::TREE_COLLAPSE,
+        "Close in the tree",
+        "In the folder tree, closes the focused folder; pressed again, goes to its parent.",
+        Tree,
+        &["left"],
+        &["left"],
+    ),
+    command(
+        ids::TREE_SHOW_IN_PANEL,
+        "Show in the panel",
+        "In the folder tree, shows the focused folder in the active panel.",
+        Tree,
+        &["enter"],
+        &["enter"],
+    ),
+    command(
+        ids::TREE_COPY_INTO,
+        "Copy into this folder",
+        "In the folder tree, copies the active panel's marked entries into the focused folder.",
+        Tree,
+        &["f5"],
+        &["f5"],
+    ),
+    command(
+        ids::TREE_MOVE_INTO,
+        "Move into this folder",
+        "In the folder tree, moves the active panel's marked entries into the focused folder.",
+        Tree,
+        &["f6"],
+        &["f6"],
     ),
     // Keys (W3k): Change key and the Keys list.
     command(

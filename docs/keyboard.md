@@ -146,6 +146,14 @@ The command palette reaches every command by name: Ctrl+P in a terminal, Ctrl+Sh
 - Alt+N: Next file in the preview. Shows the panel's next file in the preview without leaving it; the panel's cursor follows. (preview.next-file)
 - Alt+P: Previous file in the preview. Shows the panel's file before in the preview without leaving it; the panel's cursor follows. (preview.previous-file)
 
+### In the folder tree
+
+- Right: Open in the tree. In the folder tree, opens the focused folder; pressed again, goes to its first folder. (tree.expand)
+- Left: Close in the tree. In the folder tree, closes the focused folder; pressed again, goes to its parent. (tree.collapse)
+- Enter: Show in the panel. In the folder tree, shows the focused folder in the active panel. (tree.show-in-panel)
+- F5: Copy into this folder. In the folder tree, copies the active panel's marked entries into the focused folder. (tree.copy-into)
+- F6: Move into this folder. In the folder tree, moves the active panel's marked entries into the focused folder. (tree.move-into)
+
 ### In a question
 
 - F7: Next change. In a compare, goes to the next change. (compare.next)
@@ -298,6 +306,7 @@ The command palette reaches every command by name: Ctrl+P in a terminal, Ctrl+Sh
 - Into the next indent. Goes to the next line with more indent, inside this one. (viewer.indent-child)
 - Preview. Shows the focused file in the quick view at once, turning it on: sound and video through ffprobe and a PDF's text through pdftotext, which run by themselves only when auto-preview is on. (file.preview)
 - Open in textweaver. Hands the quick view's file to textweaver for full reading with speech, when it is installed. (preview.textweaver)
+- Folder tree. Shows or hides the folder tree beside the panels. (view.tree)
 - Keys list. Lists every command with its keys in both columns; type to narrow it, and change any key. (keys.list)
 - Key presets. Chooses a set of keys modeled on another file manager; your own keys stay on top. (keys.preset)
 - Reset all keys. Takes every change of yours out of keymap.toml, after asking; the preset stays. (keys.reset-all)
@@ -383,6 +392,7 @@ These are the GUI's keys. On macOS the GUI uses Command where this list says Ctr
 - Alt+P: Plugins menu. Opens the Plugins menu. (menu.plugins)
 - Alt+H: Help menu. Opens the Help menu. (menu.help)
 - Shift+F3: Quick view. Turns the other panel into a live preview of the file under the cursor, or back to its files. (view.quick-view)
+- Ctrl+Shift+E: Folder tree. Shows or hides the folder tree beside the panels. (view.tree)
 
 ### In a panel
 
@@ -518,6 +528,14 @@ These are the GUI's keys. On macOS the GUI uses Command where this list says Ctr
 - P: Previous match in the preview. Goes to the match before, of the last find in the preview. (preview.previous-match)
 - Alt+N: Next file in the preview. Shows the panel's next file in the preview without leaving it; the panel's cursor follows. (preview.next-file)
 - Alt+P: Previous file in the preview. Shows the panel's file before in the preview without leaving it; the panel's cursor follows. (preview.previous-file)
+
+### In the folder tree
+
+- Right: Open in the tree. In the folder tree, opens the focused folder; pressed again, goes to its first folder. (tree.expand)
+- Left: Close in the tree. In the folder tree, closes the focused folder; pressed again, goes to its parent. (tree.collapse)
+- Enter: Show in the panel. In the folder tree, shows the focused folder in the active panel. (tree.show-in-panel)
+- F5: Copy into this folder. In the folder tree, copies the active panel's marked entries into the focused folder. (tree.copy-into)
+- F6: Move into this folder. In the folder tree, moves the active panel's marked entries into the focused folder. (tree.move-into)
 
 ### In a question
 
@@ -791,7 +809,6 @@ diroxide binds none of these. A keypad key works under a screen reader only with
 
 ## Kept for later alphas
 
-- Ctrl+Shift+E: Folder tree, coming later, in the GUI.
 
 ## See also
 

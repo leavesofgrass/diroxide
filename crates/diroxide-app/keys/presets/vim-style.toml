@@ -114,6 +114,16 @@ letters = "commands"
 "select.range" = "shift+v"
 "search.find" = "s"
 
+# The folder tree (alpha 6): l opens a folder and h closes it, as l
+# enters and h leaves a folder in this preset's panels.
+[terminal.tree]
+"tree.expand" = ["right", "l"]
+"tree.collapse" = ["left", "h"]
+
+[gui.tree]
+"tree.expand" = ["right", "l"]
+"tree.collapse" = ["left", "h"]
+
 [[held_back]]
 keys = "g g"
 command = "First row, as g here"

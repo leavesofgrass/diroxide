@@ -56,6 +56,11 @@ Its keys come from the manual pages of ranger and vifm, lf's documentation and y
 - End or Shift+G: Last row. Was End. (list.end)
 - Page Down or Ctrl+F: Next page. Was Page Down. (list.page-down)
 
+### In the folder tree
+
+- Right or L: Open in the tree. Was Right. (tree.expand)
+- Left or H: Close in the tree. Was Left. (tree.collapse)
+
 ## In the GUI
 
 ### Everywhere
@@ -103,6 +108,11 @@ Its keys come from the manual pages of ranger and vifm, lf's documentation and y
 - End or Shift+G: Last row. Was End. (list.end)
 - Page Down or Ctrl+F: Next page. Was Page Down. (list.page-down)
 - Page Up or Ctrl+B: Previous page. Was Page Up. (list.page-up)
+
+### In the folder tree
+
+- Right or L: Open in the tree. Was Right. (tree.expand)
+- Left or H: Close in the tree. Was Left. (tree.collapse)
 
 ## Held back
 

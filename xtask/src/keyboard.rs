@@ -33,6 +33,7 @@ fn layer_heading(layer: Layer) -> &'static str {
         Layer::List => "In any list",
         Layer::Viewer => "In the viewer",
         Layer::Preview => "In the preview",
+        Layer::Tree => "In the folder tree",
         Layer::Dialog => "In a question",
     }
 }

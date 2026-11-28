@@ -5,13 +5,8 @@
 #
 # column = "both", "terminal" or "gui".
 
-
-[[key]]
-keys = ["ctrl+shift+e"]
-command = "view.tree"
-name = "Folder tree"
-alpha = "alpha.8"
-column = "gui"
-
+# Ctrl+Shift+E was kept here for the Folder tree until its command came
+# (alpha 6, lane P6): the GUI column binds it to view.tree now.
+#
 # F11 was kept here for Full screen until the command came (lane A6): the
 # GUI column binds it to view.full-screen now.

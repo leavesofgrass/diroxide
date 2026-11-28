@@ -694,6 +694,29 @@ pub fn compare_bank() -> Bank {
     }
 }
 
+/// The key bar in the folder tree's region (alpha 6, lane TA; reserved by
+/// lane P6): the tree's own keys, opening first.
+pub fn tree_bank() -> Bank {
+    let buttons = [
+        ("Open", ids::TREE_EXPAND),
+        ("Close", ids::TREE_COLLAPSE),
+        ("Show", ids::TREE_SHOW_IN_PANEL),
+        ("Copy in", ids::TREE_COPY_INTO),
+        ("Move in", ids::TREE_MOVE_INTO),
+        ("Status", ids::SAY_STATUS),
+    ];
+    Bank {
+        name: "Folder tree".to_owned(),
+        buttons: buttons
+            .into_iter()
+            .map(|(label, id)| Button {
+                label: label.to_owned(),
+                commands: vec![Command::new(id)],
+            })
+            .collect(),
+    }
+}
+
 /// The key bar in the quick view's preview region (plan commit 64): its
 /// own keys, Escape first.
 pub fn preview_bank() -> Bank {

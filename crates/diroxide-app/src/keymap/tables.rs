@@ -369,6 +369,9 @@ struct RawDelivery {
 
 #[derive(Deserialize)]
 struct RawFile<T> {
+    // A table with no rows yet, such as the reserved keys once every
+    // promised command has come (alpha 6, lane P6), is an empty list.
+    #[serde(default = "Vec::new")]
     key: Vec<T>,
 }
 
@@ -628,9 +631,10 @@ mod tests {
         assert_eq!(table_problems(), &[] as &[String]);
         assert!(terminal_table().len() >= 30);
         assert!(screen_reader_table().len() >= 10);
-        // One: F11 left the table when Full screen came (lane A6), and the
-        // four tab keys when the tabs came (alpha 5, lane TB).
-        assert!(!reserved_table().is_empty());
+        // None: F11 left the table when Full screen came (lane A6), the
+        // four tab keys when the tabs came (alpha 5, lane TB), and the
+        // folder tree's when its command came (alpha 6, lane P6).
+        assert!(reserved_table().is_empty());
         assert!(reserved_entry(&key("f11"), KeyColumn::Gui).is_none());
     }
 
@@ -771,7 +775,8 @@ mod tests {
     #[test]
     fn the_later_alphas_keys_are_reserved() {
         // The tab keys left the table when the tabs came (alpha 5, lane
-        // TB); the folder tree's key is still kept.
+        // TB), and the folder tree's when view.tree came and took it in
+        // the GUI's column (alpha 6, lane P6).
         for text in ["ctrl+t", "ctrl+w"] {
             assert!(
                 reserved_entry(&key(text), KeyColumn::Terminal).is_none(),
@@ -779,7 +784,9 @@ mod tests {
             );
         }
         assert!(reserved_entry(&key("ctrl+tab"), KeyColumn::Gui).is_none());
-        assert!(reserved_entry(&key("ctrl+shift+e"), KeyColumn::Gui).is_some());
-        assert!(reserved_entry(&key("ctrl+shift+e"), KeyColumn::Terminal).is_none());
+        assert!(reserved_entry(&key("ctrl+shift+e"), KeyColumn::Gui).is_none());
+        let tree = crate::commands::info(&crate::commands::ids::VIEW_TREE).unwrap();
+        assert_eq!(tree.gui, ["ctrl+shift+e"]);
+        assert!(tree.terminal.is_empty());
     }
 }
