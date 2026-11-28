@@ -29,5 +29,7 @@ pub mod split;
 pub mod stdin_list;
 pub mod sum;
 pub mod sync;
+// Saved tasks from a shell (alpha 6, lane CL; reserved by lane P6).
+pub mod task;
 pub mod watch;
 pub mod watch_task;
