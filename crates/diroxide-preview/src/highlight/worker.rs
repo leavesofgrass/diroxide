@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{Caps, Highlighted, Language, Refusal, highlight_with};
+use super::{Budget, Caps, Highlighted, Language, Refusal, highlight_with};
 
 /// How long loading the syntax set may take before the parse starts.
 const LOAD_ALLOWANCE: Duration = Duration::from_secs(30);
@@ -80,9 +80,10 @@ impl Session {
                 let _ = super::load_syntax_set();
                 let since = Instant::now();
                 let _ = tx.send(Event::Parsing(since));
-                let result = highlight_with(language, &lines, Some(since + deadline), &|| {
+                let result = highlight_with(language, &lines, Budget::of(&caps, since), &|| {
                     stop.load(Ordering::Relaxed)
-                });
+                })
+                .map(|(out, _)| out);
                 let _ = tx.send(Event::Done(result));
             })
             .map_err(|_| Refusal::NoGrammar)?;
