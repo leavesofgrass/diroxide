@@ -39,6 +39,9 @@ pub mod trash;
 pub mod volume;
 pub mod walk;
 
+// The trust door (alpha 6, lane P6): whether others can change a file or
+// a folder, on every system.
+pub use access::others_can_change;
 pub use cancel::{
     CancelToken, NoProgress, NoSecrets, OpContext, ProgressSink, ProgressUpdate, SecretSource,
 };
