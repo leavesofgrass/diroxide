@@ -694,6 +694,38 @@ const WORST_PIECES: [&str; 24] = [
     "0x", "*", "_", "**", "a=\"", "<a ", "${", "\\",
 ];
 
+/// FZ6's probe of one fuzz input, named by `DIRO_FZ6_INPUT`: where its
+/// time goes, the symbols' scan apart from the grammar. Run by hand.
+#[cfg(feature = "syntax-set")]
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn fz6_probe_one_input() {
+    let Ok(path) = std::env::var("DIRO_FZ6_INPUT") else {
+        return;
+    };
+    let data = std::fs::read(path).unwrap();
+    let (&pick, rest) = data.split_first().unwrap();
+    let language = Language::ALL[usize::from(pick) % Language::ALL.len()];
+    let text = String::from_utf8_lossy(rest);
+    let lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let _ = load_syntax_set();
+    let started = Instant::now();
+    let _ = structure_symbols(language, &lines);
+    eprintln!("FZ6 input: {} symbols {:?}", language.name(), started.elapsed());
+    let mut budget = Budget::of(&Caps::default(), Instant::now() + Duration::from_secs(3_600));
+    budget.max_line_bytes = 64;
+    for round in 0..2 {
+        let started = Instant::now();
+        let (_, work) = highlight_with(language, &lines, budget, &|| false).unwrap();
+        eprintln!("FZ6 input: round {round} {:?} {work:?}", started.elapsed());
+    }
+    for (n, line) in lines.iter().enumerate() {
+        let started = Instant::now();
+        let _ = highlight_with(language, std::slice::from_ref(line), budget, &|| false);
+        eprintln!("FZ6 input: line {n}, {} B, {:?}", line.len(), started.elapsed());
+    }
+}
+
 /// FZ6's probe of first use: the syntax set's load, then Markdown, then a
 /// Markdown file whose fences name twelve languages, then each again.
 /// Run alone, in a fresh process, by hand.

@@ -169,6 +169,7 @@ pub(crate) fn warm() -> usize {
 }
 
 /// How many grammars were warmed, once the warm-up has run.
+#[cfg(test)]
 pub(crate) fn warmed() -> Option<usize> {
     WARMED.get().copied()
 }
