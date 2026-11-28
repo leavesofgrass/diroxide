@@ -127,6 +127,38 @@ Burst gap. The longest time between two pictures from one camera that Select the
 - Holds: a number of seconds, 1 to 60.
 - Default: `2`.
 
+### tree.show
+
+Folder tree at start. Shows the folder tree beside the panels when diroxide starts.
+
+- Holds: true or false.
+- Default: `false`.
+
+### tree.mode
+
+Folder tree for. One folder tree that follows the active panel, or one for each panel.
+
+- Holds: one of shared or per_panel.
+- Default: `"shared"`.
+- `shared`: one tree that follows the active panel.
+- `per_panel`: one tree for each panel.
+
+### tree.roles
+
+Folder tree read as. How the window gives the folder tree to a screen reader: a list whose rows say their level, or the system's tree.
+
+- Holds: one of list or tree.
+- Default: `"list"`.
+- `list`: a list whose rows say their level.
+- `tree`: the system's tree and tree items.
+
+### tree.width
+
+Folder tree width. How wide the folder tree is in a terminal.
+
+- Holds: a number of columns, 16 to 80.
+- Default: `30`.
+
 ## Keys
 
 ### single_letters
@@ -296,6 +328,16 @@ Rename preview order. The order of Batch rename's preview. Counters always numbe
 - `problems_first`: problems first, then the panel's order.
 - `panel`: the panel's order.
 
+### scripts.form
+
+Script form offered first. The form Save as script offers first. A saved script changes nothing until it is started with its run switch.
+
+- Holds: one of diro, posix or powershell.
+- Default: `"diro"`.
+- `diro`: a diro command line.
+- `posix`: a shell script, for sh and bash.
+- `powershell`: a PowerShell script.
+
 ## Jobs and transfers
 
 ### jobs.per_host
@@ -351,6 +393,13 @@ On errors. What a new job does when an item fails: ask each time, go on and list
 - `ask`: ask about each error.
 - `continue_and_list`: continue and list errors.
 - `stop_at_first`: stop at the first error.
+
+### tasks.keep_runs
+
+Task runs kept. How many runs each saved task keeps in its list of runs.
+
+- Holds: a number of runs, 1 to 10000.
+- Default: `100`.
 
 ## Look
 
@@ -523,7 +572,7 @@ Code colors up to lines. Code colors stay off for a file with more lines than th
 
 ### viewer.highlight_max_line_chars
 
-Code colors line limit. A line longer than this keeps no colors, so one huge line cannot stall the viewer.
+Code colors line limit. A line longer than this keeps no colors, so one huge line cannot stall the viewer. Values over 500 act as 500.
 
 - Holds: a number of characters, 100 to 100000.
 - Default: `2000`.
@@ -817,6 +866,20 @@ Standard input limit. The most diro reads from standard input for a list of path
 
 - Holds: a number of MiB, 1 to 1024.
 - Default: `64`.
+
+### duplicates.hash_cache
+
+Duplicates hash cache. Find duplicates keeps the hashes it read in the state folder, so a second search reads less. The cache holds paths. Linking or deleting duplicates never trusts it.
+
+- Holds: true or false.
+- Default: `true`.
+
+### flat.remember
+
+Flat view remembers. The flat view keeps its depth and its other settings between uses.
+
+- Holds: true or false.
+- Default: `true`.
 
 ## Compare
 

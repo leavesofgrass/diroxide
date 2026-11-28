@@ -307,6 +307,9 @@ pub struct DupSettings {
     pub ask_above_gb: u64,
     /// Which hidden files it reads.
     pub hidden: DupHidden,
+    /// Keep the search's hash cache in the state folder (alpha 6, lane
+    /// XL; reserved by lane P6). It holds paths.
+    pub hash_cache: bool,
 }
 
 impl Default for DupSettings {
@@ -314,7 +317,110 @@ impl Default for DupSettings {
         Self {
             ask_above_gb: 10,
             hidden: DupHidden::Panel,
+            hash_cache: true,
         }
+    }
+}
+
+/// Whether the folder tree is one for both panels or one each (alpha 6).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TreeMode {
+    /// One tree that follows the active panel's place.
+    #[default]
+    Shared,
+    /// One tree for each panel.
+    PerPanel,
+}
+
+/// How the window gives the folder tree to a screen reader (alpha 6,
+/// question 148).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TreeRoles {
+    /// A list whose rows say their level in words: the default until the
+    /// owner has heard both.
+    #[default]
+    List,
+    /// The system's tree and tree items, with their level and state.
+    Tree,
+}
+
+/// The `[tree]` table: the folder tree (alpha 6, lane TA; reserved by
+/// lane P6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TreeSettings {
+    /// Show the folder tree at start.
+    pub show: bool,
+    /// One tree for both panels, or one each.
+    pub mode: TreeMode,
+    /// The roles the window gives it.
+    pub roles: TreeRoles,
+    /// The terminal's tree region, in columns.
+    pub width: u64,
+}
+
+impl Default for TreeSettings {
+    fn default() -> Self {
+        Self {
+            show: false,
+            mode: TreeMode::Shared,
+            roles: TreeRoles::List,
+            width: 30,
+        }
+    }
+}
+
+/// The form Save as script offers first (alpha 6).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScriptFormSetting {
+    /// A `diro` command line.
+    #[default]
+    Diro,
+    /// A script for `sh` and `bash`.
+    Posix,
+    /// A PowerShell script.
+    Powershell,
+}
+
+/// The `[scripts]` table: Save as script (alpha 6, lanes SW and KA;
+/// reserved by lane P6).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScriptSettings {
+    /// The form offered first.
+    pub form: ScriptFormSetting,
+}
+
+/// The `[tasks]` table: saved tasks (alpha 6, lanes TK and KA; reserved
+/// by lane P6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TaskSettings {
+    /// How many run lines each task keeps.
+    pub keep_runs: u64,
+}
+
+impl Default for TaskSettings {
+    fn default() -> Self {
+        Self { keep_runs: 100 }
+    }
+}
+
+/// The `[flat]` table: the flat view (alpha 6, lane FA; reserved by lane
+/// P6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FlatSettings {
+    /// Keep the flat view's settings (depth, folders shown) between uses.
+    pub remember: bool,
+}
+
+impl Default for FlatSettings {
+    fn default() -> Self {
+        Self { remember: true }
     }
 }
 
@@ -880,6 +986,14 @@ pub struct Settings {
     pub duplicates: DupSettings,
     /// Lists that are not folders (alpha 5).
     pub lists: ListSettings,
+    /// The folder tree (alpha 6).
+    pub tree: TreeSettings,
+    /// Save as script (alpha 6).
+    pub scripts: ScriptSettings,
+    /// Saved tasks (alpha 6).
+    pub tasks: TaskSettings,
+    /// The flat view (alpha 6).
+    pub flat: FlatSettings,
     /// Where the components list is read from; empty for the public list
     /// (alpha.4).
     pub components_source: String,
@@ -956,6 +1070,10 @@ impl Default for Settings {
             rename: RenameSettings::default(),
             duplicates: DupSettings::default(),
             lists: ListSettings::default(),
+            tree: TreeSettings::default(),
+            scripts: ScriptSettings::default(),
+            tasks: TaskSettings::default(),
+            flat: FlatSettings::default(),
             components_source: String::new(),
             components_first_run_shown: false,
             components_ask_again: false,
@@ -1001,6 +1119,8 @@ fn number_words(n: i64, unit: &str) -> String {
         "tries" => "try",
         "seconds" => "second",
         "milliseconds" => "millisecond",
+        "columns" => "column",
+        "runs" => "run",
         other => other,
     };
     if n == 1 {

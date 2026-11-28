@@ -317,6 +317,22 @@ const RENAME_PREVIEW_ORDERS: &[Choice] = &[
     choice("panel", "the panel's order"),
 ];
 
+const TREE_MODES: &[Choice] = &[
+    choice("shared", "one tree that follows the active panel"),
+    choice("per_panel", "one tree for each panel"),
+];
+
+const TREE_ROLES: &[Choice] = &[
+    choice("list", "a list whose rows say their level"),
+    choice("tree", "the system's tree and tree items"),
+];
+
+const SCRIPT_FORMS: &[Choice] = &[
+    choice("diro", "a diro command line"),
+    choice("posix", "a shell script, for sh and bash"),
+    choice("powershell", "a PowerShell script"),
+];
+
 const DUP_HIDDEN: &[Choice] = &[
     choice("panel", "as the panel shows them"),
     choice("include", "always read"),
@@ -364,7 +380,7 @@ use SettingGroup as G;
 use SettingKind as K;
 
 /// Every setting, in Settings list order.
-pub const SCHEMA: [SettingInfo; 119] = [
+pub const SCHEMA: [SettingInfo; 127] = [
     SettingInfo {
         key: "layout",
         name: "Layout",
@@ -951,7 +967,7 @@ pub const SCHEMA: [SettingInfo; 119] = [
             unit: "characters",
         },
         default: "2000",
-        help: "A line longer than this keeps no colors, so one huge line cannot stall the viewer.",
+        help: "A line longer than this keeps no colors, so one huge line cannot stall the viewer. Values over 500 act as 500.",
         arrives: None,
     },
     SettingInfo {
@@ -1595,6 +1611,89 @@ pub const SCHEMA: [SettingInfo; 119] = [
         },
         default: "64",
         help: "The most diro reads from standard input for a list of paths.",
+        arrives: None,
+    },
+    // Alpha 6's settings, once, by the contract step (lane P6): the folder
+    // tree, Save as script, saved tasks, the duplicates' hash cache and
+    // the flat view.
+    SettingInfo {
+        key: "tree.show",
+        name: "Folder tree at start",
+        group: G::Panels,
+        kind: K::Flag,
+        default: "false",
+        help: "Shows the folder tree beside the panels when diroxide starts.",
+        arrives: None,
+    },
+    SettingInfo {
+        key: "tree.mode",
+        name: "Folder tree for",
+        group: G::Panels,
+        kind: SettingKind::Choice(TREE_MODES),
+        default: "\"shared\"",
+        help: "One folder tree that follows the active panel, or one for each panel.",
+        arrives: None,
+    },
+    SettingInfo {
+        key: "tree.roles",
+        name: "Folder tree read as",
+        group: G::Panels,
+        kind: SettingKind::Choice(TREE_ROLES),
+        default: "\"list\"",
+        help: "How the window gives the folder tree to a screen reader: a list whose rows say their level, or the system's tree.",
+        arrives: None,
+    },
+    SettingInfo {
+        key: "tree.width",
+        name: "Folder tree width",
+        group: G::Panels,
+        kind: SettingKind::Number {
+            min: 16,
+            max: 80,
+            unit: "columns",
+        },
+        default: "30",
+        help: "How wide the folder tree is in a terminal.",
+        arrives: None,
+    },
+    SettingInfo {
+        key: "scripts.form",
+        name: "Script form offered first",
+        group: G::Safety,
+        kind: SettingKind::Choice(SCRIPT_FORMS),
+        default: "\"diro\"",
+        help: "The form Save as script offers first. A saved script changes nothing until it is started with its run switch.",
+        arrives: None,
+    },
+    SettingInfo {
+        key: "tasks.keep_runs",
+        name: "Task runs kept",
+        group: G::Jobs,
+        kind: SettingKind::Number {
+            min: 1,
+            max: 10_000,
+            unit: "runs",
+        },
+        default: "100",
+        help: "How many runs each saved task keeps in its list of runs.",
+        arrives: None,
+    },
+    SettingInfo {
+        key: "duplicates.hash_cache",
+        name: "Duplicates hash cache",
+        group: G::Search,
+        kind: K::Flag,
+        default: "true",
+        help: "Find duplicates keeps the hashes it read in the state folder, so a second search reads less. The cache holds paths. Linking or deleting duplicates never trusts it.",
+        arrives: None,
+    },
+    SettingInfo {
+        key: "flat.remember",
+        name: "Flat view remembers",
+        group: G::Search,
+        kind: K::Flag,
+        default: "true",
+        help: "The flat view keeps its depth and its other settings between uses.",
         arrives: None,
     },
     SettingInfo {
