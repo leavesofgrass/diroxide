@@ -112,6 +112,17 @@ pub enum JobKind {
     /// Find duplicate files (alpha 5): reads and hashes, writes nothing;
     /// what the owner marks goes to the trash as an ordinary delete.
     FindDuplicates,
+    /// Add, change or remove extended items (extended attributes, or
+    /// streams on Windows) of one entry, the old bytes kept for undo
+    /// (alpha 6, the extended-attribute editor).
+    EditExtended,
+    /// Write an audio file's tags: a staged copy read back, then put in
+    /// the file's place, the old file to the trash first (alpha 6).
+    EditTags,
+    /// Replace marked duplicates with links to the copies kept, after a
+    /// byte-for-byte reread, the marked copies to the trash first (alpha
+    /// 6).
+    Deduplicate,
     /// A kind this version does not know. Never planned.
     #[serde(other)]
     Unknown,
@@ -156,6 +167,9 @@ impl JobKind {
         JobKind::Synchronize,
         JobKind::Compare,
         JobKind::FindDuplicates,
+        JobKind::EditExtended,
+        JobKind::EditTags,
+        JobKind::Deduplicate,
         JobKind::Unknown,
     ];
 
@@ -197,6 +211,9 @@ impl JobKind {
             JobKind::Synchronize => "synchronize",
             JobKind::Compare => "compare",
             JobKind::FindDuplicates => "find duplicates in",
+            JobKind::EditExtended => "edit",
+            JobKind::EditTags => "tag",
+            JobKind::Deduplicate => "deduplicate",
             JobKind::Unknown => "run an unknown job on",
         }
     }
@@ -239,6 +256,12 @@ impl JobKind {
             JobKind::Synchronize => "Synchronizing",
             JobKind::Compare => "Comparing",
             JobKind::FindDuplicates => "Finding duplicates",
+            // "Editing extended items" (22) would put "waits: no
+            // connection" past cell 40; the words of the details view's
+            // other name are kept.
+            JobKind::EditExtended => "Editing attributes",
+            JobKind::EditTags => "Writing tags",
+            JobKind::Deduplicate => "Linking duplicates",
             JobKind::Unknown => "Working",
         }
     }
@@ -540,6 +563,10 @@ pub enum JobOrigin {
     HotFolder(String),
     /// Undo of an earlier job.
     Undo,
+    /// A saved task, by its file's stem (alpha 6): run from the Tasks
+    /// list or by `diro task run`. An alpha 5 build cannot read a journal
+    /// header with this origin, a known limit.
+    Task(String),
 }
 
 /// How a split sizes its parts (plan section 5.4): from a preset or a
@@ -811,13 +838,46 @@ mod tests {
             JobKind::Synchronize => 31,
             JobKind::Compare => 32,
             JobKind::FindDuplicates => 33,
-            JobKind::Unknown => 34,
+            JobKind::EditExtended => 34,
+            JobKind::EditTags => 35,
+            JobKind::Deduplicate => 36,
+            JobKind::Unknown => 37,
         }
+    }
+
+    /// Alpha 6's three kinds and the task origin: their words, their
+    /// names in a journal, and a request alpha 5 wrote still reads.
+    #[test]
+    fn alpha_6_kinds_and_the_task_origin() {
+        assert_eq!(JobKind::EditExtended.progress_word(), "Editing attributes");
+        assert_eq!(JobKind::EditTags.progress_word(), "Writing tags");
+        assert_eq!(JobKind::Deduplicate.progress_word(), "Linking duplicates");
+        assert_eq!(JobKind::EditTags.verb(), "tag");
+        assert_eq!(
+            serde_json::to_string(&JobKind::EditExtended).unwrap(),
+            "\"edit-extended\""
+        );
+        assert_eq!(
+            serde_json::to_string(&JobKind::EditTags).unwrap(),
+            "\"edit-tags\""
+        );
+        assert_eq!(
+            serde_json::to_string(&JobKind::Deduplicate).unwrap(),
+            "\"deduplicate\""
+        );
+        let origin = JobOrigin::Task("photos-to-nas".to_owned());
+        let json = serde_json::to_string(&origin).unwrap();
+        assert_eq!(json, r#"{"task":"photos-to-nas"}"#);
+        assert_eq!(serde_json::from_str::<JobOrigin>(&json).unwrap(), origin);
+        // An alpha 5 request with a hot folder's origin still reads.
+        let old = r#"{"id":9,"kind":"trash","sources":[],"destination":null,"new_name":null,"conflicts":"ask","origin":{"hot-folder":"scans"}}"#;
+        let request: JobRequest = serde_json::from_str(old).unwrap();
+        assert_eq!(request.origin, JobOrigin::HotFolder("scans".to_owned()));
     }
 
     #[test]
     fn every_kind_has_its_words() {
-        assert_eq!(JobKind::ALL.len(), 35);
+        assert_eq!(JobKind::ALL.len(), 38);
         let mut words = std::collections::HashSet::new();
         for (at, kind) in JobKind::ALL.iter().enumerate() {
             assert_eq!(position(*kind), at, "{kind:?}");

@@ -353,7 +353,8 @@ mod tests {
                 .contains("copy")
         }));
         assert_eq!(ids_of("ctrl+f9"), ["view.sort-size"]);
-        assert_eq!(ids_of("F5"), ["file.copy"]);
+        // The folder tree's F5 is found too (alpha 6, lane P6).
+        assert_eq!(ids_of("F5"), ["file.copy", "tree.copy-into"]);
         assert_eq!(ids_of("changed"), ["view.sort-size"]);
         assert!(ids_of("unbound").contains(&"view.sort-kind".to_owned()));
         assert!(ids_of("conflicts").contains(&"clipboard.paste".to_owned()));

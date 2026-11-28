@@ -36,6 +36,10 @@
 //! command line give the BLAKE3 the Checksum command computes;
 //! [`Sha256Hasher`] is this crate's own.
 
+// Linking and deleting duplicates, and the hash cache (alpha 6, lane XL;
+// reserved by lane P6).
+mod act;
+mod cache;
 mod find;
 mod hash;
 mod recheck;
@@ -54,6 +58,8 @@ use diroxide_vfs::Registry;
 
 use crate::pace::Pacer;
 
+pub use act::{ActPlan, delete_plan, link_plan};
+pub use cache::HashCache;
 pub use find::find_duplicates;
 pub use hash::{ContentHasher, STEP, Sha256Hasher};
 pub use recheck::{Rechecked, Refusal, recheck_selection};

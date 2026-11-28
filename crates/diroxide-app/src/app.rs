@@ -91,6 +91,14 @@ mod recent;
 mod renaming;
 mod reserved;
 mod syncing;
+// Reserved for alpha 6's app lanes by the contract step (lane P6): saved
+// tasks and Save as script (KA), the folder tree (TA), the
+// extended-attribute editor (XA), tag editing and labels as text (GA).
+mod extended;
+mod scripts;
+mod tags;
+mod tasks;
+mod tree;
 mod viewing;
 // The Volumes list (lane A3).
 mod volumes_ui;
@@ -595,6 +603,18 @@ pub enum AppEvent {
     /// What the runtime answered the flat view, collections or recent
     /// files (alpha 5, lane LA; reserved by lane P5).
     Lists(Box<crate::lists::ListsNote>),
+    /// What the runtime answered a saved task or Save as script (alpha 6,
+    /// lane KA; reserved by lane P6).
+    Tasks(Box<crate::tasks_ui::TasksNote>),
+    /// What the runtime read for the folder tree (alpha 6, lane TA;
+    /// reserved by lane P6).
+    Tree(Box<crate::tree::TreeNote>),
+    /// What the runtime answered the extended-attribute editor (alpha 6,
+    /// lane XA; reserved by lane P6).
+    Extended(Box<crate::extended_ui::ExtendedNote>),
+    /// What the runtime answered tag editing or labels as text (alpha 6,
+    /// lane GA; reserved by lane P6).
+    Tags(Box<crate::tags_ui::TagsNote>),
 }
 
 /// A place a plugin offers, for the go-to-place list (R25 commit 78):
@@ -1137,6 +1157,9 @@ pub struct App {
     /// Each panel's other tabs, the closed ones and the saved sets (alpha
     /// 5, lane TB).
     tabs: tabbing::TabsState,
+    /// The folder tree's state (alpha 6, lane TA; reserved by lane P6).
+    #[allow(dead_code, reason = "lane TA reads it (lane P6)")]
+    tree: crate::tree::TreeState,
 }
 
 /// A selection a wholesale change replaced, kept for Restore selection:
@@ -1481,6 +1504,7 @@ impl App {
             tool_overrides: startup.tools,
             helper_programs: startup.helper_programs,
             tabs: tabbing::TabsState::new(startup.tab_sets),
+            tree: crate::tree::TreeState::default(),
         };
         app.apply_session();
         for side in Side::BOTH {
@@ -1639,6 +1663,9 @@ impl App {
             Some(crate::menu::viewer_bank())
         } else if self.in_preview() {
             Some(crate::menu::preview_bank())
+        } else if self.in_tree() {
+            // The folder tree's region (alpha 6, lane TA; reserved by P6).
+            Some(crate::menu::tree_bank())
         } else if self.results_shown() {
             Some(crate::menu::results_bank())
         } else if self.compare_shown() {
@@ -2130,6 +2157,11 @@ impl App {
             AppEvent::Syncing(note) => self.sync_note(*note),
             AppEvent::Duplicates(note) => self.dups_note(*note),
             AppEvent::Lists(note) => self.lists_note(*note),
+            // Reserved for alpha 6's app lanes (lane P6).
+            AppEvent::Tasks(note) => self.tasks_note(*note),
+            AppEvent::Tree(note) => self.tree_note(*note),
+            AppEvent::Extended(note) => self.extended_note(*note),
+            AppEvent::Tags(note) => self.tags_note(*note),
         }
     }
 
@@ -2200,6 +2232,24 @@ impl App {
             return effects;
         }
         if let Some(effects) = self.lists_dispatch(command) {
+            return effects;
+        }
+        // Reserved for alpha 6's app lanes (lane P6): saved tasks and Save
+        // as script (KA), the folder tree (TA), the extended-attribute
+        // editor (XA), tags and labels as text (GA).
+        if let Some(effects) = self.tasks_dispatch(command) {
+            return effects;
+        }
+        if let Some(effects) = self.scripts_dispatch(command) {
+            return effects;
+        }
+        if let Some(effects) = self.tree_dispatch(command) {
+            return effects;
+        }
+        if let Some(effects) = self.extended_dispatch(command) {
+            return effects;
+        }
+        if let Some(effects) = self.tags_dispatch(command) {
             return effects;
         }
         // Watch this folder, and Cancel while it watches (W3t).
@@ -2476,6 +2526,12 @@ impl App {
         }
         if self.in_preview() {
             return self.preview_press(key);
+        }
+        // The folder tree's region: its keys while it has the focus, and
+        // Tab and Shift+Tab while it is shown (alpha 6, lane TA; reserved
+        // by lane P6).
+        if let Some(effects) = self.tree_key(&key) {
+            return effects;
         }
         if self.viewing.is_some() {
             let layers = [

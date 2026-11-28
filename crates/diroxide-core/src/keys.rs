@@ -365,8 +365,8 @@ impl fmt::Display for KeyColumn {
 }
 
 /// Where a binding applies. A key is looked up in the most specific layer
-/// first: a dialog, then the viewer, the preview or a list, then a panel,
-/// then global.
+/// first: a dialog, then the viewer, the preview, the tree or a list, then
+/// a panel, then global.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Layer {
@@ -382,20 +382,38 @@ pub enum Layer {
     /// for headings, tables, cells and links; the viewer's where they mean
     /// the same).
     Preview,
+    /// In the folder tree's region (alpha 6): its own keys for opening,
+    /// closing and going to a folder, then a list's, then everywhere.
+    Tree,
     /// In a dialog.
     Dialog,
 }
 
 impl Layer {
     /// Every layer, from the most general.
-    pub const ALL: [Layer; 6] = [
+    pub const ALL: [Layer; 7] = [
         Layer::Global,
         Layer::Panel,
         Layer::List,
         Layer::Viewer,
         Layer::Preview,
+        Layer::Tree,
         Layer::Dialog,
     ];
+
+    /// The layer's heading in the keyboard list and the keyboard page:
+    /// "Everywhere", "In a panel", "In the folder tree".
+    pub const fn heading(self) -> &'static str {
+        match self {
+            Layer::Global => "Everywhere",
+            Layer::Panel => "In a panel",
+            Layer::List => "In any list",
+            Layer::Viewer => "In the viewer",
+            Layer::Preview => "In the preview",
+            Layer::Tree => "In the folder tree",
+            Layer::Dialog => "In a question",
+        }
+    }
 
     /// The layer's name, as written in `keymap.toml`.
     pub const fn word(self) -> &'static str {
@@ -405,6 +423,7 @@ impl Layer {
             Layer::List => "list",
             Layer::Viewer => "viewer",
             Layer::Preview => "preview",
+            Layer::Tree => "tree",
             Layer::Dialog => "dialog",
         }
     }

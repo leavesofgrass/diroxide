@@ -625,6 +625,21 @@ pub enum Request {
     /// reserved by lane P5); answered as
     /// [`AppEvent::Lists`](crate::AppEvent::Lists).
     Lists(Box<crate::lists::ListsAsk>),
+    /// A saved task's plan, run, file, ledger or script (alpha 6, lane KA;
+    /// reserved by lane P6); answered as
+    /// [`AppEvent::Tasks`](crate::AppEvent::Tasks).
+    Tasks(Box<crate::tasks_ui::TasksAsk>),
+    /// A folder tree's level read (alpha 6, lane TA; reserved by lane P6);
+    /// answered as [`AppEvent::Tree`](crate::AppEvent::Tree).
+    Tree(Box<crate::tree::TreeAsk>),
+    /// The extended-attribute editor's reads and edits (alpha 6, lane XA;
+    /// reserved by lane P6); answered as
+    /// [`AppEvent::Extended`](crate::AppEvent::Extended).
+    Extended(Box<crate::extended_ui::ExtendedAsk>),
+    /// Tag editing's and labels as text's reads and writes (alpha 6, lane
+    /// GA; reserved by lane P6); answered as
+    /// [`AppEvent::Tags`](crate::AppEvent::Tags).
+    Tags(Box<crate::tags_ui::TagsAsk>),
     /// Find which of these places are gone, on a worker, for the Labels
     /// list's missing counts (W3l); answered as
     /// [`AppEvent::PlacesChecked`](crate::AppEvent::PlacesChecked).

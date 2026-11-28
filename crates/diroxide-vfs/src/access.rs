@@ -669,9 +669,146 @@ impl Caller {
     }
 }
 
+/// The rights of a Windows access-list entry that change an entry: write
+/// or append its data (add a file or a folder, for a folder), delete a
+/// child, delete it, change its list or its owner, and the generic write
+/// and full-control rights.
+const WINDOWS_CHANGE_RIGHTS: u32 = 0x0000_0002 // write data, add a file
+    | 0x0000_0004 // append data, add a folder
+    | 0x0000_0040 // delete a child
+    | 0x0001_0000 // delete
+    | 0x0004_0000 // change the list
+    | 0x0008_0000 // change the owner
+    | 0x1000_0000 // generic full control
+    | 0x4000_0000; // generic write
+
+/// The accounts a Windows list may grant change rights to without making
+/// an entry "changeable by others": the system itself, the
+/// administrators, the installer service, and the creator-owner
+/// placeholder, beside the entry's own owner.
+const WINDOWS_TRUSTED: [&str; 3] = ["S-1-5-18", "S-1-5-32-544", "S-1-3-0"];
+
+/// The installer service's security id starts so.
+const WINDOWS_INSTALLER: &str = "S-1-5-80-956008885-";
+
+/// Whether a Windows list, as read, lets anyone but `owner` and the
+/// trusted accounts change the entry. A missing list lets everyone; a
+/// list that cannot be read counts as others can, since nothing shows
+/// they cannot. An entry that applies only inside a folder is not this
+/// entry's, and a deny entry is not weighed: the answer errs towards
+/// "others can".
+pub fn windows_others_can_change(access: &WindowsAccess) -> bool {
+    let owner = access.owner.as_ref().map(|account| account.sid.as_str());
+    match &access.list {
+        WindowsList::Missing | WindowsList::Unreadable => true,
+        WindowsList::Entries(entries) => entries.iter().any(|entry| {
+            let sid = entry.who.sid.as_str();
+            entry.effect == EntryEffect::Allow
+                && entry.flags & inherit::INSIDE_ONLY == 0
+                && entry.mask & WINDOWS_CHANGE_RIGHTS != 0
+                && Some(sid) != owner
+                && !WINDOWS_TRUSTED.contains(&sid)
+                && !sid.starts_with(WINDOWS_INSTALLER)
+        }),
+    }
+}
+
+/// Whether anyone but the owner (and, on Windows, the system and the
+/// administrators) can change the file or folder at `path`, following a
+/// final link to what it names (alpha 6, the trust door the plan's commit
+/// 8 makes public; lane HK's script check calls it on every system).
+///
+/// On Linux and macOS: the mode bits give write to the group or to
+/// everyone (`0o022`). On Windows: the access list, read by the platform
+/// module, grants a change right to another account
+/// ([`windows_others_can_change`]). Elsewhere: never.
+pub fn others_can_change(path: &std::path::Path) -> Result<bool, crate::VfsError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let metadata = std::fs::metadata(path)?;
+        Ok(metadata.permissions().mode() & 0o022 != 0)
+    }
+    #[cfg(windows)]
+    {
+        let target = std::fs::canonicalize(path)?;
+        let facts = crate::sys::access_facts(&target)?;
+        Ok(facts.windows.as_ref().is_none_or(windows_others_can_change))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
+        Ok(false)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The trust door's Windows rule over lists as read: the owner, the
+    /// system and the administrators may change; anyone else with a change
+    /// right, a missing list or an unreadable one makes "others can".
+    #[test]
+    fn others_can_change_follows_the_owner_and_the_trusted_accounts() {
+        let account = |sid: &str| Account {
+            name: None,
+            sid: sid.to_owned(),
+            group: false,
+        };
+        let entry = |sid: &str, mask: u32, flags: u8| AccessEntry {
+            effect: EntryEffect::Allow,
+            who: account(sid),
+            mask,
+            flags,
+            inherited_from: None,
+        };
+        let owner = "S-1-5-21-1-2-3-1001";
+        let list = |entries: Vec<AccessEntry>| {
+            WindowsAccess::new(Some(account(owner)), WindowsList::Entries(entries), false)
+        };
+        let full = 0x001F_01FF;
+        let read = 0x0012_0089;
+        let kept = list(vec![
+            entry(owner, full, 0),
+            entry("S-1-5-18", full, 0),
+            entry("S-1-5-32-544", full, 0),
+            entry("S-1-5-32-545", read, 0),
+            // Others' rights on what is inside only, not here.
+            entry("S-1-5-11", full, inherit::INSIDE_ONLY),
+        ]);
+        assert!(!windows_others_can_change(&kept));
+        let users_modify = list(vec![
+            entry(owner, full, 0),
+            entry("S-1-5-11", 0x0013_01BF, 0),
+        ]);
+        assert!(windows_others_can_change(&users_modify));
+        let everyone_write = list(vec![entry("S-1-1-0", 0x4000_0000, 0)]);
+        assert!(windows_others_can_change(&everyone_write));
+        let mut denied = entry("S-1-5-11", full, 0);
+        denied.effect = EntryEffect::Deny;
+        assert!(!windows_others_can_change(&list(vec![denied])));
+        assert!(windows_others_can_change(&WindowsAccess::new(
+            None,
+            WindowsList::Missing,
+            false
+        )));
+        assert!(windows_others_can_change(&WindowsAccess::new(
+            None,
+            WindowsList::Unreadable,
+            false
+        )));
+    }
+
+    /// The door reads a real file without changing it; what it says
+    /// depends on this computer's lists, so only that it answers is held,
+    /// and a missing file is an error.
+    #[test]
+    fn others_can_change_answers_for_a_file_and_refuses_a_missing_one() {
+        let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        assert!(others_can_change(&here).is_ok());
+        assert!(others_can_change(&here.with_file_name("no-such-file.toml")).is_err());
+    }
 
     fn acl(entries: &[(AclTag, u32, Option<u32>)]) -> PosixAcl {
         PosixAcl {

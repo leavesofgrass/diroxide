@@ -276,16 +276,11 @@ impl App {
     /// holds them. Letters jump by name; Enter runs a command.
     pub(super) fn keyboard_list(&self, first: String) -> ListModel {
         let mut rows = vec![ListRow::new(HELP_ROW, first)];
-        let layers = [
-            (Layer::Global, "Everywhere"),
-            (Layer::Panel, "In a panel"),
-            (Layer::List, "In any list"),
-            (Layer::Viewer, "In the viewer"),
-            (Layer::Preview, "In the preview"),
-            (Layer::Dialog, "In a question"),
-        ];
+        // Every layer, from `Layer::ALL`, so none can drop from the list
+        // (spike S8's finding, lane P6).
         let mut keyless: Vec<&commands::CommandInfo> = Vec::new();
-        for (layer, heading) in layers {
+        for layer in Layer::ALL {
+            let heading = layer.heading();
             let mut lines = Vec::new();
             for info in CATALOG.iter().filter(|i| i.layer == layer) {
                 let keys: Vec<String> = self

@@ -1472,6 +1472,12 @@ pub(crate) fn undo_words(kind: Option<&JobKind>, done: u64) -> String {
         Some(JobKind::Sign) => "sign",
         // Remove the internet mark, its items written back (lane AF).
         Some(JobKind::EditMetadata) => "mark removal",
+        // Alpha 6's three kinds, their words reserved by lane P6: the
+        // extended-attribute editor (XA), tag writes (GA) and a link in
+        // place of duplicates (FA).
+        Some(JobKind::EditExtended) => "attribute edit",
+        Some(JobKind::EditTags) => "tag write",
+        Some(JobKind::Deduplicate) => "link in place",
         _ => "job",
     };
     let how = match kind {
@@ -1534,6 +1540,30 @@ mod undo_words_tests {
             "Undid move: 3 items are back"
         );
         assert_eq!(undo_words(None, 1), "Undid job: 1 item is back");
+        // Alpha 6's three kinds (lane P6), each with its cell count.
+        for (kind, done, line, cells) in [
+            (
+                JobKind::EditExtended,
+                1,
+                "Undid attribute edit: 1 item is back",
+                36,
+            ),
+            (
+                JobKind::EditTags,
+                2,
+                "Undid tag write: 2 items are back",
+                33,
+            ),
+            (
+                JobKind::Deduplicate,
+                4,
+                "Undid link in place: 4 items are back",
+                37,
+            ),
+        ] {
+            assert_eq!(undo_words(Some(&kind), done), line);
+            assert_eq!(line.chars().count(), cells, "{line}");
+        }
         for line in [
             "Undid encrypt: 1 item is in the trash",
             "Undid decrypt: 2 items are in the trash",

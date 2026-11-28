@@ -69,6 +69,12 @@ pub struct DetailRow {
     /// for stripping.
     #[serde(default)]
     pub private: bool,
+    /// An optional help line for the row, said on request after the row
+    /// (alpha 6): what the fact means, "Hard links: names this file has
+    /// in this volume". Left out of the wire when there is none, so a
+    /// plugin or a file of an earlier build reads the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub help: Option<String>,
 }
 
 impl DetailRow {
@@ -85,12 +91,19 @@ impl DetailRow {
             value: value.into(),
             group,
             private: false,
+            help: None,
         }
     }
 
     /// The same fact, marked private.
     pub fn private(mut self) -> Self {
         self.private = true;
+        self
+    }
+
+    /// The same fact with a help line.
+    pub fn with_help(mut self, help: impl Into<String>) -> Self {
+        self.help = Some(help.into());
         self
     }
 
@@ -130,5 +143,21 @@ mod tests {
         assert_eq!(rows[0].spoken(), "Dimensions: 4032 by 3024");
         assert_eq!(rows[1].group.heading(), "Dates");
         assert!(rows[2].private);
+    }
+
+    /// The help line is optional, left out of the wire when absent, and a
+    /// row written before it still reads.
+    #[test]
+    fn a_help_line_is_optional_and_old_rows_still_read() {
+        let row = DetailRow::new("size", "Size", "12 bytes", DetailGroup::Size);
+        let json = serde_json::to_string(&row).unwrap();
+        assert!(!json.contains("help"), "{json}");
+        let old = r#"{"key":"size","label":"Size","value":"12 bytes","group":"size"}"#;
+        let read: DetailRow = serde_json::from_str(old).unwrap();
+        assert_eq!(read, row);
+        let help = "Hard links: names this file has in this volume";
+        let row = row.with_help(help);
+        let back: DetailRow = serde_json::from_str(&serde_json::to_string(&row).unwrap()).unwrap();
+        assert_eq!(back.help.as_deref(), Some(help));
     }
 }

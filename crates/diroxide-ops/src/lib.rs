@@ -60,9 +60,13 @@ mod resume_tests;
 mod run;
 #[cfg(test)]
 mod run_tests;
+// Save as script (alpha 6, lane SW; reserved by lane P6).
+pub mod script_out;
 pub mod sidecar;
 pub mod split;
 pub mod sync;
+// Saved tasks that run one plan (alpha 6, lane TK; reserved by lane P6).
+pub mod tasks;
 #[cfg(test)]
 mod testing;
 // The arrival tracker (W3t, plan commit 33).

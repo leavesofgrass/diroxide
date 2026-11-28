@@ -167,6 +167,27 @@ pub(super) enum Wants {
     /// The dialogs of the flat view, collections and recent files (alpha
     /// 5, lane LA; reserved by lane P5).
     Lists(super::collections::ListsWants),
+    /// The dialogs of saved tasks and Save as script (alpha 6, lane KA;
+    /// reserved by lane P6).
+    #[allow(
+        dead_code,
+        reason = "reserved for an alpha 6 app lane by the contract step (P6)"
+    )]
+    Tasks(super::tasks::TasksWants),
+    /// The dialogs of the extended-attribute editor (alpha 6, lane XA;
+    /// reserved by lane P6).
+    #[allow(
+        dead_code,
+        reason = "reserved for an alpha 6 app lane by the contract step (P6)"
+    )]
+    Extended(super::extended::ExtendedWants),
+    /// The dialogs of tag editing and labels as text (alpha 6, lane GA;
+    /// reserved by lane P6).
+    #[allow(
+        dead_code,
+        reason = "reserved for an alpha 6 app lane by the contract step (P6)"
+    )]
+    Tags(super::tags::TagsWants),
 }
 
 impl Wants {
@@ -258,6 +279,11 @@ impl Wants {
             Wants::Sync(wants) => wants.purpose(),
             Wants::Dups(wants) => wants.purpose(),
             Wants::Lists(wants) => wants.purpose(),
+            // Reserved for alpha 6's app lanes (lane P6): no purpose yet;
+            // each lane writes its own with its first dialog.
+            Wants::Tasks(wants) => App::tasks_purpose(wants),
+            Wants::Extended(wants) => App::extended_purpose(wants),
+            Wants::Tags(wants) => App::tags_purpose(wants),
         }
     }
 }
@@ -500,6 +526,10 @@ impl App {
             Wants::Sync(wants) => self.sync_accept(wants, row, &text),
             Wants::Dups(wants) => self.dups_accept(wants, row, &text),
             Wants::Lists(wants) => self.lists_accept(wants, row, &text),
+            // Reserved for alpha 6's app lanes (lane P6).
+            Wants::Tasks(wants) => self.tasks_accept(wants, row, &text),
+            Wants::Extended(wants) => self.extended_accept(wants, row, &text),
+            Wants::Tags(wants) => self.tags_accept(wants, row, &text),
         }
     }
 
@@ -519,6 +549,10 @@ impl App {
             Wants::Sync(wants) => self.sync_yes(wants),
             Wants::Dups(wants) => self.dups_yes(wants),
             Wants::Lists(wants) => self.lists_yes(wants),
+            // Reserved for alpha 6's app lanes (lane P6).
+            Wants::Tasks(wants) => self.tasks_yes(wants),
+            Wants::Extended(wants) => self.extended_yes(wants),
+            Wants::Tags(wants) => self.tags_yes(wants),
             _ => Vec::new(),
         }
     }
@@ -547,6 +581,10 @@ impl App {
             Wants::Sync(wants) => self.sync_escape(wants),
             Wants::Dups(wants) => self.dups_escape(wants),
             Wants::Lists(wants) => self.lists_escape(wants),
+            // Reserved for alpha 6's app lanes (lane P6).
+            Wants::Tasks(wants) => self.tasks_escape(wants),
+            Wants::Extended(wants) => self.extended_escape(wants),
+            Wants::Tags(wants) => self.tags_escape(wants),
             _ => Vec::new(),
         }
     }

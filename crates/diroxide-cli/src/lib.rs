@@ -105,6 +105,9 @@ pub enum Invocation {
     Sync(cmd::sync::SyncArgs),
     /// The paths on standard input as a list (`diro -`, alpha 5).
     StdinList(cmd::stdin_list::StdinListArgs),
+    /// List, show, run or schedule a saved task (alpha 6, lane CL;
+    /// reserved by lane P6).
+    Task(cmd::task::TaskArgs),
     /// Print the version.
     Version,
     /// Print the help.
@@ -340,6 +343,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation, CliError> {
         "rename" => cmd::rename::parse(&args[1..]).map(|a| Invocation::Rename(Box::new(a))),
         "dups" => cmd::dups::parse(&args[1..]).map(Invocation::Dups),
         "sync" => cmd::sync::parse(&args[1..]).map(Invocation::Sync),
+        "task" => cmd::task::parse(&args[1..]).map(Invocation::Task),
         _ if cmd::stdin_list::wants(&args) => {
             cmd::stdin_list::parse(&args).map(Invocation::StdinList)
         }
@@ -387,6 +391,7 @@ pub fn run(
         Invocation::Rename(args) => cmd::rename::run(&args, input, out),
         Invocation::Dups(args) => cmd::dups::run(&args, out),
         Invocation::Sync(args) => cmd::sync::run(&args, out),
+        Invocation::Task(args) => cmd::task::run(&args, out),
         Invocation::StdinList(args) => cmd::stdin_list::run(&args, input, out),
     }
 }
@@ -608,6 +613,11 @@ mod tests {
         assert!(matches!(
             parse(args(&["sync", "a", "b", "-n"])),
             Ok(Invocation::Sync(_))
+        ));
+        // Alpha 6's route, reserved by lane P6 for lane CL.
+        assert!(matches!(
+            parse(args(&["task", "run", "photos-to-nas", "--dry-run"])),
+            Ok(Invocation::Task(_))
         ));
     }
 

@@ -36,6 +36,33 @@ pub enum TaskKind {
     Plugin,
     /// Only logs and announces the arrival.
     Tell,
+    /// Synchronizes two places in [`TaskConfig::mode`] (alpha 6): one plan,
+    /// run by hand or by `diro task run`, never by a folder's arrivals.
+    Synchronize,
+    /// Renames the files of a place that pass [`TaskConfig::filter`] by a
+    /// rename recipe ([`TaskConfig::rename`]) or a saved preset
+    /// ([`TaskConfig::preset`]) (alpha 6).
+    Rename,
+    /// Moves the files of a place that pass [`TaskConfig::filter`] to the
+    /// trash, every one listed in the plan (alpha 6).
+    Trash,
+}
+
+impl TaskKind {
+    /// Whether the task handles each file that arrives in a watched
+    /// folder (the six kinds of alpha 4), rather than one plan over a
+    /// place (alpha 6's synchronize, rename and trash).
+    pub const fn runs_per_file(self) -> bool {
+        matches!(
+            self,
+            TaskKind::Convert
+                | TaskKind::Move
+                | TaskKind::Copy
+                | TaskKind::Script
+                | TaskKind::Plugin
+                | TaskKind::Tell
+        )
+    }
 }
 
 /// What starts a task.
@@ -45,7 +72,60 @@ pub enum TriggerKind {
     /// A file that arrives in a folder and stops changing.
     #[default]
     Folder,
+    /// The owner starts it: the Tasks list, or `diro task run` from a
+    /// shell or a schedule line the owner registers himself (alpha 6).
+    Manual,
 }
+
+/// Where a one-plan task's places come from when it does not write them
+/// as [`TaskConfig::here`] and [`TaskConfig::there`] (alpha 6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TaskPlaces {
+    /// Whatever the panels show when it runs: this panel is `here`, the
+    /// other panel `there`. A run from a shell has no panels and refuses.
+    Panels,
+}
+
+/// How a synchronize task decides each row, the engine's modes in a task
+/// file's words (alpha 6).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TaskSyncMode {
+    /// Copy what is missing or newer here to there; nothing is removed.
+    #[default]
+    UpdateThere,
+    /// Copy what is missing or newer there to here; nothing is removed.
+    UpdateHere,
+    /// Copy each way, the newer file wins; nothing is removed.
+    BothWays,
+    /// Make there the same as here, every removal listed and approved.
+    MirrorThere,
+    /// Make here the same as there, every removal listed and approved.
+    MirrorHere,
+}
+
+/// What an unattended run does when its plan has a question for the
+/// owner (alpha 6). The only word: it stops, and its report says the
+/// question.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OnQuestion {
+    /// Stops the run before any change, the question in its report.
+    #[default]
+    Stop,
+}
+
+/// A rename task's recipe, kept as the TOML table it was written as: the
+/// engine's rename recipe (`passes`, `compound-extensions`), read by the
+/// job engine, which the config crate does not depend on (alpha 6).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RenameRecipe(pub toml::Table);
+
+// A rename recipe holds words, numbers and switches, never a float that
+// is not equal to itself, so equality is total.
+impl Eq for RenameRecipe {}
 
 /// What the first turn-on does with the files already waiting.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -198,6 +278,30 @@ pub struct TaskConfig {
     pub plugin: Option<String>,
     /// The folder a move or copy puts the file in.
     pub to: Option<String>,
+    // Alpha 6's keys, for the one-plan kinds (synchronize, rename,
+    // trash). Every one is optional and left out of the written form when
+    // absent, so a watched folder's task still reads in the engine's
+    // strict shape (ruling R1).
+    /// Where the places come from: `panels`. Without it, [`Self::here`]
+    /// and [`Self::there`] are written.
+    pub places: Option<TaskPlaces>,
+    /// The place a rename or trash works in, and a synchronize's first
+    /// side: a literal absolute path, as [`TriggerConfig::home`].
+    pub here: Option<String>,
+    /// A synchronize's other side: a literal absolute path.
+    pub there: Option<String>,
+    /// A synchronize's mode.
+    pub mode: Option<TaskSyncMode>,
+    /// A rename task's saved preset, by its name in `rename-presets.toml`.
+    pub preset: Option<String>,
+    /// A rename task's own recipe, `[rename]`, beside or instead of a
+    /// preset.
+    pub rename: Option<RenameRecipe>,
+    /// A filter expression the files of a rename or trash task must pass:
+    /// `name *.tmp and older than 30 days`.
+    pub filter: Option<String>,
+    /// What an unattended run does with a question: `stop`.
+    pub on_question: Option<OnQuestion>,
     /// When it runs.
     pub trigger: TriggerConfig,
     /// How each file is handled.
@@ -207,6 +311,13 @@ pub struct TaskConfig {
 }
 
 impl TaskConfig {
+    /// Whether the task belongs in the Watched folders list: a folder's
+    /// trigger and a kind that handles each arriving file. Every task,
+    /// these included, belongs in the Tasks list.
+    pub fn is_watched_folder(&self) -> bool {
+        self.trigger.kind == TriggerKind::Folder && self.kind.runs_per_file()
+    }
+
     /// Reads a task file's text; `file` names it in a parse error
     /// (`tasks/scans.toml`).
     pub fn from_toml(text: &str, file: &str) -> Result<Self, ConfigError> {

@@ -69,6 +69,12 @@ pub mod dups_ui;
 pub mod lists;
 pub mod rename_batch;
 pub mod sync_ui;
+// Reserved for alpha 6's app lanes by the contract step (lane P6): each
+// lane's requests and notes (KA, TA, XA, GA), and the tree's model (TA).
+pub mod extended_ui;
+pub mod tags_ui;
+pub mod tasks_ui;
+pub mod tree;
 // The Settings Tools page's rows (alpha 4, lane VA).
 pub mod tools_page;
 // Watch this folder (W3t).
