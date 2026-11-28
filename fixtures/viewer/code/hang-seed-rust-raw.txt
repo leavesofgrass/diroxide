@@ -1,0 +1,3 @@
+Mfn main() { let s = r##"raw "# still raw"##; let t = "a\"b"; let c = 'x'; }
+/* /* nested */ comment */ // éééééééééééééééééééééééééééééééééééééééééééééééééé
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
