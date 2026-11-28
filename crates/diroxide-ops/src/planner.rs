@@ -1147,6 +1147,23 @@ impl Engine {
         Ok(plan)
     }
 
+    /// Plans one copy job into several folders, as [`Engine::plan_moves`]
+    /// does for moves: `copies` gives each source with the folder it goes
+    /// into, and a missing folder is made to any depth, each a step in the
+    /// plan and in the undo (alpha 6, lane XL's commit 32; Keep folders
+    /// from a flat view). Reserved by the contract step (lane P6): until
+    /// lane XL fills it, it says copies into several folders are not built.
+    pub fn plan_copies(
+        &self,
+        request: &JobRequest,
+        copies: &[(Place, Place)],
+        control: &JobControl,
+        sink: &dyn JobSink,
+    ) -> Result<Plan, OpsError> {
+        let _ = (request, copies, control, sink);
+        Err(OpsError::NotBuilt("copies into several folders".to_owned()))
+    }
+
     /// Plans links of a chosen kind (symbolic, junction or hard) for a
     /// link request; [`Engine::plan`] makes symbolic links.
     pub fn plan_links(&self, request: &JobRequest, kind: LinkKind) -> Result<Plan, OpsError> {

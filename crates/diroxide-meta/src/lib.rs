@@ -32,12 +32,17 @@ pub mod fuzzing;
 pub mod guard;
 pub mod image;
 pub mod json;
+// The rename engine's field lookup over the details fields (alpha 6, lane
+// RT; reserved by lane P6).
+pub mod lookup;
 pub mod origin;
 pub mod pipeline;
 pub mod privacy;
 pub mod reader;
 pub mod readers;
 pub mod strip;
+// Tag editing, the library half (alpha 6, lane RT; reserved by lane P6).
+pub mod tags;
 pub mod tools;
 pub mod words;
 
