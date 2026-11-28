@@ -103,10 +103,22 @@ pub fn structure_symbols(language: Language, lines: &[String]) -> Option<Vec<Sym
 pub fn markdown_headings(text: &str) -> Vec<Symbol> {
     let mut found = Vec::new();
     let mut open: Option<(u8, usize, String)> = None;
+    // The line count so far, carried forward: counting from the top at
+    // each heading made a file of many headings quadratic (FZ6).
+    let (mut counted_to, mut line) = (0usize, 0usize);
     for (event, range) in Parser::new_ext(text, Options::empty()).into_offset_iter() {
         match event {
             Event::Start(Tag::Heading { level, .. }) => {
-                let line = text[..range.start].matches('\n').count();
+                if range.start > counted_to {
+                    line += text.as_bytes()[counted_to..range.start]
+                        .iter()
+                        .filter(|&&b| b == b'\n')
+                        .count();
+                    counted_to = range.start;
+                } else if range.start < counted_to {
+                    line = text[..range.start].matches('\n').count();
+                    counted_to = range.start;
+                }
                 open = Some((heading_level(level), line, String::new()));
             }
             Event::Text(t) | Event::Code(t) => {
@@ -232,8 +244,10 @@ fn html_headings(lines: &[String]) -> Vec<Symbol> {
             let (Some(level @ b'1'..=b'6'), Some(b'>' | b' ' | b'\t')) = (level, after) else {
                 continue;
             };
+            // No `>` after this one means none after any later one: stop,
+            // or a line of many `<h1 ` scans to its end for each (FZ6).
             let Some(open_end) = lower[start..].find('>').map(|e| start + e + 1) else {
-                continue;
+                break;
             };
             let close = lower[open_end..]
                 .find("</h")
@@ -272,6 +286,7 @@ fn css_selectors(lines: &[String]) -> Vec<Symbol> {
     let mut in_comment = false;
     let mut pending = String::new();
     let mut pending_line = 0usize;
+    let mut begun = false;
     for (n, line) in lines.iter().enumerate() {
         let mut chars = line.chars().peekable();
         while let Some(c) = chars.next() {
@@ -288,7 +303,7 @@ fn css_selectors(lines: &[String]) -> Vec<Symbol> {
                     in_comment = true;
                 }
                 '{' => {
-                    if depth == 0 && !pending.trim().is_empty() {
+                    if depth == 0 && begun {
                         found.push(Symbol::new(
                             SymbolKind::Selector,
                             pending.trim(),
@@ -296,16 +311,25 @@ fn css_selectors(lines: &[String]) -> Vec<Symbol> {
                         ));
                     }
                     pending.clear();
+                    begun = false;
                     depth += 1;
                 }
                 '}' => {
                     depth = depth.saturating_sub(1);
                     pending.clear();
+                    begun = false;
                 }
-                ';' if depth == 0 => pending.clear(),
+                ';' if depth == 0 => {
+                    pending.clear();
+                    begun = false;
+                }
                 c if depth == 0 => {
-                    if pending.trim().is_empty() && !c.is_whitespace() {
+                    // Whether the selector has begun, without trimming the
+                    // whole of it at each character (FZ6: a long run of
+                    // spaces was quadratic).
+                    if !c.is_whitespace() && !begun {
                         pending_line = n;
+                        begun = true;
                     }
                     pending.push(c);
                 }
