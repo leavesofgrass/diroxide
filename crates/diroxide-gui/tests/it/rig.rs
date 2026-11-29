@@ -539,6 +539,129 @@ pub fn app_with(left: &Path, right: &Path, change: impl FnOnce(&mut AppOptions))
     (app, Runtime::with_local())
 }
 
+/// A made-up place of the engine's fake provider, in this system's form:
+/// `D:\set\tree\work` on Windows, `/set/tree/work` elsewhere (the app's
+/// own tree tests' `local`). Never a folder of the disk.
+pub fn made_up(path: &str) -> Place {
+    if cfg!(windows) {
+        Place::parse(&format!("D:{}", path.replace('/', "\\"))).unwrap()
+    } else {
+        Place::parse(path).unwrap()
+    }
+}
+
+/// The made-up folders the tree's tests walk, as the app's tree tests
+/// make them: `work` with `readme.txt`, `2026\q3\notes.txt`,
+/// `2026\q3\drafts\a.txt` and `archive\old.txt`; and `there` for the
+/// other panel. All in memory.
+pub fn tree_folders() -> diroxide_ops::fake::FakeProvider {
+    let fake = diroxide_ops::fake::FakeProvider::new();
+    fake.add_file(&made_up("/set/tree/work/readme.txt"), b"readme");
+    fake.add_file(&made_up("/set/tree/work/2026/q3/notes.txt"), b"notes");
+    fake.add_file(&made_up("/set/tree/work/2026/q3/drafts/a.txt"), b"a");
+    fake.add_file(&made_up("/set/tree/work/archive/old.txt"), b"old");
+    fake.add_folder(&made_up("/set/sync/there"));
+    fake
+}
+
+/// The one way a test gets a window over the engine's fake provider:
+/// the fake is the registry's only local provider (never
+/// `Runtime::with_local()`), so the real disk has no provider in this
+/// window, and the fake's trash is the trash. The guard: a start place
+/// the fake does not hold is refused before the app is built. The
+/// window's keys are the GUI column's, as `diro` builds them; no config
+/// or state folder, so nothing of the owner's is read or written.
+pub fn over_fake(
+    fake: &diroxide_ops::fake::FakeProvider,
+    left: &Place,
+    right: &Place,
+    change: impl FnOnce(&mut AppOptions),
+) -> Result<Rig, String> {
+    over_fake_at(fake, left, right, SIZE, change)
+}
+
+/// The same, the window `size` physical pixels.
+pub fn over_fake_at(
+    fake: &diroxide_ops::fake::FakeProvider,
+    left: &Place,
+    right: &Place,
+    size: (u32, u32),
+    change: impl FnOnce(&mut AppOptions),
+) -> Result<Rig, String> {
+    for place in [left, right] {
+        if !fake.exists(place) {
+            return Err(format!("not a place of the fake: {place}"));
+        }
+    }
+    let mut options = AppOptions::new(left.clone(), right.clone());
+    options.settings.dialog_settle_ms = 0;
+    options.keymap = diroxide_app::Keymap::defaults_for(diroxide_core::KeyColumn::Gui)
+        .for_platform(Platform::current());
+    change(&mut options);
+    let app = App::new(options);
+    let mut registry = diroxide_vfs::Registry::new();
+    registry.set_local(std::sync::Arc::new(fake.clone()));
+    // Nothing is ever started: the system's opener refuses, the launcher
+    // starts nothing, and helper programs go to a double that runs none.
+    let launcher = diroxide_gui::spawn::WindowLauncher::with_starter(Box::new(
+        |_: &diroxide_gui::spawn::Planned| Ok(()),
+    ));
+    let tools = std::sync::Arc::new(crate::doubles::WindowTools::finding(&[]));
+    let mut app = app;
+    app.set_tool_runner(tools.clone());
+    let runtime = Runtime::new(std::sync::Arc::new(registry))
+        .with_trash_bin(std::sync::Arc::new(fake.trash_list()))
+        .with_opener(std::sync::Arc::new(OpensNothing))
+        .with_launcher(std::sync::Arc::new(launcher))
+        .with_tool_runner(tools)
+        .with_components_offline();
+    Ok(Rig::sized(app, runtime, size))
+}
+
+/// An opener that refuses, so a window over the fake never hands a
+/// made-up place to the system.
+struct OpensNothing;
+
+impl diroxide_app::Opener for OpensNothing {
+    fn open(&self, _path: &Path) -> Result<(), String> {
+        Err("a test opens nothing".to_owned())
+    }
+}
+
+/// The tree's window: over [`tree_folders`], `work` on the left and
+/// `there` on the right.
+pub fn tree_window(
+    change: impl FnOnce(&mut AppOptions),
+) -> (Rig, diroxide_ops::fake::FakeProvider) {
+    let fake = tree_folders();
+    let rig = over_fake(
+        &fake,
+        &made_up("/set/tree/work"),
+        &made_up("/set/sync/there"),
+        change,
+    )
+    .unwrap();
+    (rig, fake)
+}
+
+impl Rig {
+    /// The guard every tree test runs: each place the two panels and the
+    /// folder tree show is inside the fake's own set.
+    pub fn assert_inside(&self, fake: &diroxide_ops::fake::FakeProvider) {
+        let app = self.f.app();
+        for side in Side::BOTH {
+            let place = app.panel(side).place();
+            assert!(fake.exists(place), "the {side:?} panel shows {place}");
+        }
+        if let Some(list) = app.tree_rows() {
+            for row in list.rows() {
+                let place = Place::parse(&row.id).unwrap();
+                assert!(fake.exists(&place), "the tree shows {place}");
+            }
+        }
+    }
+}
+
 /// A folder of `names` (files with a few bytes each) and `folders`, in a
 /// new temporary folder on D: under the build folder.
 pub fn fixture(names: &[&str], folders: &[&str]) -> tempfile::TempDir {
