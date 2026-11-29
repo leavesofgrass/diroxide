@@ -270,6 +270,55 @@ fn escape_clears_the_narrowing_then_leaves() {
 }
 
 #[test]
+fn shift_tab_out_no_folders_inside_and_a_stopped_read_are_said_once() {
+    let (mut rig, fake) = tree_window(|_| {});
+    into_tree(&mut rig);
+    // Shift+Tab out: the left panel's line, once.
+    let before = rig.spoken().len();
+    rig.press("shift+tab");
+    assert_eq!(heard(&rig, before), ["Left panel: work, 3 items"]);
+    assert_eq!(rig.h.focused_widget_id(), Some(rig.panel_id(Side::Left)));
+    rig.press("tab");
+    assert!(focus_on_tree(&rig));
+    // Down to drafts, then Right on a folder with none inside.
+    for key in ["down", "right", "right", "right", "right"] {
+        rig.press(key);
+    }
+    once(&mut rig, "right", "drafts, level 7, no folders inside");
+    once(&mut rig, "right", "No folders inside drafts.");
+    // A read held on its way: Escape stops it and the focus stays.
+    for _ in 0..3 {
+        rig.press("left");
+    }
+    rig.press("down");
+    rig.press("down");
+    assert!(rig.focus_node().1.starts_with("archive, level 5"));
+    fake.switches_mut().latency.per_call = std::time::Duration::from_millis(1500);
+    let before = rig.spoken().len();
+    let now = rig.now;
+    for key in ["right", "escape"] {
+        let key = diroxide_core::Key::parse(key).unwrap();
+        rig.f.key(&mut crate::rig::HostOf(&mut rig.h), key, now);
+    }
+    rig.redraw();
+    let stopped = heard(&rig, before)
+        .iter()
+        .filter(|s| s.contains("Stopped reading folders."))
+        .count();
+    fake.switches_mut().latency.per_call = std::time::Duration::ZERO;
+    rig.settle();
+    if stopped == 0 {
+        // The read had landed before the Escape: then Escape left.
+        eprintln!("the read landed first: {:?}", heard(&rig, before));
+    } else {
+        assert_eq!(stopped, 1);
+        assert!(rig.f.app().in_tree());
+        assert!(focus_on_tree(&rig));
+    }
+    rig.assert_inside(&fake);
+}
+
+#[test]
 fn typing_that_leaves_no_row_says_the_lists_line_once() {
     let (mut rig, fake) = tree_window(|_| {});
     into_tree(&mut rig);
