@@ -12,13 +12,20 @@
 //!   times count as the same (2 by default).
 //! - `--dry-run` prints the plan's lines, problems first, and changes
 //!   nothing. Without it the question starts on No, or `--yes` runs it.
+//! - `--script diro|sh|powershell` writes the plan as a script to
+//!   standard output, its bytes exactly, and runs nothing (alpha 6, lane
+//!   CL; lane SW's writers). A plan this command would refuse is refused
+//!   the same way first (ruling R40); a writer's refusal goes to standard
+//!   error whole, and no other form is tried.
 //!
 //! Nothing is removed or replaced for good from a shell: a plan that
 //! would change a place with no trash is refused before anything runs.
 //! The run is one job with the engine's checks: every place it writes
 //! over or removes is read again first, and one that changed since the
 //! compare is skipped with its reason. Ctrl+C stops the compare or the
-//! run.
+//! run. The job is journaled in the state folder under an id claimed for
+//! it (ruling R41), its origin the command line, so the app's Undo finds
+//! it at its next start.
 //!
 //! Exit codes: 0 done, or a dry run; 1 could not run, refused, a No, or
 //! nothing was done; 2 wrong use; 3 partly done.
@@ -26,12 +33,16 @@
 use std::io::Write;
 use std::time::Duration;
 
-use diroxide_core::{JobId, Side};
-use diroxide_ops::JobControl;
+use diroxide_config::Paths;
+use diroxide_core::{Clock, JobId, JobOrigin, Side};
+use diroxide_ops::script_out::{
+    ScriptForm, ScriptHeader, ScriptSource, default_file_name, write_script_as,
+};
 use diroxide_ops::sync::{
     CompareBy, CompareCriteria, CompareProgress, SyncEnv, SyncMode, SyncPlan, compare_dirs,
     plan_sync, run_sync,
 };
+use diroxide_ops::{Engine, JobControl, Journal};
 
 use crate::CliError;
 use crate::cmd::archive::{
@@ -65,6 +76,8 @@ pub struct SyncArgs {
     pub dry_run: bool,
     /// Run without asking.
     pub yes: bool,
+    /// Write the plan as a script in this form and run nothing.
+    pub script: Option<ScriptForm>,
     /// Print the help for `diro sync` and nothing else.
     pub help: bool,
 }
@@ -79,9 +92,70 @@ impl Default for SyncArgs {
             tolerance: diroxide_ops::sync::TOLERANCE,
             dry_run: false,
             yes: false,
+            script: None,
             help: false,
         }
     }
+}
+
+/// A script form by its word: `diro`, `sh` or `powershell`; any other
+/// word is wrong use, never another form.
+pub fn script_form_named(word: &str) -> Result<ScriptForm, CliError> {
+    match word.to_lowercase().as_str() {
+        "diro" => Ok(ScriptForm::Diro),
+        "sh" => Ok(ScriptForm::Posix),
+        "powershell" => Ok(ScriptForm::PowerShell),
+        _ => Err(CliError::Failed(format!(
+            "there is no script form {word}; use diro, sh or powershell"
+        ))),
+    }
+}
+
+/// Writes a script's bytes to standard output exactly, no line added, or
+/// its refusal's lines to standard error, the first first: 0 written, 1
+/// refused. A refused form never falls back to another.
+pub fn write_plan_script(
+    source: &ScriptSource<'_>,
+    form: ScriptForm,
+    clock: &dyn Clock,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<i32, CliError> {
+    let header = ScriptHeader {
+        file_name: default_file_name(form),
+        clock,
+    };
+    match write_script_as(source, form, &header) {
+        Ok(script) => {
+            out.write_all(script.bytes())
+                .and_then(|()| out.flush())
+                .map_err(|e| CliError::Failed(format!("the script could not be written: {e}")))?;
+            Ok(0)
+        }
+        Err(refusal) => {
+            lines(err, &refusal.lines())?;
+            Ok(1)
+        }
+    }
+}
+
+/// The engine for a command-line job, journaled in the state folder of
+/// `paths` under an id claimed for it (ruling R41), so the app's Undo
+/// reads the job at its next start; with no folders, the engine alone
+/// and job 1. Called only when a job will really start.
+pub fn journaled_engine(
+    session: &Session<'_>,
+    paths: Option<&Paths>,
+) -> Result<(Engine, JobId), String> {
+    let engine = session.engine();
+    let Some(paths) = paths else {
+        return Ok((engine, JobId::new(1)));
+    };
+    let journal = Journal::new(paths.state_dir.clone());
+    let job = journal
+        .claim_next_id(JobId::new(0))
+        .map_err(|error| format!("Not run: no journal id: {error}"))?;
+    Ok((engine.with_journal(journal), job))
 }
 
 /// The help for `diro sync`, one usage a line, meaning first.
@@ -99,6 +173,8 @@ pub fn help_text() -> String {
         "--tolerance SECONDS        times this close count as the same; 2 by default",
         "--dry-run, -n              print the plan and change nothing",
         "--yes, -y                  run without asking",
+        "--script FORM              print the plan as a script and run nothing:",
+        "                           diro, sh or powershell; redirect it to a file",
         "",
         "Nothing is removed or replaced for good: a place with no trash is refused.",
         "",
@@ -176,6 +252,7 @@ pub fn parse(args: &[String]) -> Result<SyncArgs, CliError> {
             }
             "--dry-run" | "-n" => parsed.dry_run = true,
             "--yes" | "-y" => parsed.yes = true,
+            "--script" => parsed.script = Some(script_form_named(&value("--script")?)?),
             option if option.starts_with('-') && option.len() > 1 => {
                 return Err(CliError::UnknownOption(option.to_owned()));
             }
@@ -184,6 +261,11 @@ pub fn parse(args: &[String]) -> Result<SyncArgs, CliError> {
     }
     if parsed.help {
         return Ok(parsed);
+    }
+    if parsed.script.is_some() && (parsed.yes || parsed.dry_run) {
+        return Err(CliError::Failed(
+            "--script runs nothing: leave out --yes and --dry-run".to_owned(),
+        ));
     }
     match <[String; 2]>::try_from(places) {
         Ok([here, there]) => {
@@ -206,7 +288,9 @@ pub fn run(args: &SyncArgs, out: &mut dyn Write) -> Result<i32, CliError> {
     let control = JobControl::new();
     let cancel = control.cancel.clone();
     let _ = ctrlc::set_handler(move || cancel.cancel());
-    with_terminal(|session| run_with(args, out, session, &control))
+    let paths = crate::open::paths(false);
+    let mut err = std::io::stderr();
+    with_terminal(|session| run_with(args, out, &mut err, session, paths.as_ref(), &control))
 }
 
 /// The two lines that say which place is which.
@@ -223,11 +307,15 @@ pub fn question(acting: u64) -> String {
     format!("Synchronize {acting} {items}? y or n")
 }
 
-/// Runs `diro sync` in a session, stopped through `control`.
+/// Runs `diro sync` in a session, stopped through `control`; `err` is
+/// standard error, for `--script`'s words; `paths` holds the state
+/// folder the job is journaled in.
 pub fn run_with(
     args: &SyncArgs,
     out: &mut dyn Write,
+    err: &mut dyn Write,
     session: &Session<'_>,
+    paths: Option<&Paths>,
     control: &JobControl,
 ) -> Result<i32, CliError> {
     if args.help {
@@ -251,8 +339,9 @@ pub fn run_with(
     {
         Ok(comparison) => comparison,
         Err(error) => {
+            let words: &mut dyn Write = if args.script.is_some() { err } else { out };
             lines(
-                out,
+                words,
                 &[
                     sentence(&error.to_string()),
                     NOTHING_SYNCHRONIZED.to_owned(),
@@ -262,6 +351,21 @@ pub fn run_with(
         }
     };
     let plan = plan_sync(&comparison, args.mode);
+    if let Some(form) = args.script {
+        // Checked before any question; asks nothing, claims no id.
+        if comparison.cancelled {
+            line(err, NOTHING_SYNCHRONIZED)?;
+            return Ok(1);
+        }
+        if plan.counts().for_good > 0 {
+            lines(
+                err,
+                &[NO_TRASH_THERE.to_owned(), NOTHING_SYNCHRONIZED.to_owned()],
+            )?;
+            return Ok(1);
+        }
+        return write_plan_script(&ScriptSource::Sync(&plan), form, session.clock, out, err);
+    }
     lines(out, &sides_lines(&plan))?;
     lines(out, &plan.lines(false))?;
     if args.dry_run {
@@ -293,16 +397,22 @@ pub fn run_with(
         line(out, last)?;
         return Ok(1);
     }
-    let engine = session.engine();
+    let (engine, job) = match journaled_engine(session, paths) {
+        Ok(found) => found,
+        Err(why) => {
+            lines(out, &[why, NOTHING_SYNCHRONIZED.to_owned()])?;
+            return Ok(1);
+        }
+    };
     let relay = Relay::new();
     let mut unanswered = Unanswered::default();
     let env = SyncEnv {
         engine: &engine,
-        job: JobId::new(1),
+        job,
         control,
         sink: relay.as_ref(),
         hooks_asked: false,
-        origin: diroxide_core::JobOrigin::User,
+        origin: JobOrigin::CommandLine,
     };
     let result = session.drive(&relay, &mut unanswered, || run_sync(&plan, &env));
     unanswered.write(out)?;
