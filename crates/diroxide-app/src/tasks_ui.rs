@@ -59,8 +59,8 @@ pub struct TaskListRow {
     /// A watched folder's state, `Some(true)` when it is on; `None` for a
     /// task run by hand.
     pub watched_on: Option<bool>,
-    /// Its newest run's line, when that run was refused: "Refused: 3 new
-    /// removals; approve again" (ruling R23).
+    /// Its newest run's line, when that run was refused or stopped for a
+    /// question: "Refused: 3 new removals; approve again" (ruling R23).
     pub refused: Option<String>,
     /// The file's modified time in seconds, for the count line's newest.
     pub modified: i64,
@@ -278,10 +278,15 @@ pub mod words {
         diroxide_ops::hot::task::title(name)
     }
 
-    /// A refusal's line with the task's title first, then "refused", then
-    /// why (ruling R23): "Photos to nas refused: 3 new removals; approve
-    /// again" (the meaning in its first 40 cells).
+    /// A run that did not run, the task's title first, then "refused" or
+    /// "stopped", then why (ruling R23): "Photos to nas refused: 3 new
+    /// removals; approve again" (the meaning in its first 40 cells);
+    /// "Photos to nas stopped: needs an answer" (38).
     pub fn refusal_line(title: &str, said: &str) -> String {
+        if let Some(stop) = said.strip_prefix("Stopped: ") {
+            let why = stop.strip_prefix(title).unwrap_or(stop).trim_start();
+            return format!("{title} stopped: {why}");
+        }
         match said.strip_prefix("Refused: ") {
             Some(why) => format!("{title} refused: {why}"),
             None => format!("{title} refused: {said}"),

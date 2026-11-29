@@ -566,7 +566,7 @@ fn an_unattended_refusal_is_said_once_through_the_mark() {
     let dir = scratch();
     let record = TaskRecord::new(dir.path(), "photos-to-nas").unwrap();
     let ledger = record.ledger();
-    assert_eq!(ledger.unsaid_refusal().unwrap(), None, "no runs yet");
+    assert_eq!(ledger.unsaid_not_run().unwrap(), None, "no runs yet");
     let run = |at: i64, outcome: RunOutcome, unattended: bool| RunLine {
         at: Timestamp::from_unix(at, 0),
         outcome,
@@ -579,14 +579,14 @@ fn an_unattended_refusal_is_said_once_through_the_mark() {
     ledger
         .record(&run(1_795_860_000, RunOutcome::Refused, false), 10)
         .unwrap();
-    assert_eq!(ledger.unsaid_refusal().unwrap(), None);
+    assert_eq!(ledger.unsaid_not_run().unwrap(), None);
     // An unattended one is said until marked.
     let refused = run(1_795_860_100, RunOutcome::Refused, true);
     ledger.record(&refused, 10).unwrap();
-    assert_eq!(ledger.unsaid_refusal().unwrap(), Some(refused.clone()));
-    assert_eq!(ledger.unsaid_refusal().unwrap(), Some(refused.clone()));
+    assert_eq!(ledger.unsaid_not_run().unwrap(), Some(refused.clone()));
+    assert_eq!(ledger.unsaid_not_run().unwrap(), Some(refused.clone()));
     ledger.mark_said(&refused).unwrap();
-    assert_eq!(ledger.unsaid_refusal().unwrap(), None, "said once");
+    assert_eq!(ledger.unsaid_not_run().unwrap(), None, "said once");
     assert!(ledger.mark_file().exists());
     assert!(
         !dir.path()
@@ -597,17 +597,32 @@ fn an_unattended_refusal_is_said_once_through_the_mark() {
     // A newer refusal is said again; a finished run after it is not one.
     let later = run(1_795_860_200, RunOutcome::Refused, true);
     ledger.record(&later, 10).unwrap();
-    assert_eq!(ledger.unsaid_refusal().unwrap(), Some(later.clone()));
+    assert_eq!(ledger.unsaid_not_run().unwrap(), Some(later.clone()));
     ledger
         .record(&run(1_795_860_300, RunOutcome::Finished, true), 10)
         .unwrap();
-    assert_eq!(ledger.unsaid_refusal().unwrap(), None);
+    assert_eq!(ledger.unsaid_not_run().unwrap(), None);
     // A mark that cannot be read says the refusal again, never loses it.
     ledger.record(&later, 10).unwrap();
     ledger.mark_said(&later).unwrap();
-    assert_eq!(ledger.unsaid_refusal().unwrap(), None);
+    assert_eq!(ledger.unsaid_not_run().unwrap(), None);
     fs::write(ledger.mark_file(), "not a time").unwrap();
-    assert_eq!(ledger.unsaid_refusal().unwrap(), Some(later));
+    assert_eq!(ledger.unsaid_not_run().unwrap(), Some(later));
+
+    // An unattended run that stopped for a question did not run either:
+    // said once too; one by hand was said when it happened.
+    let stopped = RunLine {
+        said: "Stopped: Photos to nas needs an answer".to_owned(),
+        ..run(1_795_860_400, RunOutcome::Stopped, true)
+    };
+    ledger.record(&stopped, 10).unwrap();
+    assert_eq!(ledger.unsaid_not_run().unwrap(), Some(stopped.clone()));
+    ledger.mark_said(&stopped).unwrap();
+    assert_eq!(ledger.unsaid_not_run().unwrap(), None);
+    ledger
+        .record(&run(1_795_860_500, RunOutcome::Stopped, false), 10)
+        .unwrap();
+    assert_eq!(ledger.unsaid_not_run().unwrap(), None);
 }
 
 #[test]

@@ -153,7 +153,7 @@ fn modified(file: &Path) -> i64 {
 /// Marks a ledger's unsaid refusal as said; a mark that cannot be written
 /// is a warning, and the refusal is said again next time (ruling R23).
 fn mark(ledger: &RunLedger, warnings: &mut Vec<String>) -> Option<String> {
-    let line = ledger.unsaid_refusal().ok().flatten()?;
+    let line = ledger.unsaid_not_run().ok().flatten()?;
     if let Err(error) = ledger.mark_said(&line) {
         warnings.push(error.to_string());
     }
@@ -183,7 +183,9 @@ fn list(paths: &Paths) -> TasksNote {
                     .latest()
                     .ok()
                     .flatten()
-                    .filter(|line| line.outcome == RunOutcome::Refused)
+                    .filter(|line| {
+                        matches!(line.outcome, RunOutcome::Refused | RunOutcome::Stopped)
+                    })
                     .map(|line| line.said)
             });
             TaskListRow {

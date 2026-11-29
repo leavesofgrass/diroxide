@@ -221,13 +221,16 @@ impl RunLedger {
             .and_then(|text| text.trim().parse().ok())
     }
 
-    /// The newest run when it is an unattended refusal newer than the mark
-    /// (ruling R23): what the Tasks list and the app's start say once.
-    pub fn unsaid_refusal(&self) -> Result<Option<RunLine>, OpsError> {
+    /// The newest run when it is an unattended run that did not run,
+    /// refused or stopped for a question, newer than the mark (ruling
+    /// R23): what the Tasks list and the app's start say once, so the
+    /// owner hears that a scheduled task did not run.
+    pub fn unsaid_not_run(&self) -> Result<Option<RunLine>, OpsError> {
         let Some(line) = self.latest()? else {
             return Ok(None);
         };
-        if line.outcome != RunOutcome::Refused || !line.unattended {
+        let not_run = matches!(line.outcome, RunOutcome::Refused | RunOutcome::Stopped);
+        if !not_run || !line.unattended {
             return Ok(None);
         }
         let said = self
