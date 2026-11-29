@@ -177,7 +177,7 @@ fn the_floppy_plan_names_the_file_that_will_not_fit_and_makes_nothing() {
     let said = host.seen.sentences();
     assert_eq!(said[0], "Make FAT image: 1.44 MB floppy, 4 files");
     assert_eq!(said[1], "FAT12, 512-byte clusters, 1.5 MB free");
-    assert!(said[2].starts_with("Will not fit: needs "), "{said:?}");
+    assert!(said[2].starts_with("No room: needs "), "{said:?}");
     assert_eq!(said[3], "First that will not fit: large.bin");
     assert_eq!(said[4], "Not made: 2 problems, said above");
     for line in &said {

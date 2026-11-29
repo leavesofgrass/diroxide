@@ -333,7 +333,7 @@ pub mod make {
         format!("Label not allowed: {most} letters at most")
     }
 
-    /// The next step after [`LABEL_REFUSED`].
+    /// The next step after [`label_refused`].
     pub const LABEL_HINT: &str = "Use letters, digits, spaces, - and _.";
 
     /// A name the kind's rules cannot hold: "Name not allowed in FAT:
@@ -376,11 +376,11 @@ pub mod make {
         format!("Too deep: {} folders most", grouped(most))
     }
 
-    /// The files are more than the image holds: "Will not fit: needs
-    /// 70.0 MB, holds 64.0 MB".
+    /// The files are more than the image holds: "No room: needs 70.0 MB,
+    /// holds 64.0 MB"; the longest sizes still fit 40 cells.
     pub fn will_not_fit(needs: u64, holds: u64) -> String {
         format!(
-            "Will not fit: needs {}, holds {}",
+            "No room: needs {}, holds {}",
             human_size(needs),
             human_size(holds)
         )
@@ -423,7 +423,8 @@ pub mod make {
 
     /// More problems than are said one by one: "And 12 more problems".
     pub fn more_problems(n: u64) -> String {
-        format!("And {} more", count(n, "problem", "problems"))
+        let noun = if n == 1 { "problem" } else { "problems" };
+        format!("And {} more {noun}", grouped(n))
     }
 
     /// The image made is not what was asked, and is not kept: "Not kept:
@@ -689,6 +690,173 @@ mod tests {
             Some("3 names and a loop skipped")
         );
         fits(&listing_notes(2, 999_999).unwrap_or_default());
+    }
+
+    #[test]
+    fn the_image_making_lines_say_their_meaning_first_in_40_cells() {
+        use super::make::*;
+        // Each line, its words, and its cells.
+        let lines = [
+            (
+                iso_plan(120, 1_200_000_000),
+                "Make ISO image: 120 files, 1.2 GB",
+                33,
+            ),
+            (fat_plan("64 MB", 12), "Make FAT image: 64 MB, 12 files", 31),
+            (
+                fat_plan("1.44 MB floppy", 1),
+                "Make FAT image: 1.44 MB floppy, 1 file",
+                38,
+            ),
+            (
+                fat_layout("FAT16", 2048, 61_100_000),
+                "FAT16, 2 KB clusters, 61.1 MB free",
+                34,
+            ),
+            (
+                fat_layout("FAT12", 512, 1_457_664),
+                "FAT12, 512-byte clusters, 1.5 MB free",
+                37,
+            ),
+            (contents(3, 120), "From 3 folders and 120 files", 28),
+            (
+                written(1_200_000_000),
+                "Image written and read back, 1.2 GB",
+                35,
+            ),
+            (made_as("disk.iso"), "Made disk.iso", 13),
+            (
+                writing(40, "disk.iso"),
+                "Writing 40 percent of disk.iso",
+                30,
+            ),
+            (
+                checking(40, "disk.iso"),
+                "Checking 40 percent of disk.iso",
+                31,
+            ),
+            (CANCELLED.to_owned(), "Cancelled: no image made", 24),
+            (NOTHING.to_owned(), "Nothing to put in the image", 27),
+            (
+                NEEDS_LOCAL.to_owned(),
+                "Needs a folder here in the other panel",
+                38,
+            ),
+            (
+                NEEDS_LOCAL_HINT.to_owned(),
+                "Open a folder on this computer there.",
+                37,
+            ),
+            (
+                SOURCE_NOT_LOCAL.to_owned(),
+                "Only files on this computer go in",
+                33,
+            ),
+            (exists("disk.iso"), "Exists already: disk.iso", 24),
+            (
+                CHOOSE_ANOTHER.to_owned(),
+                "Choose another name; none is replaced.",
+                38,
+            ),
+            (image_name_refused("a:b"), "Name not allowed: a:b", 21),
+            (
+                SIZE_NOT_READ.to_owned(),
+                "Size not read: type 64 MB or 2 GB",
+                33,
+            ),
+            (
+                size_too_small(65_536),
+                "Size too small: 65.5 KB is the least",
+                36,
+            ),
+            (
+                size_too_large(2_000_000_000_000),
+                "Size too large: 2.0 TB is the most",
+                34,
+            ),
+            (
+                label_refused(11),
+                "Label not allowed: 11 letters at most",
+                37,
+            ),
+            (
+                LABEL_HINT.to_owned(),
+                "Use letters, digits, spaces, - and _.",
+                37,
+            ),
+            (
+                name_not_allowed("FAT", "a:b"),
+                "Name not allowed in FAT: a:b",
+                28,
+            ),
+            (name_too_long("ISO", "x"), "Name too long for ISO: x", 24),
+            (names_clash("a.txt"), "Names differ only by case: a.txt", 32),
+            (
+                file_too_large("FAT", 4_294_967_295, "a"),
+                "Too large for FAT, 4.3 GB most: a",
+                33,
+            ),
+            (top_too_full(224), "Too many at the top: 224 most", 29),
+            (too_many(200_000), "Too many entries: 200,000 most", 30),
+            (too_deep(64), "Too deep: 64 folders most", 25),
+            (
+                will_not_fit(70_000_000, 64_000_000),
+                "No room: needs 70.0 MB, holds 64.0 MB",
+                37,
+            ),
+            (
+                first_not_fitting("a.bin"),
+                "First that will not fit: a.bin",
+                30,
+            ),
+            (
+                shortened_for_windows(3),
+                "3 names shortened for Windows",
+                29,
+            ),
+            (links_left_out(2), "2 links left out", 16),
+            (specials_left_out(1), "1 special file left out", 23),
+            (unreadable("a"), "Cannot read: a", 14),
+            (not_made(3), "Not made: 3 problems, said above", 32),
+            (more_problems(12), "And 12 more problems", 20),
+            (
+                fat_type_differs("FAT32", "FAT16"),
+                "Not kept: FAT32 made, FAT16 planned",
+                35,
+            ),
+            (
+                read_back_differs("a"),
+                "Not kept: read back differs at a",
+                32,
+            ),
+            (failed("no room"), "Not made: no room", 17),
+            (NEEDS_QEMU.to_owned(), "Needs qemu-img, not found", 25),
+            (
+                GET_QEMU.to_owned(),
+                "Install QEMU's tools to convert images.",
+                39,
+            ),
+            (ONE_IMAGE.to_owned(), "Convert takes one image file", 28),
+            (
+                convert_plan("QCOW2", "disk.img", 1_200_000_000),
+                "Convert to QCOW2: disk.img, 1.2 GB",
+                34,
+            ),
+            (
+                converted("QCOW2", "disk.qcow2"),
+                "Converted to QCOW2: disk.qcow2",
+                30,
+            ),
+            (already("VHD"), "Already VHD: nothing to convert", 31),
+        ];
+        for (line, want, cells) in lines {
+            assert_eq!(line, want);
+            assert_eq!(line.chars().count(), cells, "{line}");
+            fits(&line);
+        }
+        fits(&will_not_fit(999_900_000_000, 999_900_000_000));
+        fits(&fat_layout("FAT32", 32768, 999_900_000_000));
+        fits(&written(999_900_000_000_000));
     }
 
     #[test]
