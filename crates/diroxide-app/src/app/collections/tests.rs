@@ -10,7 +10,7 @@ use diroxide_config::{Paths, RecentAction};
 use diroxide_core::{FixedClock, Key, Timestamp, UtcOffset};
 
 use super::*;
-use crate::app::flat::{KEEP_COPY_NOT_BUILT, KEEP_ONE_LEVEL, KEEP_OR_ONE};
+use crate::app::flat::KEEP_OR_ONE;
 use crate::app::{AppEvent, AppOptions};
 use crate::runtime::Runtime;
 
@@ -377,26 +377,10 @@ fn moving_out_of_a_flat_view_keeps_the_folders_first() {
     focus_row(&mut app, "start");
     let effects = app.accept();
     settle(&mut app, &mut runtime, effects);
-    // Mark every row, then two.txt, two levels down, is refused with
-    // Keep folders.
+    // Mark every row: two.txt, two levels down, moves too (alpha 6).
     for _ in 0..3 {
         press(&mut app, &mut runtime, "space");
     }
-    press(&mut app, &mut runtime, "f6");
-    let effects = app.accept();
-    let said = settle(&mut app, &mut runtime, effects);
-    assert_eq!(said[0], KEEP_ONE_LEVEL);
-    assert_eq!(cells(KEEP_ONE_LEVEL), 40);
-    let effects = app.dialog_escape();
-    settle(&mut app, &mut runtime, effects);
-    // Two.txt unmarked: a.txt and b/one.txt are left.
-    let two = top_rows(&app)
-        .into_iter()
-        .find(|row| row.label == "two.txt")
-        .unwrap()
-        .id;
-    focus_row(&mut app, &two);
-    press(&mut app, &mut runtime, "space");
 
     let said = press(&mut app, &mut runtime, "f6");
     assert_eq!(cells(KEEP_OR_ONE), 35);
@@ -432,11 +416,85 @@ fn moving_out_of_a_flat_view_keeps_the_folders_first() {
     };
     assert!(landed(&["a.txt"]), "{said:?}");
     assert!(landed(&["b", "one.txt"]), "b is made in out: {said:?}");
+    assert!(
+        landed(&["b", "deep", "two.txt"]),
+        "every level is made: {said:?}"
+    );
     assert!(!exists(&fixture, "a.txt"));
-    let two = fixture.root.join("b").unwrap().join("deep").unwrap();
-    let two = two.join("two.txt").unwrap();
-    assert!(Path::new(&two.to_string()).exists(), "not marked");
-    assert_eq!(cells(KEEP_COPY_NOT_BUILT), 39);
+}
+
+/// Copy out of a flat view keeps the folders too, three levels deep, and
+/// asks about a name already taken rather than write over it; its undo
+/// takes the copies and the folders it made away (alpha 6, lane FA).
+#[test]
+fn copying_out_of_a_flat_view_keeps_folders_three_levels_deep() {
+    let fixture = fixture();
+    let work = Path::new(&fixture.root.to_string()).to_path_buf();
+    fs::create_dir_all(work.join("b").join("deep").join("c")).unwrap();
+    fs::write(work.join("b").join("deep").join("c").join("three.txt"), "3").unwrap();
+    let out_dir = work.parent().unwrap().join("out");
+    // A name already taken in the destination: the job asks.
+    fs::create_dir_all(&out_dir).unwrap();
+    fs::write(out_dir.join("a.txt"), "already here").unwrap();
+    let out = Place::parse(&out_dir.to_string_lossy()).unwrap();
+    let mut options = AppOptions::new(fixture.root.clone(), out.clone());
+    options.settings.dialog_settle_ms = 0;
+    let mut app = App::new(options);
+    let paths = Paths::new(fixture.state.join("config"), fixture.state.clone());
+    let mut runtime = Runtime::with_local().with_paths(paths);
+    let start = app.start();
+    settle(&mut app, &mut runtime, start);
+
+    run(&mut app, &mut runtime, ids::FLAT_VIEW);
+    focus_row(&mut app, "start");
+    let effects = app.accept();
+    settle(&mut app, &mut runtime, effects);
+    for _ in 0..4 {
+        press(&mut app, &mut runtime, "space");
+    }
+    let said = press(&mut app, &mut runtime, "f5");
+    assert!(said[0].starts_with(KEEP_OR_ONE), "{said:?}");
+    let effects = app.accept();
+    let mut said = settle(&mut app, &mut runtime, effects);
+    // Any question on the way (the plan, the taken name): the plan's
+    // Yes, and Skip for the name taken, so nothing is written over.
+    for _ in 0..4 {
+        if app.dialogs.is_empty() || app.results_shown() && app.dialog_purpose().is_none() {
+            break;
+        }
+        // The name taken: a choice list, where s goes to a Skip row.
+        let keys: &[&str] = if matches!(app.dialogs.last(), Some((_, Dialog::Question { .. }))) {
+            &["s", "enter"]
+        } else {
+            &["y"]
+        };
+        for key in keys {
+            let effects = app.handle(AppEvent::Key(Key::parse(key).unwrap()));
+            said.extend(settle(&mut app, &mut runtime, effects));
+        }
+    }
+    let three = out_dir.join("b").join("deep").join("c").join("three.txt");
+    assert!(three.exists(), "three levels made: {said:?}");
+    assert!(out_dir.join("b").join("one.txt").exists(), "{said:?}");
+    assert_eq!(
+        fs::read_to_string(out_dir.join("a.txt")).unwrap(),
+        "already here",
+        "a name taken is never written over"
+    );
+    assert!(exists(&fixture, "a.txt"), "a copy leaves the source");
+    // Undo takes the copies and the folders made away.
+    close(&mut app, &mut runtime);
+    let undone = run(&mut app, &mut runtime, ids::UNDO);
+    if app.dialog_purpose().is_some() {
+        let effects = app.handle(AppEvent::Key(Key::parse("y").unwrap()));
+        settle(&mut app, &mut runtime, effects);
+    }
+    assert!(!three.exists(), "{undone:?}");
+    assert!(
+        !out_dir.join("b").exists(),
+        "the folders made go: {undone:?}"
+    );
+    assert!(out_dir.join("a.txt").exists());
 }
 
 #[test]
