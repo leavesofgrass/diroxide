@@ -1533,6 +1533,7 @@ impl App {
         self.plugins_start();
         self.components_start();
         self.watched_start();
+        self.tasks_start();
         for side in Side::BOTH {
             let place = self.panel(side).place().clone();
             let focus = self.restored_focus(side);

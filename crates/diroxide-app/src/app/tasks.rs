@@ -115,6 +115,11 @@ impl App {
         self.not_built(&command.id)
     }
 
+    /// At the app's start (called from `App::start`, ruling R23): asks the
+    /// runtime for unattended refusals not yet said, so each is said once.
+    /// Nothing until lane KA fills it.
+    pub(super) fn tasks_start(&mut self) {}
+
     /// The purpose's name of one of these dialogs, for the window's test
     /// of every purpose; lane KA replaces this with its purpose function.
     pub(super) fn tasks_purpose(wants: &TasksWants) -> &'static str {
