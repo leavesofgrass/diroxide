@@ -23,20 +23,20 @@ use crate::lists::{CollectionRow, ListPurpose, ListsAsk, ListsNote};
 
 /// The sentence when there is no state folder (a test, or a run that
 /// could not make one).
-const NO_STATE: &str = "Lists need a state folder, and this run has none.";
+pub(super) const NO_STATE: &str = "Lists need a state folder, and this run has none.";
 
 /// How places looked up came out: there, gone, not checked.
 #[derive(Default)]
-struct Looked {
-    hits: Vec<SearchHit>,
-    gone: Vec<Place>,
-    unknown: u64,
+pub(super) struct Looked {
+    pub(super) hits: Vec<SearchHit>,
+    pub(super) gone: Vec<Place>,
+    pub(super) unknown: u64,
 }
 
 /// Looks each place up through its provider: the ones there with their
 /// entries, the gone ones, and a count of those that could not be
 /// checked (listed as plain files, so they still show).
-fn look_up(registry: &Registry, places: Vec<Place>) -> Looked {
+pub(super) fn look_up(registry: &Registry, places: Vec<Place>) -> Looked {
     let ctx = OpContext::new();
     let mut looked = Looked::default();
     for place in places {
@@ -77,6 +77,25 @@ impl Runtime {
         } = ask
         {
             self.flat_walk(list, root, options);
+            return;
+        }
+        if let ListsAsk::PlanCopies { request, copies } = ask {
+            // Planned by the engine as moves into several folders are
+            // (`Request::PlanMoves`), so the checks and the queue's note
+            // of a planned job are any copy's.
+            self.scheduler.planned(&request);
+            let engine = self.engine.clone();
+            let control = diroxide_ops::JobControl::new();
+            self.worker(move |shared| {
+                let sink = super::forward_sink(request.id, shared, &engine, &control);
+                let result = engine
+                    .plan_copies(&request, &copies, &control, &sink)
+                    .map(Box::new);
+                shared.send(AppEvent::Planned {
+                    job: request.id,
+                    result,
+                });
+            });
             return;
         }
         if let ListsAsk::Places {
@@ -246,7 +265,9 @@ fn state_work(paths: &Paths, registry: &Registry, ask: ListsAsk) -> Option<Lists
             ))),
         },
         // Answered on the runtime's own thread above.
-        ListsAsk::Flat { .. } | ListsAsk::Places { .. } => return None,
+        ListsAsk::Flat { .. } | ListsAsk::Places { .. } | ListsAsk::PlanCopies { .. } => {
+            return None;
+        }
     };
     Some(note)
 }

@@ -234,6 +234,7 @@ impl App {
                 ListPurpose::Open => "No collections yet. Save as collection makes one.",
                 ListPurpose::Rename => "No collection to rename.",
                 ListPurpose::Remove => "No collection to remove.",
+                ListPurpose::Duplicates => "No collection to search.",
             };
             effects.push(self.say(Message::status(line)));
         } else {
@@ -250,6 +251,10 @@ impl App {
                 ListPurpose::Remove => (
                     "Remove which collection".to_owned(),
                     "Enter asks first; its file goes to the trash. Escape closes.",
+                ),
+                ListPurpose::Duplicates => (
+                    crate::dups_ui::WHICH_COLLECTION.to_owned(),
+                    "Enter finds duplicates among its items; items that are gone are counted, not searched. Escape searches nothing.",
                 ),
             };
             let mut list_rows: Vec<ListRow> = rows
@@ -305,6 +310,9 @@ impl App {
             (ListPurpose::Remove, name) => self.lists_ask(ListsAsk::FileOf {
                 name: name.to_owned(),
             }),
+            (ListPurpose::Duplicates, name) => {
+                effects.extend(self.dups_collection_chosen(side, name));
+            }
         }
         effects
     }

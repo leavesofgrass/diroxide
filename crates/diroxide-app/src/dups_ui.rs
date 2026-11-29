@@ -23,9 +23,10 @@ use std::time::Duration;
 use diroxide_core::format::{count, grouped, human_size};
 use diroxide_core::names::display_name;
 use diroxide_core::{Entry, EntryKind, JobId, Place, Side};
+use diroxide_ops::OpsError;
 use diroxide_ops::dups::{
-    DupError, DupFile, DupOptions, DupProgress, DupResult, DupStage, GroupChoice, KeepRule,
-    Rechecked, Selection, select,
+    ActPlan, DupError, DupEstimate, DupFile, DupOptions, DupProgress, DupResult, DupStage,
+    GroupChoice, KeepRule, LeftOut, Rechecked, Selection, select,
 };
 
 /// Said when marking would leave a group with no copy: 19 cells.
@@ -59,8 +60,300 @@ pub const RULES_TITLE: &str = "Choose copies to keep";
 /// MB.
 pub const LEAST_SIZES: [u64; 4] = [0, 1_000, 1_000_000, 100_000_000];
 
-/// Where Find duplicates looks.
+/// The groups list's action rows, the trash first and the default (alpha
+/// 6, lane FA): 28 cells.
+pub const TRASH_ROW: &str = "Move the marked to the trash";
+
+/// 34 cells.
+pub const HARD_ROW: &str = "Replace the marked with hard links";
+
+/// 38 cells.
+pub const SYMBOLIC_ROW: &str = "Replace the marked with symbolic links";
+
+/// 26 cells.
+pub const FOR_GOOD_ROW: &str = "Delete the marked for good";
+
+/// The list of the two kinds of link, hard links first: 18 cells.
+pub const LINK_KIND_TITLE: &str = "Which kind of link";
+
+/// Said when a link is not made, after No, Escape or a plan with nothing
+/// to link: 15 cells.
+pub const NOTHING_LINKED: &str = "Nothing linked.";
+
+/// Said when a delete for good is not made, after No or Escape: 25
+/// cells.
+pub const NOTHING_DELETED: &str = "Nothing deleted for good.";
+
+/// The typed count's answers that delete nothing: 35, 34 and 37 cells.
+pub const NOTHING_TYPED: &str = "Nothing typed. Nothing was deleted.";
+
+/// 34 cells.
+pub const NOT_A_NUMBER: &str = "Not a number. Nothing was deleted.";
+
+/// 37 cells.
+pub const NUMBER_TOO_LONG: &str = "Number too long. Nothing was deleted.";
+
+/// Said when the plan made after the typed count removes other places
+/// than the ones listed: 40 cells.
+pub const COPIES_CHANGED: &str = "The copies changed. Nothing was deleted.";
+
+/// Said when a plan would remove a copy that is kept: 37 cells.
+pub const KEPT_WOULD_GO: &str = "Refused: a kept copy would be removed";
+
+/// The jobs line of a search waiting on its large-read question: 23
+/// cells.
+pub const WAITING: &str = "Waiting for your answer";
+
+/// Said when the hash cache cannot be read: the search goes on without
+/// it. 29 cells.
+pub const CACHE_NOT_READ: &str = "Hash cache could not be read.";
+
+/// Said when the hash cache cannot be saved after a search: 30 cells.
+pub const CACHE_NOT_SAVED: &str = "Hash cache could not be saved.";
+
+/// Said for Yes to a large-read question whose search has ended: 30
+/// cells.
+pub const SEARCH_ENDED: &str = "That search has already ended.";
+
+/// The scope list's row for a collection: 15 cells.
+pub const IN_A_COLLECTION: &str = "In a collection";
+
+/// The title of the list of collections to search: 35 cells.
+pub const WHICH_COLLECTION: &str = "Find duplicates in which collection";
+
+/// The row of Find duplicates that brings back the marks kept after
+/// Escape: "Last search: 3 groups, 2 marked" (31).
+pub fn last_search_row(view: &DupView) -> String {
+    format!(
+        "Last search: {}, {} marked",
+        count(view.result.groups.len() as u64, "group", "groups"),
+        grouped(view.marked_totals().0 as u64)
+    )
+}
+
+/// A collection's items that are gone, not searched: "2 items gone, not
+/// searched." (27).
+pub fn gone_line(gone: u64) -> String {
+    format!("{} gone, not searched.", count(gone, "item", "items"))
+}
+
+/// What a job of duplicates does to the marked copies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DupAct {
+    /// Replaced with links of this kind to the copies kept.
+    Link(diroxide_core::access::LinkKind),
+    /// Deleted for good, with no undo.
+    DeleteForGood,
+}
+
+/// A job of duplicates that runs, kept until its report is said.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActRun {
+    /// What it does.
+    pub act: DupAct,
+    /// How many copies its plan acts on.
+    pub copies: usize,
+    /// The bytes each marked copy frees, by its place.
+    pub sizes: Vec<(Place, u64)>,
+}
+
+/// Duplicates' and the lists' own state for the session (lane FA; ruling
+/// R37): nothing here is saved.
+#[derive(Debug, Default)]
+pub struct DupsState {
+    /// The groups and their marks kept after Escape on the groups list,
+    /// for this session only; dropped by a new search and by any job of
+    /// duplicates.
+    pub kept: Option<DupView>,
+    /// The jobs of duplicates that run, by job.
+    pub runs: std::collections::HashMap<JobId, ActRun>,
+    /// The flat view's settings, kept for the session while the setting
+    /// `flat.remember` is on.
+    pub flat: Option<diroxide_search::FlatOptions>,
+}
+
+/// "Link 3 copies to the ones kept?" (31), "Link 1 copy to the one
+/// kept?" (28).
+pub fn link_question(copies: usize) -> String {
+    if copies == 1 {
+        return "Link 1 copy to the one kept?".to_owned();
+    }
+    format!("Link {} copies to the ones kept?", grouped(copies as u64))
+}
+
+/// "Delete 4 files for good?" (24), "Delete 1 file for good?" (23).
+pub fn for_good_question(files: usize) -> String {
+    format!("Delete {} for good?", count(files as u64, "file", "files"))
+}
+
+/// The typed count's label: "Type 4 to delete 4 files for good" (33),
+/// "Type 1 to delete 1 file for good" (32).
+pub fn for_good_label(files: usize) -> String {
+    format!(
+        "Type {files} to delete {} for good",
+        count(files as u64, "file", "files")
+    )
+}
+
+/// The typed count read: trimmed, then a whole number of digits only. An
+/// empty text, a text that is not a number and a number too long to hold
+/// are each refused with the line that says so; none of them panics.
+pub fn typed_count(text: &str) -> Result<u64, &'static str> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(NOTHING_TYPED);
+    }
+    if !text.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(NOT_A_NUMBER);
+    }
+    text.parse::<u64>().map_err(|_| NUMBER_TOO_LONG)
+}
+
+/// A number typed that is not the count: "Typed 5. Nothing was deleted."
+/// (29).
+pub fn typed_wrong(typed: u64) -> String {
+    format!("Typed {typed}. Nothing was deleted.")
+}
+
+/// One copy to be deleted for good, its name first, then its folder,
+/// then the copy kept for it: "a.txt, in D:\m, kept: D:\k\a.txt".
+pub fn for_good_row(marked: &Place, kept: &Place) -> String {
+    let name = marked.name().map(display_name).unwrap_or_default();
+    match marked.parent() {
+        Some(folder) => format!("{name}, in {folder}, kept: {kept}"),
+        None => format!("{name}, kept: {kept}"),
+    }
+}
+
+/// The places a plan of duplicates removes, each with the copy kept for
+/// it, in the plan's order.
+pub fn act_pairs(plan: &diroxide_ops::Plan) -> Vec<(Place, Place)> {
+    plan.steps
+        .iter()
+        .filter_map(|step| match step {
+            diroxide_ops::Step::Deduplicate { place, kept, .. } => {
+                Some((place.clone(), kept.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The app's own check of a plan of duplicates before it runs (safety
+/// rule 6): no step removes a place that a step keeps, no step's kept
+/// copy is its own place, every step is one of duplicates, and every
+/// group the selection acts on keeps a copy. The refusal's line
+/// otherwise.
+pub fn check_act_plan(plan: &diroxide_ops::Plan, selection: &Selection) -> Result<(), String> {
+    let pairs = act_pairs(plan);
+    if pairs.len() != plan.steps.len() {
+        return Err(KEPT_WOULD_GO.to_owned());
+    }
+    let kept: Vec<&Place> = pairs.iter().map(|(_, kept)| kept).collect();
+    if pairs.iter().any(|(place, _)| kept.contains(&place)) {
+        return Err(KEPT_WOULD_GO.to_owned());
+    }
+    for choice in &selection.choices {
+        if !choice.mark.is_empty() && choice.keep.is_empty() {
+            return Err(format!(
+                "Refused: group {} would keep no copy",
+                choice.group + 1
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The lines said when a job of duplicates ends (safety rules 2 and 7):
+/// the result line, which names the act, then each cause of the copies
+/// not done once, its count first, then the engine's warnings once each.
+/// `done` copies freed `bytes`; `not_done` are the report's failed and
+/// skipped copies with the engine's words.
+pub fn act_result_lines(
+    act: DupAct,
+    planned: usize,
+    done: usize,
+    bytes: u64,
+    cancelled: bool,
+    not_done: &[(Place, String)],
+    warnings: &[(Place, String)],
+) -> Vec<String> {
+    let link = matches!(act, DupAct::Link(_));
+    let mut lines = Vec::new();
+    let copies = |n: usize| count(n as u64, "copy", "copies");
+    if cancelled {
+        let left = planned.saturating_sub(done);
+        lines.push(if link {
+            format!("Cancelled: {done} linked, {left} not.")
+        } else {
+            format!("Cancelled: {done} deleted for good, {left} not.")
+        });
+    } else if done == 0 && !not_done.is_empty() {
+        lines.push(if link {
+            format!("Nothing linked. {} failed.", copies(not_done.len()))
+        } else {
+            format!(
+                "Nothing deleted for good: {} failed.",
+                grouped(not_done.len() as u64)
+            )
+        });
+    } else if done == 0 {
+        lines.push(
+            if link {
+                NOTHING_LINKED
+            } else {
+                NOTHING_DELETED
+            }
+            .to_owned(),
+        );
+    } else if link {
+        lines.push(format!(
+            "Linked {}, {} freed",
+            copies(done),
+            human_size(bytes)
+        ));
+    } else {
+        lines.push(format!(
+            "Deleted {} for good. {} freed.",
+            count(done as u64, "file", "files"),
+            human_size(bytes)
+        ));
+    }
+    // Each cause once, its count first: "3 copies not linked: ..."
+    let verb = if link { "Not linked" } else { "Not deleted" };
+    let said = if link { "not linked" } else { "not deleted" };
+    let mut causes: Vec<(String, usize)> = Vec::new();
+    for (_, why) in not_done {
+        match causes.iter_mut().find(|(cause, _)| cause == why) {
+            Some((_, n)) => *n += 1,
+            None => causes.push((why.clone(), 1)),
+        }
+    }
+    let all_one_cause = done == 0 && !cancelled && causes.len() == 1;
+    for (why, n) in causes {
+        let rest = why.strip_prefix(verb).unwrap_or(&why);
+        if all_one_cause {
+            // The count is in the line above: the cause alone, once, or
+            // the engine's whole line when it is a reason of its own.
+            lines.push(rest.strip_prefix(": ").unwrap_or(&why).to_owned());
+        } else if rest.starts_with(':') || rest.starts_with(',') {
+            lines.push(format!("{} {said}{rest}", copies(n)));
+        } else {
+            lines.push(format!("{} {said}: {rest}", copies(n)));
+        }
+    }
+    let mut seen: Vec<&str> = Vec::new();
+    for (_, warning) in warnings {
+        if !seen.contains(&warning.as_str()) {
+            seen.push(warning);
+            lines.push(warning.clone());
+        }
+    }
+    lines
+}
+
+/// Where Find duplicates looks.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DupScope {
     /// The active panel's folder, and every folder below it.
     ThisFolder,
@@ -69,15 +362,19 @@ pub enum DupScope {
     Marked,
     /// Both panels' folders, as one search.
     BothPanels,
+    /// A collection's items that are there, by its name (alpha 6).
+    Collection(String),
 }
 
 impl DupScope {
-    /// The row id in the scope list.
-    pub fn id(self) -> &'static str {
+    /// The row id in the scope list; a collection's row is the one that
+    /// lists the collections.
+    pub fn id(&self) -> &'static str {
         match self {
             DupScope::ThisFolder => "this",
             DupScope::Marked => "marked",
             DupScope::BothPanels => "both",
+            DupScope::Collection(_) => "collection",
         }
     }
 
@@ -111,6 +408,9 @@ pub struct DupSetup {
     pub ask_above: Option<u64>,
     /// The shortest time between two progress lines, in milliseconds.
     pub interval_ms: u64,
+    /// Whether the search reads and fills the hash cache of the state
+    /// folder; the setting `duplicates.hash_cache` gives its start.
+    pub cache: bool,
 }
 
 impl DupSetup {
@@ -143,18 +443,24 @@ impl DupSetup {
             "off, hashes only"
         };
         let hidden = if self.hidden { "read" } else { "left out" };
+        let cache = if self.cache {
+            "Hash cache: on"
+        } else {
+            "Hash cache: off, reads every file"
+        };
         vec![
             ("find", format!("Find now: {}", self.where_words())),
             ("least", format!("Least size: {least}")),
             ("bytes", format!("Byte check: {bytes}")),
             ("hidden", format!("Hidden files: {hidden}")),
+            ("cache", cache.to_owned()),
         ]
     }
 
     /// Where it looks, in words: "D:\photos", "3 marked entries", "both
     /// panels".
     pub fn where_words(&self) -> String {
-        match self.scope {
+        match &self.scope {
             DupScope::ThisFolder => self
                 .roots
                 .first()
@@ -162,6 +468,7 @@ impl DupSetup {
                 .unwrap_or_default(),
             DupScope::Marked => count(self.roots.len() as u64, "marked entry", "marked entries"),
             DupScope::BothPanels => "both panels".to_owned(),
+            DupScope::Collection(name) => format!("collection {}", display_name(name.as_str())),
         }
     }
 
@@ -190,6 +497,55 @@ pub enum DupsAsk {
         /// The groups and their marks, given back with the answer.
         view: Box<DupView>,
     },
+    /// Plan links in place of the marked copies, as a job (alpha 6). The
+    /// plan never reads the hash cache (ruling R12).
+    Link {
+        /// The planning job, in the Jobs list while it reads.
+        job: JobId,
+        /// The plan's own job, a fresh one.
+        plan_job: JobId,
+        /// Hard or symbolic.
+        kind: diroxide_core::access::LinkKind,
+        /// The groups and their marks, given back with the answer.
+        view: Box<DupView>,
+    },
+    /// Read what a delete for good would delete, planning nothing, as a
+    /// job (the engine's preview).
+    Preview {
+        /// The job.
+        job: JobId,
+        /// The groups and their marks, given back with the answer.
+        view: Box<DupView>,
+    },
+    /// Plan the delete for good with the count the owner typed, as a job.
+    DeleteForGood {
+        /// The planning job.
+        job: JobId,
+        /// The plan's own job, a fresh one.
+        plan_job: JobId,
+        /// The number typed, which reaches the engine as typed.
+        typed: u64,
+        /// The copies the preview listed, each with its kept copy, given
+        /// back with the answer.
+        listed: Vec<(Place, Place)>,
+        /// The groups and their marks, given back with the answer.
+        view: Box<DupView>,
+    },
+    /// Look up a collection's items, for a search of them: the ones there
+    /// are its roots, the gone ones are counted.
+    CollectionRoots {
+        /// The panel that asked.
+        side: Side,
+        /// The collection's name.
+        name: String,
+    },
+    /// The owner's answer to a search waiting on its large-read question.
+    Answer {
+        /// The search.
+        job: JobId,
+        /// Yes goes on; No ends it.
+        yes: bool,
+    },
 }
 
 /// What the runtime answers a [`DupsAsk`].
@@ -213,6 +569,32 @@ pub enum DupsNote {
         /// Copies left out after the search because they are hidden or
         /// in a hidden folder.
         hidden_left_out: u64,
+        /// Lines to say beside the result: the hash cache that could not
+        /// be read or saved.
+        warnings: Vec<String>,
+    },
+    /// A search waits on its large-read question: the worker holds it
+    /// until the owner answers, cancels, or the channel drops.
+    Asked {
+        /// The search.
+        job: JobId,
+        /// Its scope and options.
+        setup: Box<DupSetup>,
+        /// What it would read.
+        estimate: DupEstimate,
+    },
+    /// A collection's items were looked up for a search.
+    CollectionRoots {
+        /// The panel that asked.
+        side: Side,
+        /// The collection's name.
+        name: String,
+        /// The items there, the search's roots.
+        roots: Vec<Place>,
+        /// How many items are gone.
+        gone: u64,
+        /// Or why the collection could not be read.
+        problem: Option<String>,
     },
     /// The check before the trash ended.
     Rechecked {
@@ -222,6 +604,38 @@ pub enum DupsNote {
         view: Box<DupView>,
         /// What may go, and what was held back.
         result: Result<Rechecked, DupError>,
+    },
+    /// A link plan was made, or refused.
+    Linked {
+        /// The planning job.
+        job: JobId,
+        /// Hard or symbolic.
+        kind: diroxide_core::access::LinkKind,
+        /// The groups and their marks.
+        view: Box<DupView>,
+        /// The plan and what it left out, or the engine's refusal.
+        result: Result<Box<ActPlan>, OpsError>,
+    },
+    /// What a delete for good would delete was read.
+    Previewed {
+        /// The job.
+        job: JobId,
+        /// The groups and their marks.
+        view: Box<DupView>,
+        /// Each copy with its kept copy, and the copies left out; or the
+        /// engine's refusal.
+        result: Result<(Vec<(Place, Place)>, Vec<LeftOut>), OpsError>,
+    },
+    /// The delete for good was planned with the typed count, or refused.
+    Deleting {
+        /// The planning job.
+        job: JobId,
+        /// The copies the preview listed.
+        listed: Vec<(Place, Place)>,
+        /// The groups and their marks.
+        view: Box<DupView>,
+        /// The plan, or the engine's refusal.
+        result: Result<Box<ActPlan>, OpsError>,
     },
 }
 
@@ -449,17 +863,26 @@ impl DupView {
         (selection.marked.len(), selection.bytes)
     }
 
-    /// The trash row's words: "Trash the marked: 4 files, 44 KB".
-    pub fn trash_row(&self) -> String {
+    /// The trash row's details, after [`TRASH_ROW`]: "4 files, 44 KB",
+    /// "none marked yet".
+    pub fn trash_details(&self) -> String {
         let (files, bytes) = self.marked_totals();
         if files == 0 {
-            return "Trash the marked: none marked yet".to_owned();
+            return "none marked yet".to_owned();
         }
         format!(
-            "Trash the marked: {}, {}",
+            "{}, {}",
             count(files as u64, "file", "files"),
             human_size(bytes)
         )
+    }
+
+    /// The bytes each marked copy frees, by its place.
+    pub fn sizes_of(&self, places: &[Place]) -> Vec<(Place, u64)> {
+        places
+            .iter()
+            .map(|place| (place.clone(), self.bytes_of(std::slice::from_ref(place))))
+            .collect()
     }
 
     /// What the search saw of a copy, for the plan's check before each
@@ -614,6 +1037,7 @@ mod tests {
             hidden: false,
             ask_above: None,
             interval_ms: 500,
+            cache: false,
         }
     }
 
@@ -667,6 +1091,179 @@ mod tests {
     }
 
     #[test]
+    fn the_act_words_name_the_act_and_fit_a_line() {
+        for (line, n) in [
+            (TRASH_ROW, 28),
+            (HARD_ROW, 34),
+            (SYMBOLIC_ROW, 38),
+            (FOR_GOOD_ROW, 26),
+            (LINK_KIND_TITLE, 18),
+            (NOTHING_LINKED, 15),
+            (NOTHING_DELETED, 25),
+            (NOTHING_TYPED, 35),
+            (NOT_A_NUMBER, 34),
+            (NUMBER_TOO_LONG, 37),
+            (COPIES_CHANGED, 40),
+            (KEPT_WOULD_GO, 37),
+        ] {
+            assert_eq!(cells(line), n, "{line}");
+        }
+        for (line, n) in [
+            (link_question(3), 31),
+            (link_question(1), 28),
+            (for_good_question(4), 24),
+            (for_good_question(1), 23),
+            (for_good_label(4), 33),
+            (for_good_label(1), 32),
+            (typed_wrong(5), 29),
+        ] {
+            assert_eq!(cells(&line), n, "{line}");
+        }
+        assert_eq!(link_question(3), "Link 3 copies to the ones kept?");
+        assert_eq!(link_question(1), "Link 1 copy to the one kept?");
+        assert_eq!(for_good_question(4), "Delete 4 files for good?");
+        assert_eq!(for_good_label(4), "Type 4 to delete 4 files for good");
+        assert_eq!(for_good_label(1), "Type 1 to delete 1 file for good");
+        assert_eq!(typed_wrong(5), "Typed 5. Nothing was deleted.");
+        let row = for_good_row(&place("/m/a.txt"), &place("/k/a.txt"));
+        assert!(row.starts_with("a.txt, in "), "{row}");
+        assert!(
+            row.ends_with(&format!(", kept: {}", place("/k/a.txt"))),
+            "{row}"
+        );
+    }
+
+    #[test]
+    fn the_typed_count_is_a_whole_number_or_deletes_nothing() {
+        assert_eq!(typed_count(" 4 "), Ok(4));
+        assert_eq!(typed_count(""), Err(NOTHING_TYPED));
+        assert_eq!(typed_count("   "), Err(NOTHING_TYPED));
+        assert_eq!(typed_count("four"), Err(NOT_A_NUMBER));
+        assert_eq!(typed_count("+4"), Err(NOT_A_NUMBER));
+        assert_eq!(typed_count("-4"), Err(NOT_A_NUMBER));
+        assert_eq!(typed_count("4.0"), Err(NOT_A_NUMBER));
+        assert_eq!(typed_count(&"9".repeat(40)), Err(NUMBER_TOO_LONG));
+        assert_eq!(typed_count("18446744073709551616"), Err(NUMBER_TOO_LONG));
+    }
+
+    #[test]
+    fn the_result_lines_name_the_act_and_say_each_cause_once() {
+        use diroxide_core::access::LinkKind;
+        let hard = DupAct::Link(LinkKind::Hard);
+        let lines = act_result_lines(hard, 3, 3, 30, false, &[], &[]);
+        assert_eq!(lines, ["Linked 3 copies, 30 bytes freed"]);
+        assert_eq!(cells(&lines[0]), 31);
+        let lines = act_result_lines(DupAct::DeleteForGood, 4, 4, 44_000, false, &[], &[]);
+        assert_eq!(lines, ["Deleted 4 files for good. 44.0 KB freed."]);
+        assert_eq!(cells(&lines[0]), 40);
+        // Every copy failed the same way: never "Linked 0 copies", and
+        // the cause once.
+        let cause = "Not linked: Cannot link: needs developer mode.".to_owned();
+        let failed: Vec<(Place, String)> = ["/m/1", "/m/2", "/m/3"]
+            .iter()
+            .map(|p| (place(p), cause.clone()))
+            .collect();
+        let lines = act_result_lines(hard, 3, 0, 0, false, &failed, &[]);
+        assert_eq!(
+            lines,
+            [
+                "Nothing linked. 3 copies failed.",
+                "Cannot link: needs developer mode."
+            ]
+        );
+        assert_eq!(cells(&lines[0]), 32);
+        // Some failed: the result for the copies done, then each cause
+        // once, its count first.
+        let lines = act_result_lines(hard, 5, 2, 20, false, &failed, &[]);
+        assert_eq!(lines[0], "Linked 2 copies, 20 bytes freed");
+        assert_eq!(
+            lines[1],
+            "3 copies not linked: Cannot link: needs developer mode."
+        );
+        assert_eq!(cells("3 copies not linked: "), 21);
+        assert_eq!(lines.len(), 2);
+        // A cancel says how many were done and how many not.
+        let lines = act_result_lines(hard, 3, 1, 10, true, &[], &[]);
+        assert_eq!(lines, ["Cancelled: 1 linked, 2 not."]);
+        let lines = act_result_lines(DupAct::DeleteForGood, 3, 1, 10, true, &[], &[]);
+        assert_eq!(lines, ["Cancelled: 1 deleted for good, 2 not."]);
+        assert_eq!(cells(&lines[0]), 37);
+        let skipped = vec![(
+            place("/m/1"),
+            "Not deleted, changed: copies differ now".to_owned(),
+        )];
+        let lines = act_result_lines(DupAct::DeleteForGood, 2, 1, 10, false, &skipped, &[]);
+        assert_eq!(lines[1], "1 copy not deleted, changed: copies differ now");
+        let lines = act_result_lines(DupAct::DeleteForGood, 1, 0, 0, false, &skipped, &[]);
+        assert_eq!(
+            lines,
+            [
+                "Nothing deleted for good: 1 failed.",
+                "Not deleted, changed: copies differ now"
+            ]
+        );
+        assert_eq!(cells(&lines[0]), 35);
+    }
+
+    #[test]
+    fn a_plan_that_would_remove_a_kept_copy_is_refused() {
+        use diroxide_ops::{Plan, Step};
+        let view = {
+            let mut view = DupView::new(setup(), result(), 0);
+            view.apply(&KeepRule::Oldest);
+            view
+        };
+        let step = |place_: &str, kept: &str| Step::Deduplicate {
+            place: place(place_),
+            kept: place(kept),
+            request: None,
+        };
+        let job = JobId::new(5);
+        let kind = diroxide_core::JobKind::Deduplicate;
+        let policy = diroxide_core::ConflictPolicy::Skip;
+        let good = Plan::new(
+            job,
+            kind,
+            vec![
+                step("/a/new.txt", "/b/old.txt"),
+                step("/c/mid.txt", "/b/old.txt"),
+            ],
+            policy,
+        );
+        assert_eq!(check_act_plan(&good, &view.selection()), Ok(()));
+        let bad = Plan::new(
+            job,
+            kind,
+            vec![
+                step("/a/new.txt", "/b/old.txt"),
+                step("/b/old.txt", "/c/mid.txt"),
+            ],
+            policy,
+        );
+        assert_eq!(
+            check_act_plan(&bad, &view.selection()),
+            Err(KEPT_WOULD_GO.to_owned())
+        );
+        let itself = Plan::new(job, kind, vec![step("/a/new.txt", "/a/new.txt")], policy);
+        assert!(check_act_plan(&itself, &view.selection()).is_err());
+        let trash = Plan::new(
+            job,
+            kind,
+            vec![Step::Trash {
+                place: place("/a/new.txt"),
+            }],
+            policy,
+        );
+        assert!(check_act_plan(&trash, &view.selection()).is_err());
+        let mut none_kept = view.selection();
+        none_kept.choices[0].keep.clear();
+        assert_eq!(
+            check_act_plan(&good, &none_kept),
+            Err("Refused: group 1 would keep no copy".to_owned())
+        );
+    }
+
+    #[test]
     fn the_groups_open_with_nothing_marked_and_their_count_line_first() {
         let found = DupResult {
             hidden_left_out: 2,
@@ -681,7 +1278,7 @@ mod tests {
         let (row, marks) = view.group_row(0).unwrap();
         assert_eq!(row, "Group 1 of 1, 3 copies, 2.0 KB each, 4.0 KB to free");
         assert_eq!(marks, "none marked");
-        assert_eq!(view.trash_row(), "Trash the marked: none marked yet");
+        assert_eq!(view.trash_details(), "none marked yet");
         assert_eq!(view.members_title(0), "Group 1 of 1, 3 copies");
         assert!(view.member_row(0, 0).unwrap().starts_with("Kept: new.txt"));
     }
@@ -697,7 +1294,7 @@ mod tests {
         assert!(!view.is_marked(0, 1), "the oldest stays");
         assert!(view.is_marked(0, 0) && view.is_marked(0, 2));
         assert_eq!(view.group_row(0).unwrap().1, "2 marked");
-        assert_eq!(view.trash_row(), "Trash the marked: 2 files, 4.0 KB");
+        assert_eq!(view.trash_details(), "2 files, 4.0 KB");
         assert!(
             view.member_row(0, 0)
                 .unwrap()

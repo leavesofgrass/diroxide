@@ -124,6 +124,16 @@ pub enum ListsAsk {
         /// The places, in order.
         places: Vec<Place>,
     },
+    /// Plan copies out of a flat view that keep their folders, each into
+    /// its own folder below the destination, every missing level made
+    /// (alpha 6, lane FA); answered with `AppEvent::Planned`, as moves
+    /// into several folders are.
+    PlanCopies {
+        /// The copy's request; its kind is `Copy`.
+        request: Box<diroxide_core::JobRequest>,
+        /// Each source with the folder it goes into.
+        copies: Vec<(Place, Place)>,
+    },
 }
 
 /// What the Collections list is open for.
@@ -135,6 +145,8 @@ pub enum ListPurpose {
     Rename,
     /// Enter asks whether to send the collection's file to the trash.
     Remove,
+    /// Enter finds duplicates among the collection's items (alpha 6).
+    Duplicates,
 }
 
 /// One row of the Collections list.
