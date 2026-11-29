@@ -62,6 +62,15 @@ impl ExtendedItem {
     }
 }
 
+/// Whether an item of this name on this computer is the system's rather
+/// than the owner's, by its name alone: the rule the local provider marks
+/// a listed item with. The extended-attribute editor asks it before it
+/// makes a new item, so that Add can never create a `security.*` label or
+/// an access-control list (alpha 6, ruling R30).
+pub fn extended_name_is_managed(name: &str) -> bool {
+    crate::sys::extended_name_managed(name)
+}
+
 /// Reads and changes a file's extended attributes or streams.
 pub trait ExtendedAttributes: Send + Sync {
     /// The items the entry at `place` carries, in the system's order.

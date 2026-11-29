@@ -64,6 +64,12 @@ fn stream_name(raw: &str) -> Option<&str> {
     (!named.is_empty()).then_some(named)
 }
 
+/// Whether a stream's name is the system's rather than the owner's: a
+/// name with a control character, such as the old summary information.
+pub(crate) fn managed(name: &str) -> bool {
+    name.chars().any(char::is_control)
+}
+
 /// The named streams of the entry at `path`, in the system's order, with
 /// their sizes. None is managed by the system: a stream the system
 /// writes (a name with a control character, such as the old summary
@@ -102,11 +108,7 @@ pub(crate) fn extended_list(path: &Path) -> Result<Vec<ExtendedItem>, VfsError> 
         if let Some(name) = stream_name(&raw) {
             let size = u64::try_from(data.StreamSize).unwrap_or(0);
             let item = ExtendedItem::new(name, size, ExtendedKind::Stream);
-            items.push(if name.chars().any(char::is_control) {
-                item.managed()
-            } else {
-                item
-            });
+            items.push(if managed(name) { item.managed() } else { item });
         }
         // SAFETY: `handle` came from FindFirstStreamW and is not closed
         // yet; `data` is the same structure the first call wrote.

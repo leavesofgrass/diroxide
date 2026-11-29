@@ -624,6 +624,11 @@ impl App {
         let Some(record) = self.undo.last().cloned() else {
             return vec![self.say(Message::info("Nothing to undo"))];
         };
+        // A tag write is undone by its own plan while this session still
+        // holds its swap (ruling R33); otherwise by the engine's, below.
+        if let Some(effects) = self.tags_undo(&record) {
+            return effects;
+        }
         let side = self.active;
         let job = self.next_job_id();
         self.flows.insert(
@@ -1092,6 +1097,16 @@ impl App {
 
     pub(super) fn job_finished(&mut self, report: JobReport) -> Vec<Effect> {
         let flow = self.flows.remove(&report.job);
+        // The editors of alpha 6 say their own result lines for a job of
+        // theirs, in place of the report's summary (ruling R29).
+        let own_lines = self.finish_lines.is_none().then(|| {
+            self.extended_job_lines(&report)
+                .or_else(|| self.tags_job_lines(&report))
+        });
+        let said_here = matches!(own_lines, Some(Some(_)));
+        if let Some(Some(lines)) = own_lines {
+            self.finish_lines = Some(lines);
+        }
         // A plugin's file job: the plugin hears its report (W4d).
         self.plugin_job_ended(flow.as_ref(), Ok(Box::new(report.clone())));
         // Cancel names the job when other jobs run beside it, or when it
@@ -1203,6 +1218,10 @@ impl App {
         };
         if then == Then::ClearClipboard && done > 0 {
             self.clipboard = None;
+        }
+        // Lines set above are this job's alone, said or not.
+        if said_here {
+            self.finish_lines = None;
         }
         let message = if clean {
             Message::done(text)

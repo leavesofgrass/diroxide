@@ -48,7 +48,7 @@ pub use cancel::{
 pub use capabilities::{AccessCapabilities, Can, Capabilities};
 pub use equal::{EqualStop, Equality, Stream, equal_with};
 pub use error::{ErrorClass, ErrorScope, VfsError};
-pub use extended::{ExtendedAttributes, ExtendedItem, ExtendedKind};
+pub use extended::{ExtendedAttributes, ExtendedItem, ExtendedKind, extended_name_is_managed};
 pub use local::{
     LocalEntryBuilder, LocalProvider, PurgeCheck, SystemTrash, TRASH_NOT_LISTED, TrashBin, TrashId,
     TrashedItem,

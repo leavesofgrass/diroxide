@@ -64,6 +64,28 @@ impl App {
         self.not_built(&command.id)
     }
 
+    /// The result lines of a job of this lane's that just ended, said in
+    /// place of the report's summary (called from the shared
+    /// `job_finished`, ruling R29); `None` for any other job, and until
+    /// lane GA fills it. A job that failed or was cancelled says so here
+    /// or returns `None` for the report's own words.
+    pub(super) fn tags_job_lines(
+        &mut self,
+        report: &diroxide_ops::JobReport,
+    ) -> Option<Vec<String>> {
+        let _ = report;
+        None
+    }
+
+    /// Undo of a tag write by its own plan, while this session still
+    /// holds the swap (called from the shared `undo`, ruling R33); `None`
+    /// passes the record on to the engine's undo, and is the answer until
+    /// lane GA fills it.
+    pub(super) fn tags_undo(&mut self, record: &diroxide_ops::UndoRecord) -> Option<Vec<Effect>> {
+        let _ = record;
+        None
+    }
+
     /// The purpose's name of one of these dialogs, for the window's test
     /// of every purpose; lane GA replaces this with its purpose function.
     pub(super) fn tags_purpose(wants: &TagsWants) -> &'static str {
