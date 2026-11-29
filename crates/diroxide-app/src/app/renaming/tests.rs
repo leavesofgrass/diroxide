@@ -1223,6 +1223,75 @@ fn a_batch_rename_waits_in_the_queue_and_runs_when_it_goes_on() {
     assert!(fake.exists(&remote("/photos/IMG_0003.jpg")));
 }
 
+/// The keys free in every built-in preset, both columns and systems, in
+/// the layers the preview list hears: no key line is added (ruling 3);
+/// this names the ones a later wave could give the batch's commands.
+fn rename_free_keys() -> Vec<String> {
+    use crate::keymap::Platform;
+    use crate::keymap::presets::presets;
+    use diroxide_core::KeyColumn;
+    let mut candidates = Vec::new();
+    for m in ["ctrl+", "alt+", "ctrl+shift+", "alt+shift+"] {
+        for c in 'a'..='z' {
+            candidates.push(format!("{m}{c}"));
+        }
+    }
+    for m in ["", "shift+", "ctrl+", "alt+", "ctrl+shift+"] {
+        for n in 1..=12 {
+            candidates.push(format!("{m}f{n}"));
+        }
+    }
+    let maps: Vec<_> = presets()
+        .iter()
+        .flat_map(|preset| {
+            [KeyColumn::Gui, KeyColumn::Terminal]
+                .into_iter()
+                .flat_map(move |column| {
+                    [Platform::Windows, Platform::MacOs, Platform::Other]
+                        .into_iter()
+                        .map(move |platform| preset.keymap(column, platform))
+                })
+        })
+        .collect();
+    let screen_readers: Vec<&str> = crate::keymap::SCREEN_READER_KEYS
+        .iter()
+        .map(|(key, _)| *key)
+        .collect();
+    candidates
+        .into_iter()
+        .filter(|text| !screen_readers.contains(&text.as_str()))
+        .filter(|text| {
+            let Ok(key) = Key::parse(text) else {
+                return false;
+            };
+            maps.iter().all(|map| {
+                matches!(
+                    map.lookup(&[Layer::List, Layer::Panel, Layer::Global], &key),
+                    Lookup::NoMatch
+                )
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn the_keys_free_in_every_preset_for_the_preview_are_listed() {
+    let free = rename_free_keys();
+    // The keys this lane proposes for the batch's list commands, for a
+    // later wave; none is bound here.
+    for key in [
+        "alt+shift+n",
+        "alt+shift+p",
+        "ctrl+shift+b",
+        "ctrl+shift+u",
+        "ctrl+shift+k",
+        "ctrl+shift+i",
+        "ctrl+shift+t",
+    ] {
+        assert!(free.contains(&key.to_owned()), "{key} is taken: {free:?}");
+    }
+}
+
 // ----- The two new rules in the Tidy list (lane SF, ruling 11) -----
 
 #[test]
