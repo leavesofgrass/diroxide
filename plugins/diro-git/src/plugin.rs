@@ -50,6 +50,8 @@ pub struct Plugin {
     /// Folders the repository walk never climbs into, as git's own
     /// `GIT_CEILING_DIRECTORIES` says.
     pub ceilings: Vec<PathBuf>,
+    /// What the GitHub half keeps for the session, in memory only.
+    pub github: crate::github::GhState,
 }
 
 impl Plugin {

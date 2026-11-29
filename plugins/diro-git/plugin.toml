@@ -35,12 +35,13 @@ command = ["./diro-git.exe"]
 [permissions]
 fs = "write"
 panel = "read"
-tools = ["git"]
+# gh is the GitHub CLI (alpha 6): its own sign-in, never a token seen.
+tools = ["git", "gh"]
 
 [permissions.declared]
-network = "git's own remotes, when you fetch, pull, push or clone"
+network = "git's own remotes, and GitHub through the GitHub CLI, when you ask"
 files = "your repositories through git; .gitignore through diroxide"
-programs = "git only; a commit runs the repository's hooks, as in a terminal"
+programs = "git and the GitHub CLI; a commit runs the repository's hooks, as in a terminal"
 
 [[place_info]]
 marker = ".git"
@@ -275,6 +276,19 @@ description = "Asks again whether git status may run here, when the repository's
 selection = "none"
 places = "local"
 needs = ["git"]
+
+# ---- GitHub, through the GitHub CLI (alpha 6) ----
+#
+# Every command that changes something on GitHub asks first, starting on
+# No. The plugin never asks for, sees or keeps a token: gh's own sign-in
+# is used, and "gh auth login" is yours to run in a terminal.
+
+[[command]]
+id = "gh_check"
+name = "GitHub: check the GitHub CLI"
+description = "Says whether the GitHub CLI is found and signed in, and to which host."
+selection = "none"
+needs = ["gh"]
 
 # ---- Lists ----
 

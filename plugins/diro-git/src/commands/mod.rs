@@ -72,6 +72,7 @@ pub const IDS: &[&str] = &[
     "clone",
     "init",
     "trust",
+    "gh_check",
 ];
 
 /// The lists this build opens.
@@ -489,6 +490,7 @@ fn dispatch(ctx: &Ctx<'_>, command: &str) -> Result<Value, GitError> {
         "clone" => create::clone(ctx),
         "init" => create::init(ctx),
         "trust" => create::trust(ctx),
+        "gh_check" => crate::github::check(ctx),
         other => Err(GitError::Host(diroxide_plugins::protocol::RpcError::new(
             diroxide_plugins::protocol::ErrorKind::MethodNotFound,
             format!("no command {other}"),
