@@ -456,7 +456,8 @@ fn subject_of(item: &Installed, env: &Env<'_>) -> Result<(Fingerprint, Subject, 
                 ),
                 Err(_) => (format!("It runs: {file}"), false),
             };
-            let subject = Subject::script(&item.name(), runs, policy, header.recipe.unattended);
+            let subject = Subject::script(&item.name(), runs, policy, header.recipe.unattended)
+                .with_script_trust(&script.path);
             Ok((fingerprint, subject, Kind::Script))
         }
     }

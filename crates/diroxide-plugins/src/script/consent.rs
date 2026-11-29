@@ -18,18 +18,170 @@
 //!   it can do what you can."; it ends "Enable it? y or n", starting on
 //!   No. A PowerShell script says that its policy is overridden for it; an
 //!   unattended command says "It can run without asking."
-//! - **Folder trust** (Linux and macOS): a script whose file or folder
+//! - **Folder trust,** on every system: a script whose file or folder
 //!   others can change is refused, as Midnight Commander refuses such a
-//!   menu file.
+//!   menu file, in words that say who: "others can change its folder:
+//!   everyone". The facts are the file system crate's trust door
+//!   ([`diroxide_vfs::others_can_change`]); the decision is
+//!   [`script_trust`]. Whatever the door cannot read refuses. One kind
+//!   alone is the owner's to decide, signed-in accounts on a second
+//!   Windows drive ([`SIGNED_IN_POLICY`]): as built, such a script is
+//!   allowed and its consent question says so in a row of its own,
+//!   "Others can change it: signed-in accounts"; a task's script, whose
+//!   approval cannot say that row, is refused instead.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use diroxide_vfs::{Changer, VfsError};
 use serde::{Deserialize, Serialize};
 
 use crate::manifest::{Access, Manifest, Os};
+
+/// What a script that signed-in accounts can change does: the owner's
+/// decision, not yet made (lane HK, ruling R45). Windows gives every
+/// signed-in account the right to change files on a second drive, so a
+/// script kept there says [`Changer::SignedIn`]. Until the owner answers,
+/// the built value is [`SignedInPolicy::AllowAndSay`]: nothing is refused
+/// for that reason alone, and nothing is allowed silently. His answer is
+/// a change of this one line; only the lead sets it.
+pub const SIGNED_IN_POLICY: SignedInPolicy = SignedInPolicy::AllowAndSay;
+
+/// The three answers the owner may give for a script that signed-in
+/// accounts can change. Every other kind of changer is refused under all
+/// three.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignedInPolicy {
+    /// Refused, as every other kind is.
+    Refuse,
+    /// Allowed, and the consent question says so in a row of its own,
+    /// before its last line. A task's script is refused, since a task's
+    /// approval cannot say it.
+    AllowAndSay,
+    /// Allowed, and nothing is said.
+    AllowSilently,
+}
+
+/// The row the consent question carries when signed-in accounts can
+/// change the script: 40 cells.
+pub const SIGNED_IN_ROW: &str = "Others can change it: signed-in accounts";
+
+/// What the trust check decided about a script.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ScriptTrust {
+    /// Nobody else can change its file or its folder.
+    Trusted,
+    /// Allowed, with a row the consent question must say
+    /// ([`SIGNED_IN_ROW`]).
+    TrustedSaying(String),
+    /// Refused, with the words why, meaning first: "others can change
+    /// its folder: everyone".
+    Refused(String),
+}
+
+/// What one answer of the door means for the file or the folder.
+enum Judged {
+    Clear,
+    Say,
+    Refuse(String),
+}
+
+/// One answer of the door, for `which` ("file" or "folder"): the first
+/// kind that refuses wins, in the door's order.
+fn judge_changers(
+    answer: Result<Vec<Changer>, VfsError>,
+    which: &str,
+    policy: SignedInPolicy,
+) -> Judged {
+    let Ok(changers) = answer else {
+        return Judged::Refuse(format!("cannot check who can change its {which}"));
+    };
+    let mut say = false;
+    for changer in changers {
+        match changer {
+            Changer::SignedIn => match policy {
+                SignedInPolicy::Refuse => {
+                    return Judged::Refuse(format!(
+                        "others can change its {which}: {}",
+                        changer.words()
+                    ));
+                }
+                SignedInPolicy::AllowAndSay => say = true,
+                SignedInPolicy::AllowSilently => {}
+            },
+            Changer::NoList => return Judged::Refuse(format!("its {which} has no access list")),
+            Changer::Unknown => {
+                return Judged::Refuse(format!("its {which}'s access list cannot be read"));
+            }
+            // Everyone, local users, a group, another account, and any
+            // kind a later version of the door adds.
+            other => {
+                return Judged::Refuse(format!("others can change its {which}: {}", other.words()));
+            }
+        }
+    }
+    if say { Judged::Say } else { Judged::Clear }
+}
+
+/// Whether a script may run, by who besides the owner can change its
+/// file and then its folder, as `door` answers (the trust door,
+/// [`diroxide_vfs::others_can_change`], in the program; made-up facts in
+/// tests), under `policy` ([`SIGNED_IN_POLICY`] in the program). A
+/// refusal of the file wins over the folder's answer, and a refusal wins
+/// over the row about signed-in accounts. The folder is the parent of the
+/// path given, not of a link's target.
+pub fn script_trust<D>(door: D, script: &Path, policy: SignedInPolicy) -> ScriptTrust
+where
+    D: Fn(&Path) -> Result<Vec<Changer>, VfsError>,
+{
+    let file = match judge_changers(door(script), "file", policy) {
+        Judged::Refuse(why) => return ScriptTrust::Refused(why),
+        judged => judged,
+    };
+    let folder = match script.parent() {
+        Some(folder) if folder.as_os_str().is_empty() => Path::new("."),
+        Some(folder) => folder,
+        None => return ScriptTrust::Refused("cannot check who can change its folder".to_owned()),
+    };
+    let folder = match judge_changers(door(folder), "folder", policy) {
+        Judged::Refuse(why) => return ScriptTrust::Refused(why),
+        judged => judged,
+    };
+    if matches!(file, Judged::Say) || matches!(folder, Judged::Say) {
+        ScriptTrust::TrustedSaying(SIGNED_IN_ROW.to_owned())
+    } else {
+        ScriptTrust::Trusted
+    }
+}
+
+/// Whether a script may run with nobody present, in a task: as
+/// [`script_trust`], except that a script it would allow only with a row
+/// said is refused, since a task's approval cannot say that row. The
+/// words read after "Could not run NAME: ": "others can change it:
+/// signed-in accounts" (40 cells).
+pub fn unattended_script_trust<D>(
+    door: D,
+    script: &Path,
+    policy: SignedInPolicy,
+) -> Result<(), String>
+where
+    D: Fn(&Path) -> Result<Vec<Changer>, VfsError>,
+{
+    match script_trust(door, script, policy) {
+        ScriptTrust::Trusted => Ok(()),
+        ScriptTrust::TrustedSaying(_) => Err(unattended_signed_in_words()),
+        ScriptTrust::Refused(why) => Err(why),
+    }
+}
+
+/// A task's refusal of a script that signed-in accounts can change.
+fn unattended_signed_in_words() -> String {
+    let mut words = SIGNED_IN_ROW.to_owned();
+    words.replace_range(..1, "o");
+    words
+}
 
 /// A hash function: bytes in, lowercase hex out (SHA-256 in diroxide).
 pub type Hasher = fn(&[u8]) -> String;
@@ -213,6 +365,10 @@ pub struct Subject {
     pub policy_override: bool,
     /// Whether it can run unattended.
     pub unattended: bool,
+    /// Who else can change a script, when the trust check allows it but
+    /// it must be said ([`SIGNED_IN_ROW`]): a row of its own, after what
+    /// it runs. Filled by [`Subject::with_script_trust`].
+    pub trust_row: Option<String>,
 }
 
 impl Subject {
@@ -296,6 +452,7 @@ impl Subject {
             any_program: p.any_program(),
             policy_override: false,
             unattended,
+            trust_row: None,
         }
     }
 
@@ -311,13 +468,39 @@ impl Subject {
             any_program: false,
             policy_override,
             unattended,
+            trust_row: None,
         }
     }
 
+    /// The same subject, with the row that says who else can change the
+    /// script at `script`, when the trust check allows it only if said
+    /// (signed-in accounts, under [`SIGNED_IN_POLICY`]); otherwise
+    /// unchanged. A script the check refuses has errors and is never
+    /// asked about.
+    #[must_use]
+    pub fn with_script_trust(self, script: &Path) -> Self {
+        self.with_script_trust_by(diroxide_vfs::others_can_change, script, SIGNED_IN_POLICY)
+    }
+
+    fn with_script_trust_by<D>(mut self, door: D, script: &Path, policy: SignedInPolicy) -> Self
+    where
+        D: Fn(&Path) -> Result<Vec<Changer>, VfsError>,
+    {
+        self.trust_row = match script_trust(door, script, policy) {
+            ScriptTrust::TrustedSaying(row) => Some(row),
+            ScriptTrust::Trusted | ScriptTrust::Refused(_) => None,
+        };
+        self
+    }
+
     /// The rows of the question, without its last line: what it is, what
-    /// it runs, what is checked, what is stated, and what it can do.
+    /// it runs, who else can change a script, what is checked, what is
+    /// stated, and what it can do.
     pub fn rows(&self, first: &str) -> Vec<String> {
         let mut rows = vec![first.to_owned(), self.runs.clone()];
+        if let Some(row) = &self.trust_row {
+            rows.push(row.clone());
+        }
         if self.policy_override {
             rows.push("It overrides PowerShell's script policy.".to_owned());
         }
@@ -387,29 +570,15 @@ pub fn disabled_line(name: &str) -> String {
     format!("Disabled: {name}.")
 }
 
-/// Why a script's file or folder cannot be trusted: others can change it
-/// (Linux and macOS). `None` when only the owner can.
-#[cfg(unix)]
+/// Why a script's file or folder cannot be trusted, on every system: the
+/// words of [`script_trust`]'s refusal, through the trust door and under
+/// [`SIGNED_IN_POLICY`]. `None` when it may run; a script allowed only if
+/// said gets its row through [`Subject::with_script_trust`].
 pub fn trust_problem(script: &Path) -> Option<String> {
-    use std::os::unix::fs::PermissionsExt;
-    let writable_by_others =
-        |path: &Path| fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o022 != 0);
-    if writable_by_others(script) {
-        return Some("others can change its file".to_owned());
+    match script_trust(diroxide_vfs::others_can_change, script, SIGNED_IN_POLICY) {
+        ScriptTrust::Refused(why) => Some(why),
+        ScriptTrust::Trusted | ScriptTrust::TrustedSaying(_) => None,
     }
-    match script.parent() {
-        Some(folder) if writable_by_others(folder) => {
-            Some("others can change its folder".to_owned())
-        }
-        _ => None,
-    }
-}
-
-/// Why a script's file or folder cannot be trusted. Windows' access lists
-/// are not read yet, so nothing is refused there.
-#[cfg(not(unix))]
-pub fn trust_problem(_script: &Path) -> Option<String> {
-    None
 }
 
 #[cfg(test)]
@@ -604,29 +773,271 @@ name = "Count lines"
         assert!(one.manifest_sha256.is_none());
     }
 
-    #[cfg(unix)]
+    // The trust check, through its seam: every door below answers facts
+    // made up for made-up paths. No test asks the real door.
+
+    const ALL_POLICIES: [SignedInPolicy; 3] = [
+        SignedInPolicy::Refuse,
+        SignedInPolicy::AllowAndSay,
+        SignedInPolicy::AllowSilently,
+    ];
+
+    fn script_path() -> PathBuf {
+        PathBuf::from("scripts").join("a.sh")
+    }
+
+    /// A door that answers `file` for the script and `folder` for its
+    /// folder.
+    fn door_of(
+        file: Result<Vec<Changer>, ()>,
+        folder: Result<Vec<Changer>, ()>,
+    ) -> impl Fn(&Path) -> Result<Vec<Changer>, VfsError> {
+        move |path: &Path| {
+            let answer = if path.ends_with("a.sh") {
+                &file
+            } else {
+                assert!(path.ends_with("scripts"), "{path:?}");
+                &folder
+            };
+            answer.clone().map_err(|()| VfsError::PermissionDenied)
+        }
+    }
+
+    /// The three cases of the old Unix test, on every system: a tight
+    /// file, a file others can write, a folder others can write.
     #[test]
     fn a_script_others_can_change_is_refused() {
-        use std::os::unix::fs::PermissionsExt;
-        let folder = tempfile::tempdir().unwrap();
-        let scripts = folder.path().join("scripts");
-        fs::create_dir_all(&scripts).unwrap();
-        fs::set_permissions(&scripts, fs::Permissions::from_mode(0o755)).unwrap();
-        let script = scripts.join("a.sh");
-        fs::write(&script, "exit 0\n").unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o644)).unwrap();
-        assert_eq!(trust_problem(&script), None);
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o666)).unwrap();
+        let script = script_path();
+        for policy in ALL_POLICIES {
+            assert_eq!(
+                script_trust(door_of(Ok(vec![]), Ok(vec![])), &script, policy),
+                ScriptTrust::Trusted
+            );
+            assert_eq!(
+                script_trust(
+                    door_of(Ok(vec![Changer::Everyone]), Ok(vec![])),
+                    &script,
+                    policy
+                ),
+                ScriptTrust::Refused("others can change its file: everyone".to_owned())
+            );
+            assert_eq!(
+                script_trust(
+                    door_of(Ok(vec![]), Ok(vec![Changer::Everyone, Changer::Group])),
+                    &script,
+                    policy
+                ),
+                ScriptTrust::Refused("others can change its folder: everyone".to_owned())
+            );
+        }
+    }
+
+    /// Every kind but signed-in accounts refuses under every policy, in
+    /// words that start with the old two lines or say what could not be
+    /// read; the meaning is inside the first 40 cells.
+    #[test]
+    fn every_other_kind_refuses_under_every_policy() {
+        let cases = [
+            (Changer::Everyone, "others can change its file: everyone"),
+            (Changer::Users, "others can change its file: local users"),
+            (Changer::Group, "others can change its file: a group"),
+            (
+                Changer::Account,
+                "others can change its file: another account",
+            ),
+            (Changer::NoList, "its file has no access list"),
+            (Changer::Unknown, "its file's access list cannot be read"),
+        ];
+        for policy in ALL_POLICIES {
+            for (kind, words) in cases {
+                let trust =
+                    script_trust(door_of(Ok(vec![kind]), Ok(vec![])), &script_path(), policy);
+                assert_eq!(trust, ScriptTrust::Refused(words.to_owned()), "{kind:?}");
+                let folder =
+                    script_trust(door_of(Ok(vec![]), Ok(vec![kind])), &script_path(), policy);
+                let ScriptTrust::Refused(folder_words) = folder else {
+                    panic!("{kind:?} under {policy:?} was not refused for the folder");
+                };
+                assert_eq!(folder_words, words.replace("its file", "its folder"));
+                assert!(folder_words.chars().count() <= 45, "{folder_words}");
+            }
+            // The door's own error refuses too, for each of the two.
+            assert_eq!(
+                script_trust(door_of(Err(()), Ok(vec![])), &script_path(), policy),
+                ScriptTrust::Refused("cannot check who can change its file".to_owned())
+            );
+            assert_eq!(
+                script_trust(door_of(Ok(vec![]), Err(())), &script_path(), policy),
+                ScriptTrust::Refused("cannot check who can change its folder".to_owned())
+            );
+        }
+        let counts = [
+            ("others can change its file", 26),
+            ("others can change its folder", 28),
+            ("its file has no access list", 27),
+            ("its folder has no access list", 29),
+            ("its file's access list cannot be read", 37),
+            ("its folder's access list cannot be read", 39),
+            ("cannot check who can change its file", 36),
+            ("cannot check who can change its folder", 38),
+            (SIGNED_IN_ROW, 40),
+        ];
+        for (line, cells) in counts {
+            assert_eq!(line.chars().count(), cells, "{line}");
+            assert!(cells <= BRAILLE_CELLS);
+        }
+    }
+
+    /// Signed-in accounts, the owner's decision: refused, allowed and
+    /// said, or allowed silently, for the file and for the folder; a
+    /// refusal of the other wins and adds no row.
+    #[test]
+    fn signed_in_accounts_follow_the_policy() {
+        let signed = || Ok(vec![Changer::SignedIn]);
+        let script = script_path();
         assert_eq!(
-            trust_problem(&script).as_deref(),
-            Some("others can change its file")
+            script_trust(
+                door_of(signed(), Ok(vec![])),
+                &script,
+                SignedInPolicy::Refuse
+            ),
+            ScriptTrust::Refused("others can change its file: signed-in accounts".to_owned())
         );
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o644)).unwrap();
-        fs::set_permissions(&scripts, fs::Permissions::from_mode(0o777)).unwrap();
         assert_eq!(
-            trust_problem(&script).as_deref(),
-            Some("others can change its folder")
+            script_trust(
+                door_of(Ok(vec![]), signed()),
+                &script,
+                SignedInPolicy::Refuse
+            ),
+            ScriptTrust::Refused("others can change its folder: signed-in accounts".to_owned())
         );
-        fs::set_permissions(&scripts, fs::Permissions::from_mode(0o755)).unwrap();
+        for (file, folder) in [
+            (signed(), Ok(vec![])),
+            (Ok(vec![]), signed()),
+            (signed(), signed()),
+        ] {
+            assert_eq!(
+                script_trust(
+                    door_of(file.clone(), folder.clone()),
+                    &script,
+                    SignedInPolicy::AllowAndSay
+                ),
+                ScriptTrust::TrustedSaying(SIGNED_IN_ROW.to_owned())
+            );
+            assert_eq!(
+                script_trust(
+                    door_of(file, folder),
+                    &script,
+                    SignedInPolicy::AllowSilently
+                ),
+                ScriptTrust::Trusted
+            );
+        }
+        // The folder refuses: the refusal wins, no row is added.
+        for policy in [SignedInPolicy::AllowAndSay, SignedInPolicy::AllowSilently] {
+            assert_eq!(
+                script_trust(
+                    door_of(signed(), Ok(vec![Changer::SignedIn, Changer::Users])),
+                    &script,
+                    policy
+                ),
+                ScriptTrust::Refused("others can change its folder: local users".to_owned())
+            );
+        }
+        // The built value is the one ruling R45 gives, until the owner
+        // answers.
+        assert_eq!(SIGNED_IN_POLICY, SignedInPolicy::AllowAndSay);
+    }
+
+    /// The consent question carries the row, after what it runs, before
+    /// the last line, in each of the three questions, only under the
+    /// policy that says it.
+    #[test]
+    fn the_question_says_who_else_can_change_the_script() {
+        let subject = || {
+            Subject::script(
+                "Tidy downloads",
+                "It runs: powershell tidy.ps1".to_owned(),
+                true,
+                false,
+            )
+        };
+        let said = subject().with_script_trust_by(
+            door_of(Ok(vec![]), Ok(vec![Changer::SignedIn])),
+            &script_path(),
+            SignedInPolicy::AllowAndSay,
+        );
+        for rows in [
+            said.enable_question(),
+            said.changed_question(),
+            said.run_once_question(),
+        ] {
+            assert_eq!(rows[1], "It runs: powershell tidy.ps1");
+            assert_eq!(rows[2], SIGNED_IN_ROW);
+            assert_eq!(rows[3], "It overrides PowerShell's script policy.");
+            assert!(rows.len() > 4);
+        }
+        for policy in [SignedInPolicy::Refuse, SignedInPolicy::AllowSilently] {
+            let quiet = subject().with_script_trust_by(
+                door_of(Ok(vec![]), Ok(vec![Changer::SignedIn])),
+                &script_path(),
+                policy,
+            );
+            assert_eq!(quiet.trust_row, None, "{policy:?}");
+            assert!(!quiet.enable_question().iter().any(|r| r == SIGNED_IN_ROW));
+        }
+        let tight = subject().with_script_trust_by(
+            door_of(Ok(vec![]), Ok(vec![])),
+            &script_path(),
+            SignedInPolicy::AllowAndSay,
+        );
+        assert_eq!(tight, subject());
+    }
+
+    /// A task's script: refused when it could run only with the row
+    /// said, under Refuse and AllowAndSay; it runs under AllowSilently.
+    #[test]
+    fn a_tasks_script_others_can_change_is_refused_with_the_line() {
+        let door = || door_of(Ok(vec![Changer::SignedIn]), Ok(vec![]));
+        let line = "others can change it: signed-in accounts";
+        assert_eq!(line.chars().count(), 40);
+        assert_eq!(
+            unattended_script_trust(door(), &script_path(), SignedInPolicy::AllowAndSay),
+            Err(line.to_owned())
+        );
+        assert_eq!(
+            unattended_script_trust(door(), &script_path(), SignedInPolicy::Refuse),
+            Err("others can change its file: signed-in accounts".to_owned())
+        );
+        assert_eq!(
+            unattended_script_trust(door(), &script_path(), SignedInPolicy::AllowSilently),
+            Ok(())
+        );
+        for policy in ALL_POLICIES {
+            assert_eq!(
+                unattended_script_trust(door_of(Ok(vec![]), Ok(vec![])), &script_path(), policy),
+                Ok(())
+            );
+            assert_eq!(
+                unattended_script_trust(door_of(Ok(vec![]), Err(())), &script_path(), policy),
+                Err("cannot check who can change its folder".to_owned())
+            );
+        }
+    }
+
+    /// A script named with no folder is checked in the current folder.
+    #[test]
+    fn a_bare_script_name_checks_the_current_folder() {
+        let door = |path: &Path| {
+            assert!(
+                path == Path::new("a.sh") || path == Path::new("."),
+                "{path:?}"
+            );
+            Ok(Vec::new())
+        };
+        assert_eq!(
+            script_trust(door, Path::new("a.sh"), SignedInPolicy::Refuse),
+            ScriptTrust::Trusted
+        );
     }
 }
