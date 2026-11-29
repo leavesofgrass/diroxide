@@ -21,6 +21,8 @@ mod corpus;
 mod quote;
 #[cfg(test)]
 mod quote_tests;
+#[cfg(test)]
+mod real_shells;
 
 use std::fmt;
 
