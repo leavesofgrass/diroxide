@@ -262,7 +262,7 @@ pub fn link_plan(
     let _ = env;
     if kind == LinkKind::Junction {
         return Err(OpsError::Refused(
-            "Not linked: a junction is for folders only".to_owned(),
+            "Not linked: junctions are for folders".to_owned(),
         ));
     }
     let verb = "Not linked";
@@ -592,7 +592,11 @@ mod tests {
                 env,
             )
         });
-        assert!(matches!(junction, Err(OpsError::Refused(_))));
+        let Err(OpsError::Refused(line)) = junction else {
+            panic!("a junction is refused: {junction:?}");
+        };
+        assert_eq!(line, "Not linked: junctions are for folders");
+        assert!(fits(&line), "{} cells", line.chars().count());
     }
 
     #[test]
