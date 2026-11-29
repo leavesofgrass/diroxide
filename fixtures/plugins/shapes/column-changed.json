@@ -1,0 +1,8 @@
+{
+  "method": "column/changed",
+  "about": "A plugin says two places' values of its git state column are stale; the host asks for those cells again where a panel shows them. Leave out places for every place of the column.",
+  "params": {
+    "column": "git_state",
+    "places": ["/home/ada/project/src/main.rs", "/home/ada/project/notes.txt"]
+  }
+}

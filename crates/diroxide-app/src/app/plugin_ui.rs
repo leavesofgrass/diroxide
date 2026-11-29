@@ -2318,6 +2318,16 @@ impl App {
             },
             HostEvent::Said { message, .. } => vec![self.say(message)],
             HostEvent::IdleStopped { .. } => Vec::new(),
+            // Alpha 6, lane HK: a column only its own plugin declares,
+            // so the panels' columns of that plugin decide.
+            HostEvent::ColumnsStale {
+                plugin,
+                column,
+                places,
+            } => {
+                self.plugin_cells_stale(&plugin, &column, places.as_deref());
+                Vec::new()
+            }
             // A lost device or session is said; a job on it ends by its
             // own errors when the loss is final, never by this (R25). The
             // plugin's open listers and the Sites group follow, so a

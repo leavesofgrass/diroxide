@@ -940,7 +940,7 @@ fn say_events(host: &Host, out: &mut dyn Write) -> Result<(), CliError> {
             | HostEvent::Flooded { message, .. }
             | HostEvent::Waiting { message, .. }
             | HostEvent::ProviderLost { message, .. } => message,
-            HostEvent::IdleStopped { .. } => continue,
+            HostEvent::IdleStopped { .. } | HostEvent::ColumnsStale { .. } => continue,
         };
         writeln!(out, "{}", message.text).map_err(write_error)?;
     }

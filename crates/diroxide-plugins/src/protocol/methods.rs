@@ -340,7 +340,7 @@ const fn method(
 }
 
 use Area as A;
-use Availability::{Served as NOW, ShapeOnly as LATER};
+use Availability::Served as NOW;
 use Call::{Notification as N, Request as R};
 use Sender::{Either as E, Host as H, Plugin as P};
 
@@ -703,8 +703,8 @@ pub const ALL: [Method; 66] = [
         N,
         A::Lists,
         "a [[column]] table",
-        "Says some of a column's values are stale.",
-        LATER,
+        "Says a column's values at some places are stale: {column, places}; no places means all.",
+        NOW,
     ),
     method(
         PLACE_DESCRIBE,
@@ -722,7 +722,7 @@ pub const ALL: [Method; 66] = [
         A::Lists,
         "a prompt whose completion source is the plugin",
         "Asks for candidates for the text typed so far.",
-        LATER,
+        NOW,
     ),
     method(
         UI_ANNOUNCE,
@@ -1022,5 +1022,28 @@ mod tests {
         assert!(!names.contains(&COMMAND_RUN));
         assert!(names.contains(&UI_FORM), "ui/form is served since alpha 4");
         assert!(names.contains(&UI_SHOW_DIFF), "and ui/show_diff");
+    }
+
+    /// Alpha 6, lane HK: `column/changed` is served, so it is offered;
+    /// `completion/query` was built in alpha 4 and is a request the host
+    /// sends, so it is never among the services. No row is shape only.
+    #[test]
+    fn column_changed_and_completion_are_served() {
+        for name in [COLUMN_CHANGED, COMPLETION_QUERY] {
+            assert_eq!(
+                find(name).unwrap().availability,
+                Availability::Served,
+                "{name}"
+            );
+        }
+        let names: Vec<&str> = services().map(|m| m.name).collect();
+        assert!(names.contains(&COLUMN_CHANGED));
+        assert!(!names.contains(&COMPLETION_QUERY));
+        assert_eq!(
+            ALL.iter()
+                .filter(|m| m.availability == Availability::ShapeOnly)
+                .count(),
+            0
+        );
     }
 }

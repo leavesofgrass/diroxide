@@ -656,11 +656,11 @@ mod tests {
                 .services
                 .contains(&"ui/announce".to_owned())
         );
-        // A shape-only service is never offered (`ui/form` is served since
-        // alpha 4's host-pieces lane, `fs/stage` since lane AE;
-        // `column/changed` is still shape only).
+        // A shape-only service is never offered; `ui/form` is served since
+        // alpha 4's host-pieces lane, `fs/stage` since lane AE, and
+        // `column/changed` since alpha 6's lane HK, so all are offered.
         assert!(
-            !params
+            params
                 .host_capabilities
                 .services
                 .contains(&"column/changed".to_owned())

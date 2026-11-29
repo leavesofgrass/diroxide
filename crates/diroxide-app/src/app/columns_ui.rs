@@ -158,6 +158,46 @@ impl App {
         }
     }
 
+    /// A plugin said its column's values at `places` are stale (every
+    /// place with `None`; `column/changed`, lane HK): each panel showing
+    /// that column forgets those of its entries' cells, and asks for them
+    /// again after this event. Cells already forgotten and not yet
+    /// answered are not asked twice, so a burst asks once. A parked tab
+    /// asks when it is shown, as it lists its place again.
+    pub(super) fn plugin_cells_stale(
+        &mut self,
+        plugin: &str,
+        column: &str,
+        places: Option<&[diroxide_core::Place]>,
+    ) {
+        for side in Side::BOTH {
+            let panel = self.panel(side);
+            let Some(key) = panel
+                .field_columns()
+                .iter()
+                .filter_map(|f| f.plugin())
+                .find(|c| c.plugin == plugin && c.column == column)
+                .map(diroxide_plugins::listers::PluginColumn::key)
+            else {
+                continue;
+            };
+            let folder = panel.place().clone();
+            let names: Option<Vec<String>> = places.map(|places| {
+                places
+                    .iter()
+                    .filter(|p| p.parent().as_ref() == Some(&folder))
+                    .filter_map(|p| p.name().map(str::to_owned))
+                    .collect()
+            });
+            if names.as_ref().is_some_and(Vec::is_empty) {
+                continue;
+            }
+            if self.panels[side.index()].forget_plugin_cells(&key, names.as_deref()) {
+                self.columns.plugin_asked[side.index()] = None;
+            }
+        }
+    }
+
     /// The `columns` or `regex_columns` setting changed: both panels take
     /// the new columns at once, and so does every parked or closed tab,
     /// its columns of fields' keys resolved now, so showing it again

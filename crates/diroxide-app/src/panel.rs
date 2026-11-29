@@ -1641,6 +1641,22 @@ impl Panel {
         queue
     }
 
+    /// Forgets a plugin column's cells (`column/changed`, lane HK): the
+    /// column's key leaves the named entries' values, every entry's with
+    /// `None`, so [`Panel::plugin_queue`] asks for them again. Nothing
+    /// else changes: not the marks, the focus, the order or any other
+    /// column. Whether any entry had the cell.
+    pub fn forget_plugin_cells(&mut self, key: &str, names: Option<&[String]>) -> bool {
+        let named = |entry: &Entry| names.is_none_or(|names| names.contains(&entry.name));
+        let mut forgot = false;
+        for entry in self.all_entries.iter_mut().chain(self.entries.iter_mut()) {
+            if named(entry) && entry.extra.remove(key).is_some() {
+                forgot = true;
+            }
+        }
+        forgot
+    }
+
     /// How many entries the filter lets through of those hidden rules
     /// allow, and of how many: (shown, all). A filter with a `hidden`
     /// test lets hidden entries through, so they count.
