@@ -190,7 +190,7 @@ impl UndoRecord {
     /// links changed in one step pointed back, newest first; then the
     /// files it made go, newest first, to the trash; then the places a
     /// move filled and the trash then took are restored
-    /// ([`UndoRecord::trashed_after_a_move`]), since a reversed move needs
+    /// (`trashed_after_a_move`, private to this file), since a reversed move needs
     /// them; then its moves backwards, in reverse order; then the folders
     /// it made, removed if still empty, deepest first; then the other
     /// restores from the trash. `folders` says which created places were
