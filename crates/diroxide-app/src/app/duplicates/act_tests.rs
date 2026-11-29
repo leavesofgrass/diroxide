@@ -243,17 +243,43 @@ fn a_hard_link_is_asked_on_no_and_yes_runs_the_plan_listed() {
     key(&mut app, &mut runtime, "enter");
     let listed = asked_plan(&app);
     let job = listed.job;
-    key(&mut app, &mut runtime, "y");
+    let ran = key(&mut app, &mut runtime, "y");
     let kept = fake.entry(&local("/docs/keep/a.txt")).unwrap().inode;
     for copy in ["/docs/copies/a.txt", "/docs/copies/b.txt"] {
         assert_eq!(fake.entry(&local(copy)).unwrap().inode, kept, "{copy}");
     }
     assert_eq!(fake.trashed(), 2, "the copies are in the trash");
     no_extra_names(&fake);
-    // The job was noted for its words, with its act.
-    let run = app.dups.runs.get(&job).cloned().unwrap();
-    assert_eq!(run.act, DupAct::Link(LinkKind::Hard));
-    assert_eq!(run.copies, 2);
+    // Through the shared job_finished: the start line, then the lane's
+    // result line in place of the report's summary, each said once.
+    said_once_in_order(
+        &ran,
+        "Duplicates job started: 2 items",
+        "Linked 2 copies, 22 bytes freed",
+    );
+    // The job's record is taken when its words are said.
+    assert!(!app.dups.runs.contains_key(&job));
+}
+
+/// The start line and the result line are each said once, in that order.
+fn said_once_in_order(heard: &[String], start: &str, result: &str) {
+    let at = |line: &str| {
+        let found: Vec<usize> = heard
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.as_str() == line || s.strip_suffix('.') == Some(line))
+            .map(|(at, _)| at)
+            .collect();
+        assert_eq!(found.len(), 1, "{line:?} once: {heard:?}");
+        found[0]
+    };
+    assert!(at(start) < at(result), "{heard:?}");
+    assert!(
+        !heard
+            .iter()
+            .any(|s| s.starts_with("Deduplicat") && s.contains("finished")),
+        "no summary beside the result line: {heard:?}"
+    );
 }
 
 #[test]
@@ -429,9 +455,14 @@ fn delete_for_good_lists_asks_on_no_and_wants_the_count_typed() {
     assert!(!fake.exists(&local("/docs/copies/a.txt")));
     assert!(!fake.exists(&local("/docs/copies/b.txt")));
     assert_eq!(fake.trashed(), 0, "for good: nothing in the trash");
-    let run: Vec<&ActRun> = app.dups.runs.values().collect();
-    assert_eq!(run.len(), 1);
-    assert_eq!(run[0].act, DupAct::DeleteForGood);
+    // Through the shared job_finished, each line once, and the record
+    // gone with it.
+    said_once_in_order(
+        &heard,
+        "Duplicates job started: 2 items",
+        "Deleted 2 files for good. 22 bytes freed.",
+    );
+    assert!(app.dups.runs.is_empty());
 }
 
 #[test]
