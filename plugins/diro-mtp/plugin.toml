@@ -1,0 +1,27 @@
+# The phone plugin (alpha 6; spike S3): phones and cameras over MTP, as
+# places such as `mtp://device/storage/path`, through mtp-rs 0.38.1 (pure
+# Rust; Windows Portable Devices on Windows, USB on Linux and macOS).
+#
+# The orchestrator's skeleton (the plan's commit 3) lists nothing yet: no
+# place, no command, no tool and no permission. It answers the handshake
+# and nothing else. Lane MT (stage 5) declares the provider and what it
+# needs.
+
+[plugin]
+id = "mtp"
+name = "Phones"
+version = "0.1.0-alpha.5"
+description = "Opens phones and cameras over MTP as folders."
+license = "Apache-2.0 OR MIT"
+homepage = "https://diroxide.app"
+protocol = 1
+min_host = "0.1.0-alpha.5"
+
+[run]
+command = ["./diro-mtp"]
+start = "on_demand"
+concurrency = 16
+idle_timeout = "5m"
+
+[run.windows]
+command = ["./diro-mtp.exe"]

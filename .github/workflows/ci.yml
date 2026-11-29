@@ -63,14 +63,15 @@ jobs:
         run: |
           cargo clippy --manifest-path plugins/diro-sftp/Cargo.toml --all-targets --all-features --locked -- -D warnings
           cargo nextest run --manifest-path plugins/diro-sftp/Cargo.toml --all-features --locked
-      # The disk-image, git and encryption plugins from their own workspaces, on every
-      # leg (alpha 4's contract step): no server to start, and the release
-      # builds them for each computer, so no other job compiles them there.
+      # The disk-image, git, encryption and phone plugins from their own workspaces, on every
+      # leg (alpha 4's contract step; the phone plugin since alpha 6's): no
+      # server to start, and the release builds them for each computer, so
+      # no other job compiles them there. No test touches a real phone.
       # --locked, as the release does.
-      - name: Disk, git and crypt plugins, clippy and tests from their own workspaces
+      - name: Disk, git, crypt and phone plugins, clippy and tests from their own workspaces
         shell: bash
         run: |
-          for plugin in diro-disk diro-git diro-crypt; do
+          for plugin in diro-disk diro-git diro-crypt diro-mtp; do
             cargo clippy --manifest-path "plugins/$plugin/Cargo.toml" --all-targets --all-features --locked -- -D warnings
             cargo nextest run --manifest-path "plugins/$plugin/Cargo.toml" --all-features --locked
           done
