@@ -1,11 +1,15 @@
-# The phone plugin (alpha 6; spike S3): phones and cameras over MTP, as
-# places such as `mtp://device/storage/path`, through mtp-rs 0.38.1 (pure
-# Rust; Windows Portable Devices on Windows, USB on Linux and macOS).
+# The phone plugin (alpha 6; spike S3, lane MT): phones and cameras over
+# MTP, as places such as `mtp://pixel-7/internal-shared-storage/DCIM`,
+# through mtp-rs 0.38.1 (pure Rust; Windows Portable Devices on Windows,
+# USB on Linux and macOS).
 #
-# The orchestrator's skeleton (the plan's commit 3) lists nothing yet: no
-# place, no command, no tool and no permission. It answers the handshake
-# and nothing else. Lane MT (stage 5) declares the provider and what it
-# needs.
+# The capabilities say what MTP cannot do: no trash (a delete on a phone
+# is for good, so the engine asks its own question for a place with no
+# trash), no times set, no links, no attributes, no watching, no copy on
+# the phone, and no rename over a file (a replace goes through the write
+# session, in the order of the lead's ruling 9). The host's request limit
+# is left as it is: the plugin gives up a still call by itself first and
+# keeps the host's limit alive with progress while a call moves.
 
 [plugin]
 id = "mtp"
@@ -25,3 +29,30 @@ idle_timeout = "5m"
 
 [run.windows]
 command = ["./diro-mtp.exe"]
+
+[permissions]
+# The plugin reads and writes nothing of the host's files: a phone's files
+# travel through the provider methods, and its one file at a time sits in
+# the spool folder the host gives it.
+fs = "none"
+
+[permissions.declared]
+network = "no network"
+files = "the phone's files, and its own spool file"
+programs = "no other programs"
+
+[[provider]]
+scheme = "mtp"
+name = "Phones"
+separator = "/"
+# Android's shared storage, where a phone keeps its files, ignores letter
+# case (mtp-rs's own copy check says so), and so do the FAT cards of
+# cameras.
+case_sensitive = false
+writable = true
+max_name_length = 254
+methods = [
+    "connect", "list", "stat", "read", "write_begin", "write_chunk", "write_end",
+    "create_dir", "rename", "remove", "volumes", "places",
+]
+lease = "listers"
