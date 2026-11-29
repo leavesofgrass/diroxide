@@ -493,12 +493,10 @@ pub fn fingerprint_and_subject(
             };
             (
                 script_fingerprint(&script.path, hash).ok(),
-                Some(Subject::script(
-                    &installed.name(),
-                    runs,
-                    policy,
-                    header.recipe.unattended,
-                )),
+                Some(
+                    Subject::script(&installed.name(), runs, policy, header.recipe.unattended)
+                        .with_script_trust(&script.path),
+                ),
             )
         }
     }

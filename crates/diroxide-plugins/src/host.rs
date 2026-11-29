@@ -272,6 +272,17 @@ pub enum HostEvent {
         /// with the reason instead of waiting (A2's request).
         for_good: bool,
     },
+    /// Some of a plugin's column's values are stale (`column/changed`):
+    /// the panels that show them ask for those cells again. The app
+    /// checks that the plugin declares the column.
+    ColumnsStale {
+        /// The plugin's id.
+        plugin: String,
+        /// The column's id.
+        column: String,
+        /// The stale places; `None` for every place.
+        places: Option<Vec<Place>>,
+    },
 }
 
 /// Starts a plugin's program and returns its transport.
@@ -573,6 +584,19 @@ impl Inbound for PluginInbound {
             methods::PROVIDER_CHANGED => self.changed(&notification.params),
             methods::PROVIDER_LOST => self.lost(&notification.params),
             methods::PROGRESS => self.progress(&notification.params),
+            methods::COLUMN_CHANGED => {
+                let (stale, logged) = crate::shapes::ColumnChanged::read(&notification.params);
+                for line in &logged {
+                    self.log.write(Source::Host, line);
+                }
+                if let Some(stale) = stale {
+                    self.voice.events_push(HostEvent::ColumnsStale {
+                        plugin: self.voice.plugin.clone(),
+                        column: stale.column,
+                        places: stale.places,
+                    });
+                }
+            }
             methods::LOG => {
                 let level = match notification.params.get("level").and_then(Value::as_str) {
                     Some("error") => "error",
@@ -844,6 +868,15 @@ impl Host {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(event);
+    }
+
+    /// Says one of the host's own lines about a plugin, such as the folder
+    /// hook's rest, as a [`HostEvent::Said`] the app says.
+    pub fn say(&self, plugin: &str, message: Message) {
+        self.event(HostEvent::Said {
+            plugin: plugin.to_owned(),
+            message,
+        });
     }
 
     /// The events since the last look, for the app to say and show.

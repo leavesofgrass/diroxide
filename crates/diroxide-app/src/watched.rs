@@ -157,7 +157,13 @@ pub struct AppTaskActions {
     versions: Option<ToolRegistry>,
     plugins_dir: Option<PathBuf>,
     clock: Arc<dyn Clock>,
+    door: TrustDoor,
 }
+
+/// Who besides the owner can change a path: the trust door
+/// (`diroxide_vfs::others_can_change`) in the program, made-up facts in
+/// this file's tests.
+type TrustDoor = fn(&std::path::Path) -> Result<Vec<diroxide_vfs::Changer>, diroxide_vfs::VfsError>;
 
 impl std::fmt::Debug for AppTaskActions {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -183,21 +189,51 @@ impl AppTaskActions {
             versions,
             plugins_dir: paths.map(Paths::plugins_dir),
             clock,
+            door: diroxide_vfs::others_can_change,
         }
     }
 
     /// The script command with this id, from the plugins folder's
-    /// scripts.
+    /// scripts, checked at this moment (lane HK, rulings 13 and 15): a
+    /// script whose header or name has errors, or whose file or folder
+    /// others can change, is refused in words that read after "Could not
+    /// run NAME: ". Signed-in accounts are refused here under the built
+    /// policy, since a task's approval cannot say that row.
     fn script(&self, id: &str) -> Result<diroxide_plugins::script::command::ScriptCommand, String> {
+        use diroxide_plugins::script::installed::{Installed, plain_name_problem};
         let folder = self
             .plugins_dir
             .as_ref()
             .ok_or_else(|| format!("no script command is named {id}"))?;
-        diroxide_plugins::script::installed::scan(folder, diroxide_plugins::manifest::Os::current())
+        let (entry, command) = diroxide_plugins::script::installed::scan(
+            folder,
+            diroxide_plugins::manifest::Os::current(),
+        )
+        .into_iter()
+        .find_map(|installed| {
+            let command = installed.script_command()?;
+            match installed {
+                Installed::Script(entry) if command.id == id => Some((entry, command)),
+                _ => None,
+            }
+        })
+        .ok_or_else(|| format!("no script command is named {id}"))?;
+        let error = entry
+            .header
+            .problems
             .iter()
-            .filter_map(diroxide_plugins::script::installed::Installed::script_command)
-            .find(|command| command.id == id)
-            .ok_or_else(|| format!("no script command is named {id}"))
+            .find(|p| p.severity == diroxide_plugins::manifest::Severity::Error)
+            .map(ToString::to_string)
+            .or_else(|| plain_name_problem(&entry.id));
+        if let Some(first) = error {
+            return Err(format!("it has errors. {first}"));
+        }
+        diroxide_plugins::script::consent::unattended_script_trust(
+            self.door,
+            &entry.path,
+            diroxide_plugins::script::consent::SIGNED_IN_POLICY,
+        )?;
+        Ok(command)
     }
 }
 
@@ -490,6 +526,130 @@ mod tests {
         assert_eq!(actions.tool_version("magick"), None);
         let kind = actions.typing().kind_of("photo.png", &[]);
         assert_eq!(kind.type_id.as_deref(), Some("png"));
+    }
+
+    /// A plugins folder of the test's own with one script, `tidy.sh`, and
+    /// actions whose trust door answers `door`'s made-up facts.
+    fn actions_with_script(door: TrustDoor, header: &str) -> (tempfile::TempDir, AppTaskActions) {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path().join("config"), dir.path().join("state"));
+        let scripts = diroxide_plugins::script::installed::scripts_dir(&paths.plugins_dir());
+        std::fs::create_dir_all(&scripts).unwrap();
+        std::fs::write(scripts.join("tidy.sh"), header).unwrap();
+        let mut actions = AppTaskActions::new(
+            Some(&paths),
+            Arc::new(TypeRegistry::builtin()),
+            None,
+            Arc::new(FixedClock::new(
+                Timestamp::from_civil(2026, 11, 7, 9, 0, 0, UtcOffset::UTC).unwrap(),
+                UtcOffset::UTC,
+            )),
+        );
+        actions.door = door;
+        (dir, actions)
+    }
+
+    fn nobody_else(
+        _: &std::path::Path,
+    ) -> Result<Vec<diroxide_vfs::Changer>, diroxide_vfs::VfsError> {
+        Ok(Vec::new())
+    }
+
+    fn signed_in_folder(
+        path: &std::path::Path,
+    ) -> Result<Vec<diroxide_vfs::Changer>, diroxide_vfs::VfsError> {
+        Ok(if path.ends_with("tidy.sh") {
+            Vec::new()
+        } else {
+            vec![diroxide_vfs::Changer::SignedIn]
+        })
+    }
+
+    fn everyone_file(
+        path: &std::path::Path,
+    ) -> Result<Vec<diroxide_vfs::Changer>, diroxide_vfs::VfsError> {
+        Ok(if path.ends_with("tidy.sh") {
+            vec![diroxide_vfs::Changer::Everyone]
+        } else {
+            Vec::new()
+        })
+    }
+
+    fn door_errs(
+        _: &std::path::Path,
+    ) -> Result<Vec<diroxide_vfs::Changer>, diroxide_vfs::VfsError> {
+        Err(diroxide_vfs::VfsError::PermissionDenied)
+    }
+
+    fn a_run() -> ActionRun {
+        ActionRun {
+            task: "scans".to_owned(),
+            command: "script.tidy".to_owned(),
+            input: Place::parse_with("/in/in.png", diroxide_core::place::PathStyle::Unix).unwrap(),
+            out: Place::parse_with("/out", diroxide_core::place::PathStyle::Unix).unwrap(),
+            timeout: Some(Duration::from_secs(1)),
+        }
+    }
+
+    /// Ruling 13 and 15: a task's script is checked when it is resolved
+    /// and when it runs, through the door's seam; a refusal pauses with
+    /// the words, before anything starts. Signed-in accounts are refused
+    /// under the built policy, with the consent question's line.
+    #[test]
+    fn a_tasks_script_is_checked_when_it_runs() {
+        let header = "# diro: name = \"Tidy\"\n";
+        let (_dir, trusted) = actions_with_script(nobody_else, header);
+        assert!(matches!(
+            trusted.resolve_script("script.tidy"),
+            Ok(Resolved::Script { .. })
+        ));
+        let cases: [(TrustDoor, &str); 3] = [
+            (everyone_file, "others can change its file: everyone"),
+            (door_errs, "cannot check who can change its file"),
+            (signed_in_folder, "others can change it: signed-in accounts"),
+        ];
+        for (door, words) in cases {
+            let (_dir, actions) = actions_with_script(door, header);
+            assert_eq!(actions.resolve_script("script.tidy"), Err(words.to_owned()));
+            let cancel = CancelToken::new();
+            assert_eq!(
+                actions.run_script(&a_run(), &cancel),
+                ActionResult::Pause(words.to_owned())
+            );
+        }
+        assert_eq!(
+            diroxide_plugins::script::consent::SIGNED_IN_POLICY,
+            diroxide_plugins::script::consent::SignedInPolicy::AllowAndSay
+        );
+    }
+
+    /// A script whose name is not plain has errors, and never runs from
+    /// a task.
+    #[test]
+    fn a_tasks_script_with_errors_never_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path().join("config"), dir.path().join("state"));
+        let scripts = diroxide_plugins::script::installed::scripts_dir(&paths.plugins_dir());
+        std::fs::create_dir_all(&scripts).unwrap();
+        std::fs::write(scripts.join("Tidy.sh"), "# diro: name = \"Tidy\"\n").unwrap();
+        let mut actions = AppTaskActions::new(
+            Some(&paths),
+            Arc::new(TypeRegistry::builtin()),
+            None,
+            Arc::new(FixedClock::new(
+                Timestamp::from_civil(2026, 11, 7, 9, 0, 0, UtcOffset::UTC).unwrap(),
+                UtcOffset::UTC,
+            )),
+        );
+        actions.door = nobody_else;
+        let refused = actions.resolve_script("script.Tidy").unwrap_err();
+        assert!(refused.starts_with("it has errors. "), "{refused}");
+        let mut run = a_run();
+        run.command = "script.Tidy".to_owned();
+        assert!(matches!(
+            actions.run_script(&run, &CancelToken::new()),
+            ActionResult::Pause(why) if why.starts_with("it has errors. ")
+        ));
     }
 
     /// Ruling R1 and lane P6's commit 6: alpha 5's demo task, read by the

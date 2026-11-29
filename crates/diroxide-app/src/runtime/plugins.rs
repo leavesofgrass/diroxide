@@ -183,6 +183,7 @@ impl HostServices for AppServices {
     fn form(&self, form: &Form) -> Result<FormAnswer, RpcError> {
         match self.call(Call::Form(Box::new(form.clone())), Wait::Owner) {
             Some(Reply::Form(answer)) => Ok(answer),
+            Some(Reply::Done(Err(error))) => Err(error),
             _ => Ok(FormAnswer::Cancelled),
         }
     }
@@ -1092,6 +1093,21 @@ fn run_command(
     }
     if cancel.script.is_cancelled() {
         return finished(Outcome::Cancelled, None);
+    }
+    // Lane HK, ruling 13: a script is checked when it runs, not only when
+    // it is listed: never one whose state has errors, never one the trust
+    // door refuses now.
+    if let Runs::Script(_) = &entry.runs
+        && let Some(why) = match &item.state {
+            catalog::ItemState::HasErrors(first) => Some(format!(
+                "Could not run {}: it has errors. {first}",
+                entry.name
+            )),
+            _ => diroxide_plugins::script::consent::trust_problem(&item.path)
+                .map(|why| format!("Could not run {}: {why}.", entry.name)),
+        }
+    {
+        return finished(Outcome::Refused(why), None);
     }
     match &entry.runs {
         Runs::Script(command) => {

@@ -356,15 +356,43 @@ impl App {
             .collect()
     }
 
-    /// Enter on a plugin command's row of the Keys list: how its key is
-    /// changed, in words.
+    /// Enter on a plugin command's row of the Keys list: the actions a
+    /// built-in row has, for this column (alpha 6, lane HK, commit 75):
+    /// change the key, remove one, and, when the owner's lines change it,
+    /// reset it to what the plugin proposed. Written to `keymap.toml` as
+    /// any key is; a plugin's update keeps the owner's line.
     pub(super) fn plugin_key_row_entered(&mut self, id: &CommandId) -> Option<Vec<Effect>> {
+        use crate::keymap::keys_list::actions;
         let command = self.plugins.catalog.command(id)?.clone();
-        let text = format!(
-            "{}: change its key in keymap.toml under \"{}\". By {}.",
-            command.name, command.id, command.source
-        );
-        Some(vec![self.say(Message::info(text))])
+        let keys = self.keymap.keys_in(Layer::Global, id);
+        let keys_words = if keys.is_empty() {
+            "no key".to_owned()
+        } else {
+            keys.iter()
+                .map(|k| crate::keymap::written(k, self.keymap.platform()))
+                .collect::<Vec<_>>()
+                .join(" or ")
+        };
+        let mut rows =
+            vec![ListRow::new(actions::CHANGE, "Change key").with_details(["press the new key"])];
+        if !keys.is_empty() {
+            rows.push(ListRow::new(actions::REMOVE, "Remove a key"));
+        }
+        if self.plugins.owner_set.contains(id) {
+            rows.push(
+                ListRow::new(actions::RESET, "Reset this key")
+                    .with_details(["back to the plugin's"]),
+            );
+        }
+        let mut list = ListModel::new(format!("{}, {keys_words}", command.name)).with_rows(rows);
+        list.set_help("Up and Down choose, Enter does it, Escape goes back to the Keys list.");
+        Some(self.open_dialog(
+            Dialog::Choose {
+                list,
+                on_enter: Command::new(ids::KEYS_LIST),
+            },
+            Purpose::Keys(Box::new(super::keys::KeysPurpose::Actions(id.clone()))),
+        ))
     }
 
     /// The palette's list for a query, the enabled plugins' commands with
@@ -737,6 +765,26 @@ impl App {
 
     /// A new catalog: the proposed keys bound again, an open Manage
     /// plugins list made again, a command waiting for its enable run.
+    /// The catalog changed: every parked and closed tab's columns of
+    /// fields' keys are resolved again over the plugins' columns now, each
+    /// by its own columns (alpha 6, lane HK, commit 77), so a plugin
+    /// enabled while a tab is parked has its column there when the tab is
+    /// shown. A parked tab's cells are still read only when it is shown.
+    fn plugin_columns_follow_parked_tabs(&mut self) {
+        let pipeline = self.column_pipeline();
+        let keys = pipeline.keys();
+        let plugins = self.plugin_columns();
+        let clock = std::sync::Arc::clone(&self.clock);
+        let patterns = self.settings.regex_columns.clone();
+        for panel in self.tabs.parked_panels_mut() {
+            if !panel.columns().iter().any(|c| c.key().is_some()) {
+                continue;
+            }
+            let fields = crate::columns::resolve(panel.columns(), &keys, &patterns, &plugins);
+            panel.set_field_columns(fields, clock.as_ref());
+        }
+    }
+
     fn catalog_found(&mut self, catalog: Catalog) -> Vec<Effect> {
         self.plugins.catalog = catalog;
         // A disabled or changed plugin's words leave the title line.
@@ -762,6 +810,7 @@ impl App {
         }) {
             self.resolve_columns();
         }
+        self.plugin_columns_follow_parked_tabs();
         self.plugins.scanned = true;
         let mut effects = Vec::new();
         let rows = self.manage_rows();
@@ -1640,6 +1689,37 @@ impl App {
         })));
     }
 
+    /// A form or a diff past its limits (lane HK, commit 76) is refused
+    /// before any dialog opens: the owner hears the words with the
+    /// plugin's name last, and the plugin gets them as its error.
+    fn plugin_call_over_limits(
+        &mut self,
+        call: CallId,
+        plugin: &str,
+        request: &Call,
+    ) -> Option<Vec<Effect>> {
+        let name = self
+            .plugins
+            .catalog
+            .item(plugin)
+            .map_or_else(|| plugin.to_owned(), |item| item.name.clone());
+        let refused = match request {
+            Call::Form(form) => form::form_within_limits(form, &name).err(),
+            Call::ShowDiff(shown) => crate::plugins::diff::diff_within_limits(shown).err(),
+            _ => None,
+        }?;
+        self.reply(
+            call,
+            Reply::Done(Err(RpcError::new(
+                ErrorKind::LimitExceeded,
+                refused.clone(),
+            ))),
+        );
+        Some(vec![
+            self.say(Message::error(format!("{refused} By {name}."))),
+        ])
+    }
+
     fn plugin_call(&mut self, call: CallId, plugin: String, request: Call) -> Vec<Effect> {
         let opens_dialog = matches!(
             request,
@@ -1652,6 +1732,9 @@ impl App {
         if opens_dialog && self.plugin_dialog_blocked() {
             self.plugins.queue.push_back((call, plugin, request));
             return Vec::new();
+        }
+        if let Some(effects) = self.plugin_call_over_limits(call, &plugin, &request) {
+            return effects;
         }
         match request {
             Call::Ask(question) => {
@@ -2318,6 +2401,16 @@ impl App {
             },
             HostEvent::Said { message, .. } => vec![self.say(message)],
             HostEvent::IdleStopped { .. } => Vec::new(),
+            // Alpha 6, lane HK: a column only its own plugin declares,
+            // so the panels' columns of that plugin decide.
+            HostEvent::ColumnsStale {
+                plugin,
+                column,
+                places,
+            } => {
+                self.plugin_cells_stale(&plugin, &column, places.as_deref());
+                Vec::new()
+            }
             // A lost device or session is said; a job on it ends by its
             // own errors when the loss is final, never by this (R25). The
             // plugin's open listers and the Sites group follow, so a

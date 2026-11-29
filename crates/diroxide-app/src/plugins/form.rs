@@ -32,6 +32,86 @@ use super::CallId;
 /// The most characters of a value a row shows; the rest is "...".
 const SHOWN_CHARS: usize = 200;
 
+/// The most fields a form may have (lane HK, commit 76).
+pub const MAX_FORM_FIELDS: usize = 50;
+
+/// The largest default a field may start with: 64 KiB.
+pub const MAX_FIELD_DEFAULT_BYTES: usize = 64 * 1024;
+
+/// The most choices a field may offer: the completer's own limit.
+pub const MAX_FIELD_CHOICES: usize = diroxide_plugins::ask::MAX_CANDIDATES;
+
+/// The most cells a label or a title may take, the plugin's name not
+/// counted: one line of the owner's display.
+pub const MAX_FORM_TEXT_CELLS: usize = diroxide_core::format::BRAILLE_CELLS;
+
+/// How many cells a text takes on the display.
+fn cells_of(text: &str) -> usize {
+    text.chars().count()
+}
+
+/// Whether a text fits [`MAX_FORM_TEXT_CELLS`], by the app's measure.
+fn fits_cells(text: &str) -> bool {
+    diroxide_core::format::first_cells(text, MAX_FORM_TEXT_CELLS).len() == text.len()
+}
+
+/// Whether a form keeps within the limits, checked before its dialog
+/// opens: the refusal's words, meaning first, with the number found and
+/// the limit, never a crash and never a cut: "Form refused: 5,000 fields,
+/// at most 50." (39 cells). The owner hears them with the plugin's name
+/// last; the plugin gets them as its error. `plugin` is the name the
+/// title carries last, which is not counted.
+pub fn form_within_limits(form: &Form, plugin: &str) -> Result<(), String> {
+    use diroxide_core::format::grouped;
+    let count = |n: usize| grouped(u64::try_from(n).unwrap_or(u64::MAX));
+    if form.fields.len() > MAX_FORM_FIELDS {
+        return Err(format!(
+            "Form refused: {} fields, at most {MAX_FORM_FIELDS}.",
+            count(form.fields.len())
+        ));
+    }
+    let suffix = format!(" ({plugin})");
+    let title = form.title.strip_suffix(&suffix).unwrap_or(&form.title);
+    if !fits_cells(title) {
+        return Err(format!(
+            "Form refused: a title of {} cells, at most {MAX_FORM_TEXT_CELLS}.",
+            count(cells_of(title))
+        ));
+    }
+    for field in &form.fields {
+        if field.id.trim().is_empty() {
+            return Err("Form refused: a field has no id.".to_owned());
+        }
+        if field.label.trim().is_empty() {
+            return Err("Form refused: a field has no label.".to_owned());
+        }
+        if !fits_cells(&field.label) {
+            return Err(format!(
+                "Form refused: a label of {} cells, at most {MAX_FORM_TEXT_CELLS}.",
+                count(cells_of(&field.label))
+            ));
+        }
+        if field.choices.len() > MAX_FIELD_CHOICES {
+            return Err(format!(
+                "Form refused: {} choices, at most {MAX_FIELD_CHOICES}.",
+                count(field.choices.len())
+            ));
+        }
+        let default = match &field.default {
+            None => 0,
+            Some(Value::String(text)) => text.len(),
+            Some(other) => other.to_string().len(),
+        };
+        if default > MAX_FIELD_DEFAULT_BYTES {
+            return Err(format!(
+                "Form refused: a {} KiB default, at most 64 KiB.",
+                count(default.div_ceil(1024))
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// One field's value while its form is open.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FieldState {
@@ -444,6 +524,96 @@ mod tests {
             "focus": "message", "default_button": "Commit"});
         let form = diroxide_plugins::ask::read_form(params.as_object().unwrap(), "Git").unwrap();
         FormState::new(CallId::new(1), "Git", form)
+    }
+
+    fn field(id: &str, label: &str) -> FormField {
+        serde_json::from_value(json!({"id": id, "label": label, "kind": "text"})).unwrap()
+    }
+
+    fn form_of(title: &str, fields: Vec<FormField>) -> Form {
+        Form {
+            title: format!("{title} (Git)"),
+            summary: None,
+            fields,
+            focus: None,
+            default_button: None,
+        }
+    }
+
+    fn refused(form: &Form) -> String {
+        let words = form_within_limits(form, "Git").unwrap_err();
+        assert!(words.starts_with("Form refused: "), "{words}");
+        assert!(words.chars().count() <= 48, "{words}");
+        words
+    }
+
+    /// Each limit at the limit passes, and one past it is refused in
+    /// words with the number found; the plugin's name is not counted.
+    #[test]
+    fn each_form_limit_holds_at_the_limit_and_refuses_past_it() {
+        let fields = |n: usize| (0..n).map(|i| field(&format!("f{i}"), "Name")).collect();
+        assert_eq!(
+            form_within_limits(&form_of("Commit", fields(50)), "Git"),
+            Ok(())
+        );
+        let words = refused(&form_of("Commit", fields(5_000)));
+        assert_eq!(words, "Form refused: 5,000 fields, at most 50.");
+        assert_eq!(words.chars().count(), 39);
+        assert_eq!(
+            refused(&form_of("Commit", fields(51))),
+            "Form refused: 51 fields, at most 50."
+        );
+
+        let forty = "t".repeat(40);
+        assert_eq!(
+            form_within_limits(&form_of(&forty, fields(1)), "Git"),
+            Ok(())
+        );
+        assert_eq!(
+            refused(&form_of(&"t".repeat(41), fields(1))),
+            "Form refused: a title of 41 cells, at most 40."
+        );
+        assert_eq!(
+            form_within_limits(&form_of("Commit", vec![field("a", &forty)]), "Git"),
+            Ok(())
+        );
+        assert_eq!(
+            refused(&form_of("Commit", vec![field("a", &"l".repeat(41))])),
+            "Form refused: a label of 41 cells, at most 40."
+        );
+        assert_eq!(
+            refused(&form_of("Commit", vec![field("", "Name")])),
+            "Form refused: a field has no id."
+        );
+        assert_eq!(
+            refused(&form_of("Commit", vec![field("a", " ")])),
+            "Form refused: a field has no label."
+        );
+
+        let mut choice = field("a", "Branch");
+        choice.kind = "choice".to_owned();
+        choice.choices = (0..200).map(|i| format!("c{i}")).collect();
+        assert_eq!(
+            form_within_limits(&form_of("Commit", vec![choice.clone()]), "Git"),
+            Ok(())
+        );
+        choice.choices.push("one more".to_owned());
+        assert_eq!(
+            refused(&form_of("Commit", vec![choice])),
+            "Form refused: 201 choices, at most 200."
+        );
+
+        let mut text = field("a", "Message");
+        text.default = Some(Value::String("x".repeat(MAX_FIELD_DEFAULT_BYTES)));
+        assert_eq!(
+            form_within_limits(&form_of("Commit", vec![text.clone()]), "Git"),
+            Ok(())
+        );
+        text.default = Some(Value::String("x".repeat(MAX_FIELD_DEFAULT_BYTES + 1)));
+        assert_eq!(
+            refused(&form_of("Commit", vec![text])),
+            "Form refused: a 65 KiB default, at most 64 KiB."
+        );
     }
 
     /// The rows read label first, value after, each inside 40 cells; the

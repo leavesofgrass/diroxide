@@ -456,7 +456,8 @@ fn subject_of(item: &Installed, env: &Env<'_>) -> Result<(Fingerprint, Subject, 
                 ),
                 Err(_) => (format!("It runs: {file}"), false),
             };
-            let subject = Subject::script(&item.name(), runs, policy, header.recipe.unattended);
+            let subject = Subject::script(&item.name(), runs, policy, header.recipe.unattended)
+                .with_script_trust(&script.path);
             Ok((fingerprint, subject, Kind::Script))
         }
     }
@@ -939,7 +940,7 @@ fn say_events(host: &Host, out: &mut dyn Write) -> Result<(), CliError> {
             | HostEvent::Flooded { message, .. }
             | HostEvent::Waiting { message, .. }
             | HostEvent::ProviderLost { message, .. } => message,
-            HostEvent::IdleStopped { .. } => continue,
+            HostEvent::IdleStopped { .. } | HostEvent::ColumnsStale { .. } => continue,
         };
         writeln!(out, "{}", message.text).map_err(write_error)?;
     }

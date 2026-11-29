@@ -409,6 +409,83 @@ pub struct WirePlaceRow {
     pub detail: Option<String>,
 }
 
+/// The most places one `column/changed` names: `column/format`'s batch.
+pub const MAX_STALE_PLACES: usize = 500;
+
+/// `column/changed`'s parameters: some of a column's values are stale.
+/// `places` left out means every place of the column; the host asks for
+/// the named places' cells again where a panel shows them (fixture
+/// `column-changed.json`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ColumnChanged {
+    /// The column's id, as its `[[column]]` table declares it.
+    pub column: String,
+    /// The places whose values are stale, in the provider's own form.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub places: Option<Vec<String>>,
+}
+
+/// A `column/changed` as the host passes it on: the places parsed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StaleColumn {
+    /// The column's id.
+    pub column: String,
+    /// The stale places; `None` for every place.
+    pub places: Option<Vec<Place>>,
+}
+
+impl ColumnChanged {
+    /// The notice read from its parameters, and the log lines of what was
+    /// dropped: the whole notice when it does not read, names no column,
+    /// or names more than [`MAX_STALE_PLACES`] places; a place that does
+    /// not parse. `None` when nothing is left to ask again.
+    pub fn read(params: &Params) -> (Option<StaleColumn>, Vec<String>) {
+        let notice = match serde_json::from_value::<Self>(serde_json::Value::Object(params.clone()))
+        {
+            Ok(notice) if !notice.column.is_empty() => notice,
+            Ok(_) => return (None, vec!["column/changed dropped: no column".to_owned()]),
+            Err(e) => return (None, vec![format!("column/changed dropped: {e}")]),
+        };
+        let Some(texts) = notice.places else {
+            return (
+                Some(StaleColumn {
+                    column: notice.column,
+                    places: None,
+                }),
+                Vec::new(),
+            );
+        };
+        if texts.len() > MAX_STALE_PLACES {
+            return (
+                None,
+                vec![format!(
+                    "column/changed dropped: {} places, at most {MAX_STALE_PLACES}",
+                    texts.len()
+                )],
+            );
+        }
+        let mut logged = Vec::new();
+        let mut places = Vec::new();
+        for text in texts {
+            match Place::parse(&text) {
+                Ok(place) => places.push(place),
+                Err(_) => logged
+                    .push("column/changed: a place that does not parse was dropped".to_owned()),
+            }
+        }
+        if places.is_empty() {
+            return (None, logged);
+        }
+        (
+            Some(StaleColumn {
+                column: notice.column,
+                places: Some(places),
+            }),
+            logged,
+        )
+    }
+}
+
 /// How a plugin's message is said: `status`, `info`, `warning` or `error`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -579,5 +656,55 @@ mod tests {
             serde_json::to_value(WireImportance::Status).unwrap(),
             json!("status")
         );
+    }
+
+    fn params_of(value: serde_json::Value) -> Params {
+        match value {
+            serde_json::Value::Object(map) => map,
+            _ => panic!("not an object"),
+        }
+    }
+
+    /// `column/changed` reads as its fixture shows it; a notice with too
+    /// many places, or no column, is dropped and logged; one with no
+    /// places means every place.
+    #[test]
+    fn column_changed_reads_as_its_fixture_and_drops_what_it_must() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../fixtures/plugins/shapes/column-changed.json"
+        ))
+        .unwrap();
+        assert_eq!(fixture["method"], crate::protocol::methods::COLUMN_CHANGED);
+        let params = params_of(fixture["params"].clone());
+        let shape: ColumnChanged = serde_json::from_value(fixture["params"].clone()).unwrap();
+        assert_eq!(shape.column, "git_state");
+        assert_eq!(serde_json::to_value(&shape).unwrap(), fixture["params"]);
+        let (stale, logged) = ColumnChanged::read(&params);
+        let kept = stale.map_or(0, |s| s.places.map_or(0, |p| p.len()));
+        assert_eq!(kept + logged.len(), 2, "each place kept or logged");
+
+        let (all, logged) = ColumnChanged::read(&params_of(json!({"column": "git_state"})));
+        assert_eq!(
+            all,
+            Some(StaleColumn {
+                column: "git_state".to_owned(),
+                places: None
+            })
+        );
+        assert!(logged.is_empty());
+
+        let many: Vec<String> = (0..=MAX_STALE_PLACES)
+            .map(|i| p(&format!("/f{i}")).to_string())
+            .collect();
+        let (none, logged) =
+            ColumnChanged::read(&params_of(json!({"column": "git_state", "places": many})));
+        assert_eq!(none, None);
+        assert_eq!(logged, ["column/changed dropped: 501 places, at most 500"]);
+
+        let (none, logged) = ColumnChanged::read(&params_of(json!({"places": []})));
+        assert_eq!(none, None);
+        assert_eq!(logged.len(), 1);
+        let (none, _) = ColumnChanged::read(&params_of(json!({"column": "", "places": []})));
+        assert_eq!(none, None);
     }
 }
