@@ -290,6 +290,34 @@ description = "Says whether the GitHub CLI is found and signed in, and to which 
 selection = "none"
 needs = ["gh"]
 
+[[command]]
+id = "gh_gist"
+name = "GitHub: post as a gist"
+description = "Posts the marked text files as a gist, secret unless you choose public, after a question."
+places = "local"
+needs = ["gh"]
+
+[[command]]
+id = "gh_gists"
+name = "GitHub: my gists"
+description = "Lists your gists, the description first."
+selection = "none"
+needs = ["gh"]
+
+[[command]]
+id = "gh_gist_view"
+name = "GitHub: show this gist"
+description = "Shows the gist on the row in the viewer, each file under its name."
+selection = "one"
+needs = ["gh"]
+
+[[command]]
+id = "gh_gist_delete"
+name = "GitHub: delete this gist"
+description = "Deletes the gist on the row from GitHub, after a question that starts on No."
+selection = "one"
+needs = ["gh"]
+
 # ---- Lists ----
 
 [[lister]]
@@ -397,5 +425,30 @@ kind = "text"
 [[lister.columns]]
 id = "date"
 header = "Date"
+kind = "text"
+sorts = true
+
+# The owner's gists, through the GitHub CLI: Enter shows one; GitHub:
+# delete this gist asks first, starting on No.
+[[lister]]
+id = "gists"
+name = "My gists"
+activate = "gh_gist_view"
+
+[[lister.columns]]
+id = "visibility"
+header = "Visibility"
+kind = "text"
+sorts = true
+
+[[lister.columns]]
+id = "files"
+header = "Files"
+kind = "text"
+sorts = true
+
+[[lister.columns]]
+id = "updated"
+header = "Updated"
 kind = "text"
 sorts = true

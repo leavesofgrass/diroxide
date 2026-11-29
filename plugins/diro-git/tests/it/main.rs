@@ -10,6 +10,7 @@ mod branches;
 mod commit;
 mod create;
 mod fuzz;
+mod gists;
 mod github;
 mod history;
 mod remote;
