@@ -988,7 +988,7 @@ impl App {
         // after the name, "work/b/deep" (alpha 5, lane AS): the folder
         // text stands in for the name.
         if search.kind == ListKind::Flat {
-            let words = hit.folder_words(search.root.as_ref());
+            let words = hit.flat_folder_words(search.root.as_ref());
             let folder = words.strip_prefix("in ").unwrap_or(&words);
             if !folder.is_empty() {
                 let mut entry = hit.entry.clone();
@@ -1012,7 +1012,20 @@ impl App {
     /// A result's row: the hit's words, with "missing" after the name of a
     /// labeled item that is gone.
     fn result_row(search: &Search, hit: &SearchHit) -> ListRow {
-        let row = hit.row(search.root.as_ref());
+        let mut row = hit.row(search.root.as_ref());
+        // A flat view's rows drop its own folder's name: "readme.txt, in
+        // b/deep", a file directly in it its name alone (lane FA).
+        if search.kind == ListKind::Flat {
+            let words = hit.folder_words(search.root.as_ref());
+            let flat = hit.flat_folder_words(search.root.as_ref());
+            row.details
+                .retain(|detail| *detail != words || !flat.is_empty());
+            for detail in &mut row.details {
+                if *detail == words {
+                    detail.clone_from(&flat);
+                }
+            }
+        }
         let gone = search.stale.get(&hit.id()) == Some(&Freshness::Gone);
         if (search.label.is_some() || search.kind.trash_removes_item()) && gone {
             let mut details = vec!["missing".to_owned()];
@@ -1060,11 +1073,10 @@ impl App {
             return Vec::new();
         };
         search.found += hits.len() as u64;
-        let root = search.root.clone();
         let new_rows: Vec<ListRow> = hits
             .iter()
             .filter(|hit| Self::shows_hit(search, hit, clock.as_ref()))
-            .map(|hit| hit.row(root.as_ref()))
+            .map(|hit| Self::result_row(search, hit))
             .collect();
         search.hits.extend(hits);
         if new_rows.is_empty() {

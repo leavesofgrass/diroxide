@@ -36,6 +36,10 @@ use crate::engine::{Engine, JobControl};
 use crate::error::OpsError;
 use crate::plan::{Plan, Step};
 
+/// What a delete for good would delete: each marked copy with its kept
+/// copy, and the copies left out.
+type DeletePreview = (Vec<(Place, Place)>, Vec<LeftOut>);
+
 /// A plan to act on duplicates, with what it left out before the run.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -72,7 +76,7 @@ impl ActPlan {
         result: &DupResult,
         selection: &Selection,
         control: &JobControl,
-    ) -> Result<(Vec<(Place, Place)>, Vec<LeftOut>), OpsError> {
+    ) -> Result<DeletePreview, OpsError> {
         let mut left = BTreeMap::new();
         let pairs = pairs(engine, result, selection, control, &mut left)?;
         let listed = pairs

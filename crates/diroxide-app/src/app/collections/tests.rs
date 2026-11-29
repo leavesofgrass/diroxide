@@ -154,7 +154,11 @@ fn save_as_collection_then_open_it_and_the_trash_key_keeps_the_file() {
 
     let effects = app.accept();
     let said = settle(&mut app, &mut runtime, effects);
-    assert_eq!(said, ["Trip photos, collection, 1 item"]);
+    // The list opens at once; the count line follows its last batch.
+    let start = "Trip photos, checking 1 item";
+    assert_eq!(said, [start, "Trip photos, collection, 1 item."]);
+    assert_eq!(cells(start), 28);
+    assert_eq!(cells("Trip photos, collection, 1 item"), 31);
     assert_eq!(
         app.list_kind(),
         Some(&ListKind::Collection("Trip photos".to_owned()))
@@ -184,8 +188,10 @@ fn a_missing_item_is_said_and_remove_missing_takes_it_out() {
     assert!(said[0].starts_with("Collections, 1 list"), "{said:?}");
     let effects = app.accept();
     let said = settle(&mut app, &mut runtime, effects);
-    let start = "Trip photos, collection, 2 items, 1 missing";
-    assert_eq!(said, [start]);
+    let start = "Trip photos, checking 2 items";
+    let done = "Trip photos, collection, 2 items, 1 missing.";
+    assert_eq!(said, [start, done]);
+    assert_eq!(cells(done), 44);
     let rows = top_rows(&app);
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[1].label, "gone.txt");
@@ -843,4 +849,195 @@ fn every_purpose_has_a_name() {
             "FlatViewDepth"
         ]
     );
+}
+
+/// The rows of the open results list, each spoken whole.
+fn spoken_rows(app: &App) -> Vec<String> {
+    top_rows(app).iter().map(ListRow::spoken).collect()
+}
+
+/// The open list's rows rebuilt from its hits: the refining filter set
+/// and taken off again.
+fn rebuilt_rows(app: &mut App, runtime: &mut Runtime) -> Vec<String> {
+    press(app, runtime, "ctrl+s");
+    typed(app, runtime, "*");
+    press(app, runtime, "ctrl+s");
+    typed(app, runtime, "");
+    spoken_rows(app)
+}
+
+/// The flat view's rows drop the flat view's own folder (alpha 6, lane
+/// FA): "two.txt, in b/deep", a file directly in it its name alone; a
+/// streamed row equals the same hit's row rebuilt.
+#[test]
+fn a_flat_views_rows_say_the_folders_below_it_only() {
+    let fixture = fixture();
+    let (mut app, mut runtime) = started(&fixture);
+    run(&mut app, &mut runtime, ids::FLAT_VIEW);
+    focus_row(&mut app, "start");
+    let effects = app.accept();
+    settle(&mut app, &mut runtime, effects);
+    let mut streamed = spoken_rows(&app);
+    streamed.sort();
+    let sizes: Vec<String> = streamed.clone();
+    assert_eq!(sizes.len(), 3);
+    assert!(sizes[0].starts_with("a.txt"), "{sizes:?}");
+    assert!(!sizes[0].contains(", in "), "directly in it: {sizes:?}");
+    assert!(sizes[1].starts_with("one.txt, in b,"), "{sizes:?}");
+    assert!(sizes[2].starts_with("two.txt, in b/deep,"), "{sizes:?}");
+    assert!(
+        sizes.iter().all(|row| !row.contains("in work")),
+        "{sizes:?}"
+    );
+    assert_eq!(cells("two.txt, in b/deep"), 18);
+    let mut rebuilt = rebuilt_rows(&mut app, &mut runtime);
+    rebuilt.sort();
+    assert_eq!(rebuilt, streamed, "a streamed row equals its rebuilt row");
+    // The filter matches the folder words the row says.
+    press(&mut app, &mut runtime, "ctrl+s");
+    let said = typed(&mut app, &mut runtime, "*work*");
+    assert_eq!(
+        said,
+        ["Refined: 0 of 3 shown"],
+        "the root's name is not said"
+    );
+}
+
+/// A collection's rows keep their own words, and a streamed row equals
+/// its rebuilt row, "missing" included.
+#[test]
+fn a_collections_streamed_rows_equal_its_rebuilt_rows() {
+    let fixture = fixture();
+    let (mut app, mut runtime) = started(&fixture);
+    let collections = diroxide_search::Collections::in_state_folder(&fixture.state);
+    let places = [
+        fixture.root.join("a.txt").unwrap(),
+        fixture.root.join("gone.txt").unwrap(),
+    ];
+    collections
+        .add("Trip photos", places, app.clock.as_ref())
+        .unwrap();
+    run(&mut app, &mut runtime, ids::COLLECTIONS);
+    let effects = app.accept();
+    settle(&mut app, &mut runtime, effects);
+    let streamed = spoken_rows(&app);
+    assert_eq!(streamed.len(), 2);
+    assert!(streamed[1].starts_with("gone.txt, missing"), "{streamed:?}");
+    // Not a flat view: the whole folder, as before.
+    let folder = format!("in {}", fixture.root);
+    assert!(streamed[0].contains(&folder), "{streamed:?}");
+    assert_eq!(rebuilt_rows(&mut app, &mut runtime), streamed);
+}
+
+/// A search's streamed rows equal its rebuilt rows, and keep the start's
+/// own name: "two.txt, in work/b/deep" (every other list's words stay).
+#[test]
+fn a_searchs_streamed_rows_equal_its_rebuilt_rows() {
+    let fixture = fixture();
+    let (mut app, mut runtime) = started(&fixture);
+    let query = diroxide_search::SearchQuery::names(fixture.root.clone(), "*.txt");
+    let effects = app.start_query_search(query, None);
+    settle(&mut app, &mut runtime, effects);
+    assert_eq!(app.list_kind(), Some(&ListKind::Search));
+    let mut streamed = spoken_rows(&app);
+    streamed.sort();
+    assert_eq!(streamed.len(), 3, "{streamed:?}");
+    assert!(
+        streamed[2].starts_with("two.txt, in work/b/deep"),
+        "{streamed:?}"
+    );
+    let mut rebuilt = rebuilt_rows(&mut app, &mut runtime);
+    rebuilt.sort();
+    assert_eq!(rebuilt, streamed);
+}
+
+/// The flat view's settings come back while `flat.remember` is on, for
+/// the session only; with it off the form starts fresh.
+#[test]
+fn the_flat_views_settings_are_remembered_for_the_session() {
+    for remember in [true, false] {
+        let fixture = fixture();
+        let mut options = AppOptions::new(fixture.root.clone(), fixture.root.clone());
+        options.settings.dialog_settle_ms = 0;
+        options.settings.flat.remember = remember;
+        let mut app = App::new(options);
+        let paths = Paths::new(fixture.state.join("config"), fixture.state.clone());
+        let mut runtime = Runtime::with_local().with_paths(paths);
+        let start = app.start();
+        settle(&mut app, &mut runtime, start);
+        run(&mut app, &mut runtime, ids::FLAT_VIEW);
+        focus_row(&mut app, "files-only");
+        let effects = app.accept();
+        settle(&mut app, &mut runtime, effects);
+        focus_row(&mut app, "start");
+        let effects = app.accept();
+        settle(&mut app, &mut runtime, effects);
+        run(&mut app, &mut runtime, ids::FLAT_VIEW);
+        assert!(app.dialogs.is_empty(), "flat view off");
+        run(&mut app, &mut runtime, ids::FLAT_VIEW);
+        let files = top_rows(&app)
+            .into_iter()
+            .find(|row| row.id == "files-only")
+            .unwrap()
+            .label;
+        let want = if remember {
+            "Files only: no, folders too"
+        } else {
+            "Files only: yes"
+        };
+        assert_eq!(files, want, "remember {remember}");
+    }
+}
+
+/// A large collection is checked in batches: the list is open from the
+/// start, the count line comes with the last batch, and Escape's stop
+/// ends the checking with the count so far.
+#[test]
+fn a_collections_items_are_checked_in_batches_and_a_stop_ends_it() {
+    let fixture = fixture();
+    let (mut app, mut runtime) = started(&fixture);
+    let collections = diroxide_search::Collections::in_state_folder(&fixture.state);
+    let places: Vec<Place> = (0..120)
+        .map(|n| fixture.root.join(&format!("gone{n}.txt")).unwrap())
+        .chain([fixture.root.join("a.txt").unwrap()])
+        .collect();
+    collections.add("Big", places, app.clock.as_ref()).unwrap();
+    run(&mut app, &mut runtime, ids::COLLECTIONS);
+    let effects = app.accept();
+    let said = settle(&mut app, &mut runtime, effects);
+    assert_eq!(said[0], "Big, checking 121 items");
+    assert_eq!(
+        said.last().unwrap(),
+        "Big, collection, 121 items, 120 missing."
+    );
+    assert_eq!(top_rows(&app).len(), 121);
+    let stopped = items_checked_line("Big", 50, 2_000, 50, 0, true);
+    assert_eq!(stopped, "Big: stopped, 50 of 2,000 items checked.");
+    assert_eq!(cells(&stopped), 40);
+    // Escape's stop between two batches.
+    close(&mut app, &mut runtime);
+    let places: Vec<Place> = (0..3_000)
+        .map(|n| fixture.root.join(&format!("many{n}.txt")).unwrap())
+        .collect();
+    collections.add("Many", places, app.clock.as_ref()).unwrap();
+    run(&mut app, &mut runtime, ids::COLLECTIONS);
+    let at = top_rows(&app).iter().position(|r| r.id == "Many").unwrap();
+    assert!(app.focus_dialog_row(at));
+    let effects = app.accept();
+    runtime.carry_out(&mut app, effects);
+    // The list opens, and its checking starts: then the stop.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while app.list_kind() != Some(&ListKind::Collection("Many".to_owned()))
+        && std::time::Instant::now() < deadline
+    {
+        for event in runtime.wait(std::time::Duration::from_millis(20)) {
+            let effects = app.handle(event);
+            runtime.carry_out(&mut app, effects);
+        }
+    }
+    app.request(Request::StopSearch);
+    let said = settle(&mut app, &mut runtime, Vec::new());
+    let last = said.last().cloned().unwrap_or_default();
+    assert!(last.starts_with("Many: stopped, "), "{said:?}");
+    assert!(top_rows(&app).len() < 3_000, "the checking stopped");
 }

@@ -124,6 +124,17 @@ pub enum ListsAsk {
         /// The places, in order.
         places: Vec<Place>,
     },
+    /// Check a collection's items in batches for the list `list`, already
+    /// open: each batch answers as it is checked, the missing ones marked;
+    /// Escape in the lister stops it as it stops a search (alpha 6).
+    CheckItems {
+        /// The results lister's list number.
+        list: u64,
+        /// The collection's name, given back at the end.
+        name: String,
+        /// The items, in order.
+        places: Vec<Place>,
+    },
     /// Plan copies out of a flat view that keep their folders, each into
     /// its own folder below the destination, every missing level made
     /// (alpha 6, lane FA); answered with `AppEvent::Planned`, as moves
@@ -195,6 +206,42 @@ pub enum ListsNote {
         gone: Vec<Place>,
         /// Items that could not be checked.
         unknown: u64,
+    },
+    /// A collection was read: its list opens at once and its items are
+    /// checked in batches after (alpha 6).
+    CollectionItems {
+        /// The panel that asked.
+        side: Side,
+        /// Its name.
+        name: String,
+        /// Its items, in order, not yet checked.
+        places: Vec<Place>,
+    },
+    /// A batch of a collection's items was checked.
+    ItemsChecked {
+        /// The results lister's list number.
+        list: u64,
+        /// The batch's items in order; a gone one with a bare entry.
+        hits: Vec<SearchHit>,
+        /// The batch's items that are gone.
+        gone: Vec<Place>,
+    },
+    /// The last batch is in, or the checking stopped.
+    ItemsDone {
+        /// The results lister's list number.
+        list: u64,
+        /// The collection's name.
+        name: String,
+        /// How many items were checked.
+        checked: u64,
+        /// How many items it holds.
+        items: u64,
+        /// How many are gone.
+        gone: u64,
+        /// How many could not be checked.
+        unknown: u64,
+        /// Whether Escape stopped it first.
+        stopped: bool,
     },
     /// A saved search to run.
     Live {

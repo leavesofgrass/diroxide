@@ -137,6 +137,10 @@ pub fn gone_line(gone: u64) -> String {
     format!("{} gone, not searched.", count(gone, "item", "items"))
 }
 
+/// What a delete for good would delete, from the engine's preview: each
+/// marked copy with the kept copy chosen for it, and the copies left out.
+pub type DeletePreview = (Vec<(Place, Place)>, Vec<LeftOut>);
+
 /// What a job of duplicates does to the marked copies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DupAct {
@@ -624,7 +628,7 @@ pub enum DupsNote {
         view: Box<DupView>,
         /// Each copy with its kept copy, and the copies left out; or the
         /// engine's refusal.
-        result: Result<(Vec<(Place, Place)>, Vec<LeftOut>), OpsError>,
+        result: Result<DeletePreview, OpsError>,
     },
     /// The delete for good was planned with the typed count, or refused.
     Deleting {
@@ -1131,6 +1135,22 @@ mod tests {
             row.ends_with(&format!(", kept: {}", place("/k/a.txt"))),
             "{row}"
         );
+    }
+
+    #[test]
+    fn a_copys_row_says_its_mark_and_name_first_with_a_long_folder() {
+        let deep = "/a/very/long/folder/name/that/goes/on/and/on/for/a/while";
+        let mut found = result();
+        found.groups[0].files[0].place = place(&format!("{deep}/new.txt"));
+        let view = DupView::new(setup(), found, 0);
+        let row = view.member_row(0, 0).unwrap();
+        assert!(row.chars().count() > 40, "{row}");
+        let first: String = row.chars().take(40).collect();
+        assert!(first.starts_with("Kept: new.txt, in "), "{first}");
+        // The group's row: its number and count first, inside 40 cells.
+        let (group, _) = view.group_row(0).unwrap();
+        let first: String = group.chars().take(40).collect();
+        assert!(first.starts_with("Group 1 of 1, 3 copies"), "{first}");
     }
 
     #[test]

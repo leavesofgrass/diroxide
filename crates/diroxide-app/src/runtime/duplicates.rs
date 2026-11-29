@@ -126,7 +126,7 @@ impl DupSink for Sink {
             .send(AppEvent::Duplicates(Box::new(DupsNote::Asked {
                 job: self.job,
                 setup: asking.setup.clone(),
-                estimate: estimate.clone(),
+                estimate: *estimate,
             })));
         self.shared.end();
         loop {

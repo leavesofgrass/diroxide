@@ -403,7 +403,7 @@ fn delete_for_good_lists_asks_on_no_and_wants_the_count_typed() {
             "{opened:?}"
         );
         let heard = type_text(&mut app, &mut runtime, text);
-        assert!(heard.iter().any(|s| *s == line), "{text:?}: {heard:?}");
+        assert!(heard.contains(&line), "{text:?}: {heard:?}");
         assert_eq!(app.dialog_purpose(), Some("DupsGroups"), "{text:?}");
         whole(&fake);
     }

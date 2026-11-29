@@ -134,7 +134,12 @@ impl App {
         }
         let side = self.active;
         let root = self.panel(side).place().clone();
-        let options = FlatOptions::for_panel(self.panel(side).shows_hidden());
+        // With `flat.remember` on, the last settings started come back,
+        // for this session only.
+        let options = match &self.dups.flat {
+            Some(kept) if self.settings.flat.remember => kept.clone(),
+            _ => FlatOptions::for_panel(self.panel(side).shows_hidden()),
+        };
         self.flat_form(side, root, options, None)
     }
 
@@ -242,6 +247,9 @@ impl App {
 
     /// Starts the flat view: the lister opens empty and streams.
     fn start_flat(&mut self, side: Side, root: Place, options: FlatOptions) -> Vec<Effect> {
+        if self.settings.flat.remember {
+            self.dups.flat = Some(options.clone());
+        }
         let name = root_name(&root);
         let open = ListOpen {
             kind: ListKind::Flat,

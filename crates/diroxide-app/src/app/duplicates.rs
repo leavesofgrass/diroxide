@@ -37,7 +37,7 @@ use diroxide_core::{
     Command, CommandId, ConflictPolicy, Effect, Importance, JobId, JobKind, Key, KeyCode,
     ListModel, ListRow, Message, MessageKind, Place, Redraw, Side,
 };
-use diroxide_ops::dups::{ActPlan, DupError, DupEstimate, KeepRule, LeftOut, Rechecked};
+use diroxide_ops::dups::{ActPlan, DupError, DupEstimate, KeepRule, Rechecked};
 use diroxide_ops::{OpsError, Plan, Step};
 use diroxide_search::SearchHit;
 use diroxide_vfs::VfsError;
@@ -418,7 +418,7 @@ impl App {
         &mut self,
         job: JobId,
         view: DupView,
-        result: Result<(Vec<(Place, Place)>, Vec<LeftOut>), OpsError>,
+        result: Result<crate::dups_ui::DeletePreview, OpsError>,
     ) -> Vec<Effect> {
         let mut effects = vec![Effect::Redraw(Redraw::JobsLine)];
         let (listed, left) = match result {
