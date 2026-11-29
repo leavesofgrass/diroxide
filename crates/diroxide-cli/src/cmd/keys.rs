@@ -95,6 +95,64 @@ fn failed(e: std::io::Error) -> CliError {
     CliError::Failed(format!("the output could not be written: {e}"))
 }
 
+/// Said once when `check FILE` has no config folder to find the plugins
+/// in (36 cells).
+pub const PLUGINS_NOT_KNOWN: &str = "Plugins not known: no config folder.";
+
+/// The ids of the plugins installed, by their folders' names, and
+/// `script` when the scripts folder is there: the app's own scan at its
+/// start (`diroxide_app::startup`, private there), so `diro keys check`
+/// knows a plugin's command as the app does (alpha 6, lane CL).
+fn installed_plugin_ids(paths: &Paths) -> Vec<String> {
+    let mut ids = Vec::new();
+    let folders = [
+        paths.plugins_dir(),
+        diroxide_app::plugins::catalog::examples_dir(&paths.components_dir()),
+    ];
+    for folder in folders {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if entry.path().is_dir()
+                && let Some(name) = entry.file_name().to_str()
+            {
+                ids.push(if name == "scripts" {
+                    "script".to_owned()
+                } else {
+                    name.to_owned()
+                });
+            }
+        }
+    }
+    ids
+}
+
+/// The keymap's problems, as the app finds them at its start: a line for
+/// a command of a plugin installed under `paths` is not an unknown
+/// command. With no folders, every plugin command is unknown.
+pub fn keymap_problems_with_plugins(
+    config: &KeymapConfig,
+    platform: Platform,
+    paths: Option<&Paths>,
+) -> Vec<diroxide_config::ConfigProblem> {
+    let installed = paths.map(installed_plugin_ids).unwrap_or_default();
+    let plugin_command = |id: &diroxide_core::CommandId| {
+        diroxide_app::plugins::registry::is_plugin_command(id)
+            && id
+                .as_str()
+                .split_once('.')
+                .is_some_and(|(plugin, _)| installed.iter().any(|p| p == plugin))
+    };
+    let mut problems = config.problems.clone();
+    problems.extend(keymap::app_keymap_problems_with(
+        config,
+        platform,
+        &plugin_command,
+    ));
+    problems
+}
+
 /// `diro keys check` with no file: every preset, one line each when it is
 /// clean ("Preset Total Commander: OK.") or its problems after it, then
 /// the config folder's `keymap.toml` when there is one.
@@ -156,7 +214,7 @@ fn check_all(paths: Option<&Paths>, out: &mut dyn Write) -> Result<i32, CliError
             return Ok(2);
         }
     };
-    let problems = keymap::check_keymap(&config, platform);
+    let problems = keymap_problems_with_plugins(&config, platform, Some(paths));
     for problem in &problems {
         writeln!(out, "{}", problem.text).map_err(failed)?;
     }
@@ -320,7 +378,10 @@ pub fn run(args: &KeysArgs, paths: Option<&Paths>, out: &mut dyn Write) -> Resul
                     return Ok(2);
                 }
             };
-            let problems = keymap::check_keymap(&config, platform);
+            if paths.is_none() {
+                writeln!(out, "{PLUGINS_NOT_KNOWN}").map_err(failed)?;
+            }
+            let problems = keymap_problems_with_plugins(&config, platform, paths);
             for problem in &problems {
                 writeln!(out, "{}", problem.text).map_err(failed)?;
             }
@@ -500,5 +561,32 @@ mod tests {
             Some(&paths),
         );
         assert_eq!(code, 2);
+    }
+
+    #[test]
+    fn check_knows_the_commands_of_the_plugins_installed() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path().join("config"), dir.path().join("state"));
+        std::fs::create_dir_all(paths.plugins_dir().join("diro-sample")).unwrap();
+        let file = dir.path().join("plugin-keys.toml");
+        std::fs::write(
+            &file,
+            "[terminal.panel]\n\"diro-sample.hello\" = \"ctrl+alt+h\"\n\"diro-absent.hello\" = \"ctrl+alt+j\"\n",
+        )
+        .unwrap();
+        let shown = file.display().to_string();
+        let (_, said) = run_text(&KeysArgs::Check(Some(shown.clone())), Some(&paths));
+        assert!(!said.contains("diro-sample.hello"), "{said}");
+        assert!(said.contains("diro-absent.hello"), "{said}");
+        assert!(!said.contains(PLUGINS_NOT_KNOWN), "{said}");
+        // With no folders: plugin commands are unknown, said in one line.
+        let (code, said) = run_text(&KeysArgs::Check(Some(shown)), None);
+        assert_eq!(code, 1, "{said}");
+        assert!(
+            said.starts_with(&format!("{PLUGINS_NOT_KNOWN}\n")),
+            "{said}"
+        );
+        assert!(said.contains("diro-sample.hello"), "{said}");
+        assert_eq!(PLUGINS_NOT_KNOWN.chars().count(), 36);
     }
 }
