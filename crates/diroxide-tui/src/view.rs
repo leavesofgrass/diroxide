@@ -667,9 +667,14 @@ fn tree_column(app: &App, look: &Look, width: u16) -> Option<u16> {
 }
 
 /// The columns the quick view's region is drawn in at this width, for
-/// its wrap; `None` while the quick view is off.
-pub(crate) fn preview_columns(app: &App, width: u16) -> Option<usize> {
+/// its wrap; `None` while the quick view is off. The folder tree's column
+/// and its separator are taken off first, as the panels lose them.
+pub(crate) fn preview_columns(app: &App, look: &Look, width: u16) -> Option<usize> {
     app.quick_view()?;
+    let width = match tree_column(app, look, width) {
+        Some(tree_w) => width - (tree_w + 1),
+        None => width,
+    };
     let width = width.max(20);
     Some(usize::from(match app.settings().layout {
         Layout::SideBySide => {
@@ -1352,6 +1357,50 @@ mod tests {
         assert_eq!(column, 8);
         let (line, _) = prompt_line("Name", "bad\u{1b}[2Jname", 0, 40);
         assert!(!line.contains('\u{1b}'));
+    }
+
+    /// The quick view's wrap beside the folder tree: the tree's column
+    /// and its separator are taken off first, at least 40 in screen-reader
+    /// mode. The places are made up and never listed.
+    #[test]
+    fn preview_columns_leave_out_the_tree_column() {
+        use diroxide_app::AppOptions;
+        use diroxide_app::commands::ids;
+        use diroxide_core::{Command, Place};
+
+        let place = |path: &str| {
+            if cfg!(windows) {
+                Place::parse(&format!("D:{}", path.replace('/', "\\"))).unwrap()
+            } else {
+                Place::parse(path).unwrap()
+            }
+        };
+        let mut options = AppOptions::new(place("/set/a"), place("/set/b"));
+        options.settings.layout = Layout::SideBySide;
+        let mut app = App::new(options);
+        // The start's listings are never carried out.
+        let _ = app.start();
+        let _ = app.dispatch(&Command::new(ids::QUICK_VIEW));
+        let look = |screen_reader| Look {
+            width: 100,
+            height: 24,
+            screen_reader,
+            borders: false,
+            compact: false,
+            cursor_fallback: false,
+            status_blank: false,
+            secret_silent: false,
+        };
+        assert!(app.quick_view().is_some(), "the quick view is on");
+        assert_eq!(preview_columns(&app, &look(false), 100), Some(50));
+        let _ = app.dispatch(&Command::new(ids::VIEW_TREE));
+        assert!(app.tree_shown());
+        // 100 less the tree's 30 and its separator: 69, the right half 34.
+        assert_eq!(preview_columns(&app, &look(false), 100), Some(34));
+        // Screen-reader mode: the column is 40, so 59 and 29.
+        assert_eq!(preview_columns(&app, &look(true), 100), Some(29));
+        // Too narrow for the column: the panels keep the width.
+        assert_eq!(preview_columns(&app, &look(false), 60), Some(30));
     }
 
     #[test]

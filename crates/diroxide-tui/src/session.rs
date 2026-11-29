@@ -665,7 +665,7 @@ impl<'a, B: Backend> Session<'a, B> {
                     height: area.height,
                     ..base
                 };
-                if let Some(columns) = view::preview_columns(app, area.width) {
+                if let Some(columns) = view::preview_columns(app, &look, area.width) {
                     app.set_preview_width(columns);
                 }
                 let mut view = view::build(app, &look, &status, memory);
