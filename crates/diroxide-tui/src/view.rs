@@ -134,6 +134,8 @@ enum ScrollKey {
     Panel(Side),
     PluginList(Side),
     Preview,
+    /// The folder tree's region (alpha 6, lane TA).
+    Tree,
     Dialog(DialogId),
     Candidates(DialogId),
 }
@@ -557,6 +559,108 @@ fn preview_region(
     Region { lines, focus }
 }
 
+/// The folder tree's region (alpha 6, lane TA): its header line when
+/// asked for ("Folder tree"), then its rows as a list, each its words
+/// first ("work, level 4, expanded, 2 folders"); the hardware cursor on
+/// the focused row's first word while the focus is in it. Sighted rows
+/// are indented by level, for the eye only; screen-reader rows spend no
+/// cells on it, so the words start at the row's first cell.
+///
+/// In screen-reader mode, while the focus is elsewhere, the region stays
+/// as it is: the title and how to go in, never rows that change as the
+/// panel moves, which a screen reader would read out.
+#[allow(clippy::too_many_arguments)]
+fn tree_region(
+    app: &App,
+    x: u16,
+    width: u16,
+    height: usize,
+    header: bool,
+    focused: bool,
+    look: &Look,
+    memory: &mut Memory,
+) -> Region {
+    let Some(list) = app.tree_rows() else {
+        return Region {
+            lines: Vec::new(),
+            focus: None,
+        };
+    };
+    let mut lines: Vec<Line> = Vec::new();
+    let role = if focused {
+        PanelRole::ActiveTitle
+    } else {
+        PanelRole::InactiveTitle
+    };
+    if header && height > 0 {
+        lines.push(vec![Run::new(x, width, clean(&app.tree_title()), role)]);
+    }
+    if memory.freeze && !focused {
+        if lines.len() < height {
+            let words = clean(&app.tree_placeholder());
+            lines.push(vec![Run::new(x, width, words, PanelRole::Text)]);
+        }
+        return Region { lines, focus: None };
+    }
+    let rows = height.saturating_sub(lines.len());
+    let mut focus = None;
+    if rows == 0 {
+        return Region { lines, focus };
+    }
+    if list.is_empty() {
+        if focused {
+            focus = Some((x, lines.len()));
+        }
+        lines.push(vec![Run::new(
+            x,
+            width,
+            clean(list.empty_text()),
+            PanelRole::Text,
+        )]);
+        return Region { lines, focus };
+    }
+    let focused_at = list.focus_index();
+    // The rows scroll only as far as the focus needs.
+    let start = memory.start(ScrollKey::Tree, None, focused_at, rows, list.len());
+    for (i, row) in list.rows().iter().enumerate().skip(start).take(rows) {
+        let is_focus = focused && Some(i) == focused_at;
+        let indent = if look.screen_reader {
+            0
+        } else {
+            let level = app.tree_row_facts(&row.id).map_or(1, |f| f.level);
+            (level.saturating_sub(1) * 2).min(usize::from(width / 2))
+        };
+        let at = x + indent as u16;
+        let text_width = width.saturating_sub(indent as u16);
+        if is_focus {
+            focus = Some((at, lines.len()));
+        }
+        let role = if is_focus {
+            PanelRole::FocusedRow
+        } else {
+            PanelRole::Text
+        };
+        let mut run = Run::new(at, text_width, clean(&row.spoken()), role);
+        if is_focus {
+            run = run.filled();
+        }
+        lines.push(vec![run]);
+    }
+    Region { lines, focus }
+}
+
+/// The folder tree's column beside the panels: its width when the tree
+/// is shown and the screen keeps 40 columns for the panels; `None` keeps
+/// the panels whole (the tree then takes the active panel's place while
+/// the focus is in it).
+fn tree_column(app: &App, width: u16) -> Option<u16> {
+    if !app.tree_shown() || app.settings().layout == Layout::Single {
+        return None;
+    }
+    let tree = app.tree_width();
+    (width >= tree + 41).then_some(tree)
+}
+
 /// The columns the quick view's region is drawn in at this width, for
 /// its wrap; `None` while the quick view is off.
 pub(crate) fn preview_columns(app: &App, width: u16) -> Option<usize> {
@@ -590,6 +694,11 @@ fn side_region(
     if app.quick_view_on() && side == active.other() {
         return preview_region(app, x, width, height, true, app.in_preview(), memory);
     }
+    // The folder tree in the active panel's place while the focus is in
+    // it, when the screen has no room for its own column (lane TA).
+    if app.in_tree() && side == active && tree_column(app, look.width.max(20)).is_none() {
+        return tree_region(app, x, width, height, true, true, look, memory);
+    }
     panel_region(
         app,
         side,
@@ -597,17 +706,47 @@ fn side_region(
         width,
         height,
         true,
-        side == active && !app.in_preview(),
+        side == active && !app.in_preview() && !app.in_tree(),
         look,
         memory,
     )
 }
 
-/// The panels in the layout the settings name.
+/// The panels in the layout the settings name, with the folder tree's
+/// column on the left when it is shown and the screen has room (lane TA).
 fn panels_body(
     app: &App,
     look: &Look,
     memory: &mut Memory,
+    width: u16,
+    height: usize,
+) -> (Region, [usize; 2]) {
+    let Some(tree_w) = tree_column(app, width) else {
+        return panels_at(app, look, memory, 0, width, height);
+    };
+    let x0 = tree_w + 1;
+    let focused = app.in_tree();
+    let tree = tree_region(app, 0, tree_w, height, true, focused, look, memory);
+    let (panels, pages) = panels_at(app, look, memory, x0, width - x0, height);
+    let mut lines: Vec<Line> = Vec::new();
+    for i in 0..height {
+        let mut line = tree.lines.get(i).cloned().unwrap_or_default();
+        if look.borders {
+            line.push(Run::new(tree_w, 1, "|", PanelRole::InactiveTitle));
+        }
+        line.extend(panels.lines.get(i).cloned().unwrap_or_default());
+        lines.push(line);
+    }
+    let focus = if focused { tree.focus } else { panels.focus };
+    (Region { lines, focus }, pages)
+}
+
+/// The panels in their layout from column `x0`, `width` columns wide.
+fn panels_at(
+    app: &App,
+    look: &Look,
+    memory: &mut Memory,
+    x0: u16,
     width: u16,
     height: usize,
 ) -> (Region, [usize; 2]) {
@@ -617,25 +756,30 @@ fn panels_body(
     let mut pages = [height.max(1); 2];
     match layout {
         Layout::Single if app.in_preview() => {
-            let region = preview_region(app, 0, width, height, false, true, memory);
+            let region = preview_region(app, x0, width, height, false, true, memory);
+            (region, pages)
+        }
+        // The tree in the single panel's place while the focus is in it.
+        Layout::Single if app.in_tree() => {
+            let region = tree_region(app, x0, width, height, false, true, look, memory);
             (region, pages)
         }
         Layout::Single => {
-            let region = panel_region(app, active, 0, width, height, false, true, look, memory);
+            let region = panel_region(app, active, x0, width, height, false, true, look, memory);
             (region, pages)
         }
         Layout::SideBySide => {
             let left_w = width.saturating_sub(1) / 2;
-            let right_x = left_w + 1;
-            let right_w = width.saturating_sub(right_x);
-            let left = side_region(app, Side::Left, 0, left_w, height, look, memory);
+            let right_x = x0 + left_w + 1;
+            let right_w = width.saturating_sub(left_w + 1);
+            let left = side_region(app, Side::Left, x0, left_w, height, look, memory);
             let right = side_region(app, Side::Right, right_x, right_w, height, look, memory);
             pages = [height.saturating_sub(1).max(1); 2];
             let mut lines: Vec<Line> = Vec::new();
             for i in 0..height {
                 let mut line = left.lines.get(i).cloned().unwrap_or_default();
                 if look.borders {
-                    line.push(Run::new(left_w, 1, "|", PanelRole::InactiveTitle));
+                    line.push(Run::new(x0 + left_w, 1, "|", PanelRole::InactiveTitle));
                 }
                 line.extend(right.lines.get(i).cloned().unwrap_or_default());
                 lines.push(line);
@@ -655,8 +799,8 @@ fn panels_body(
         Layout::Stacked => {
             let top_h = (height / 2).max(1).min(height);
             let bottom_h = height - top_h;
-            let top = side_region(app, Side::Left, 0, width, top_h, look, memory);
-            let bottom = side_region(app, Side::Right, 0, width, bottom_h, look, memory);
+            let top = side_region(app, Side::Left, x0, width, top_h, look, memory);
+            let bottom = side_region(app, Side::Right, x0, width, bottom_h, look, memory);
             pages = [
                 top_h.saturating_sub(1).max(1),
                 bottom_h.saturating_sub(1).max(1),
