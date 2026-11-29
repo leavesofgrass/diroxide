@@ -352,14 +352,28 @@ impl App {
         }
     }
 
+    /// The layer and name of a command whose key changes: a built-in
+    /// command's, else an enabled plugin's command, always global, by
+    /// the catalog's name (alpha 6, lane HK).
+    pub(super) fn change_target(&self, id: &CommandId) -> Option<(Layer, String)> {
+        match commands::info(id) {
+            Some(info) => Some((info.layer, info.name.to_owned())),
+            None => self
+                .plugins
+                .catalog
+                .command(id)
+                .map(|c| (Layer::Global, c.name.clone())),
+        }
+    }
+
     /// What the checks find for a change.
     fn findings(&self, change: &Change, key: &Key) -> Vec<Finding> {
-        let Some(info) = commands::info(&change.command) else {
+        let Some((layer, _)) = self.change_target(&change.command) else {
             return Vec::new();
         };
         conflicts::analyze(
             &self.layered(change.column),
-            info.layer,
+            layer,
             key,
             &change.command,
             self.settings.single_letters,
@@ -553,15 +567,14 @@ impl App {
     /// Makes a change in its column, writes it and says it: "Ctrl+F9
     /// saved for Sort by size."
     fn make_change(&mut self, change: &Change, key: Key, choice: &Choice) -> Vec<Effect> {
-        let Some(info) = commands::info(&change.command) else {
+        let Some((layer, name)) = self.change_target(&change.command) else {
             return Vec::new();
         };
         let platform = self.keymap.platform();
         let k = written(&key, platform);
-        let name = info.name;
         let mut keymap = self.layered(change.column);
         let changed = keymap.bind(
-            info.layer,
+            layer,
             key,
             &change.command,
             change.add,

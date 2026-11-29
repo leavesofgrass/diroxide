@@ -181,9 +181,12 @@ impl App {
 
     /// Enter on one of a row's actions.
     pub(crate) fn action_chosen(&mut self, command: &CommandId, row: Option<&str>) -> Vec<Effect> {
-        let Some(info) = commands::info(command) else {
+        let Some((layer, name)) = self.change_target(command) else {
             return Vec::new();
         };
+        // A plugin's command (lane HK): its keys are the live ones, since
+        // the layers hold only the owner's lines, not the plugin's own.
+        let plugin = commands::info(command).is_none();
         let here = self.keymap.column();
         let other = match here {
             KeyColumn::Terminal => KeyColumn::Gui,
@@ -211,9 +214,13 @@ impl App {
                 effects
             }
             Some(actions::REMOVE) => {
-                let keys = self.layered(here).keys_in(info.layer, command);
+                let keys = if plugin {
+                    self.keymap.keys_in(layer, command)
+                } else {
+                    self.layered(here).keys_in(layer, command)
+                };
                 match keys.as_slice() {
-                    [] => vec![self.say(Message::info(format!("{} has no key.", info.name)))],
+                    [] => vec![self.say(Message::info(format!("{name} has no key.")))],
                     [one] => {
                         let one = *one;
                         let mut effects = self.close_top();
@@ -226,8 +233,8 @@ impl App {
                             .iter()
                             .map(|k| ListRow::new(file_name(k), written(k, platform)))
                             .collect();
-                        let mut list = ListModel::new(format!("Remove which key of {}", info.name))
-                            .with_rows(rows);
+                        let mut list =
+                            ListModel::new(format!("Remove which key of {name}")).with_rows(rows);
                         list.set_help("Up and Down choose, Enter removes it, Escape goes back.");
                         self.open_dialog(
                             Dialog::Choose {
@@ -275,7 +282,7 @@ impl App {
     /// last key.
     fn remove_key(&mut self, command: &CommandId, key: Key) -> Vec<Effect> {
         let Some(info) = commands::info(command) else {
-            return Vec::new();
+            return self.remove_plugin_key(command, key);
         };
         let here = self.keymap.column();
         let mut keymap = self.layered(here);
@@ -299,10 +306,44 @@ impl App {
         effects
     }
 
+    /// Takes one key away from a plugin's command in this column (lane
+    /// HK): the owner's line keeps the rest, `none` when nothing is left,
+    /// so the plugin's proposal does not come back on its own.
+    fn remove_plugin_key(&mut self, command: &CommandId, key: Key) -> Vec<Effect> {
+        let Some((layer, name)) = self.change_target(command) else {
+            return Vec::new();
+        };
+        let mut rest = self.keymap.keys_in(layer, command);
+        let before = rest.len();
+        rest.retain(|k| *k != key);
+        if rest.len() == before {
+            return Vec::new();
+        }
+        let empty = rest.is_empty();
+        let edit = KeymapEdit::Lines(vec![KeyLine {
+            column: self.keymap.column(),
+            layer,
+            command: command.clone(),
+            keys: Some(rest),
+        }]);
+        file::apply_to(&mut self.keys.owner, &edit);
+        self.request(Request::EditKeymap(Box::new(edit)));
+        self.rebuild_keymap();
+        let k = written(&key, self.keymap.platform());
+        let mut said = format!("{k} removed from {name}.");
+        if empty {
+            said.push_str(" It has no key now; the palette still runs it.");
+        }
+        let mut effects = vec![Effect::Redraw(Redraw::All), self.say(Message::info(said))];
+        effects.extend(self.refresh_keys_list(Some(command)));
+        effects
+    }
+
     /// Takes the owner's lines for a command away, in both columns, so it
-    /// has its default keys again: "Sort by size back to Ctrl+F6."
+    /// has its default keys again: "Sort by size back to Ctrl+F6." A
+    /// plugin's command goes back to the key its manifest proposed.
     fn reset_command(&mut self, command: &CommandId) -> Vec<Effect> {
-        let Some(info) = commands::info(command) else {
+        let Some((layer, name)) = self.change_target(command) else {
             return Vec::new();
         };
         let lines: Vec<KeyLine> = self
@@ -320,17 +361,18 @@ impl App {
             .collect();
         if lines.is_empty() {
             return vec![self.say(Message::info(format!(
-                "{} has no change of yours to reset.",
-                info.name
+                "{name} has no change of yours to reset."
             )))];
         }
         let edit = KeymapEdit::Lines(lines);
         file::apply_to(&mut self.keys.owner, &edit);
         self.request(Request::EditKeymap(Box::new(edit)));
         self.rebuild_keymap();
-        let keys = self
-            .layered(self.keymap.column())
-            .keys_in(info.layer, command);
+        let keys = if commands::info(command).is_some() {
+            self.layered(self.keymap.column()).keys_in(layer, command)
+        } else {
+            self.keymap.keys_in(layer, command)
+        };
         let platform = self.keymap.platform();
         let now = if keys.is_empty() {
             "no key".to_owned()
@@ -342,7 +384,7 @@ impl App {
         };
         let mut effects = vec![
             Effect::Redraw(Redraw::All),
-            self.say(Message::info(format!("{} back to {now}.", info.name))),
+            self.say(Message::info(format!("{name} back to {now}."))),
         ];
         effects.extend(self.refresh_keys_list(Some(command)));
         effects

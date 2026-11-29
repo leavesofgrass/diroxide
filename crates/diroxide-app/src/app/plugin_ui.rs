@@ -356,15 +356,43 @@ impl App {
             .collect()
     }
 
-    /// Enter on a plugin command's row of the Keys list: how its key is
-    /// changed, in words.
+    /// Enter on a plugin command's row of the Keys list: the actions a
+    /// built-in row has, for this column (alpha 6, lane HK, commit 75):
+    /// change the key, remove one, and, when the owner's lines change it,
+    /// reset it to what the plugin proposed. Written to `keymap.toml` as
+    /// any key is; a plugin's update keeps the owner's line.
     pub(super) fn plugin_key_row_entered(&mut self, id: &CommandId) -> Option<Vec<Effect>> {
+        use crate::keymap::keys_list::actions;
         let command = self.plugins.catalog.command(id)?.clone();
-        let text = format!(
-            "{}: change its key in keymap.toml under \"{}\". By {}.",
-            command.name, command.id, command.source
-        );
-        Some(vec![self.say(Message::info(text))])
+        let keys = self.keymap.keys_in(Layer::Global, id);
+        let keys_words = if keys.is_empty() {
+            "no key".to_owned()
+        } else {
+            keys.iter()
+                .map(|k| crate::keymap::written(k, self.keymap.platform()))
+                .collect::<Vec<_>>()
+                .join(" or ")
+        };
+        let mut rows =
+            vec![ListRow::new(actions::CHANGE, "Change key").with_details(["press the new key"])];
+        if !keys.is_empty() {
+            rows.push(ListRow::new(actions::REMOVE, "Remove a key"));
+        }
+        if self.plugins.owner_set.contains(id) {
+            rows.push(
+                ListRow::new(actions::RESET, "Reset this key")
+                    .with_details(["back to the plugin's"]),
+            );
+        }
+        let mut list = ListModel::new(format!("{}, {keys_words}", command.name)).with_rows(rows);
+        list.set_help("Up and Down choose, Enter does it, Escape goes back to the Keys list.");
+        Some(self.open_dialog(
+            Dialog::Choose {
+                list,
+                on_enter: Command::new(ids::KEYS_LIST),
+            },
+            Purpose::Keys(Box::new(super::keys::KeysPurpose::Actions(id.clone()))),
+        ))
     }
 
     /// The palette's list for a query, the enabled plugins' commands with
