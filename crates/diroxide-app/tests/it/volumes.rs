@@ -162,7 +162,7 @@ fn starts(rows: &[String], start: &str) -> bool {
 }
 
 #[test]
-fn rows_say_their_state_first_and_a_slow_volume_is_not_known() {
+fn rows_say_their_state_first_and_a_slow_volume_is_still_checking() {
     let (w, mut s) = session();
     let said = s.command(ids::VOLUMES);
     assert_eq!(said[0], "Reading the volumes");
@@ -173,10 +173,14 @@ fn rows_say_their_state_first_and_a_slow_volume_is_not_known() {
         starts(&shown, "Mounted: Backup, removable, 412 GB free"),
         "{shown:#?}"
     );
+    // Alpha 6, lane VF: a slow volume is not "not known" after the first
+    // two seconds; it is still being asked, off the busy count, and says
+    // so until it answers or thirty seconds pass. Never zero.
     assert!(
-        starts(&shown, "Mounted: slow, removable, free space not known"),
+        starts(&shown, "Mounted: slow, removable, checking free space"),
         "never zero, and the list did not wait for it: {shown:#?}"
     );
+    assert!(!s.runtime.is_busy(), "the late wait is not counted");
     assert!(
         starts(&shown, "Connected: Memory box, memfs, "),
         "the plugin's storages: {shown:#?}"
