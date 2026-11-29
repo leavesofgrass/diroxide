@@ -38,6 +38,32 @@ pub struct ShownDiff {
     pub options: FileOptions,
 }
 
+/// The largest side of a plugin's diff: 8 MiB (lane HK, commit 76).
+pub const MAX_DIFF_SIDE_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Whether a diff's two sides keep within [`MAX_DIFF_SIDE_BYTES`],
+/// checked before the compare screens open: the refusal's words, meaning
+/// first, with the size found and the limit: "Diff refused: a 9 MiB
+/// side, at most 8 MiB." (42 cells, the meaning in the first 13). The owner hears them with the
+/// plugin's name last; the plugin gets them as its error. Below the limit
+/// a long text is compared in its first part, and the compare screens say
+/// so ([`Outcome::Text`]'s `head`); nothing is cut silently.
+pub fn diff_within_limits(shown: &ShownDiff) -> Result<(), String> {
+    let largest = [&shown.result.before, &shown.result.after]
+        .iter()
+        .filter_map(|entry| entry.size)
+        .max()
+        .unwrap_or(0);
+    if largest > MAX_DIFF_SIDE_BYTES {
+        let mib = largest.div_ceil(1024 * 1024);
+        return Err(format!(
+            "Diff refused: a {} MiB side, at most 8 MiB.",
+            diroxide_core::format::grouped(mib)
+        ));
+    }
+    Ok(())
+}
+
 /// The first `most` bytes of a text, up to its last line break when it
 /// has one.
 fn head(bytes: &[u8], most: usize) -> &[u8] {
@@ -163,5 +189,19 @@ mod tests {
         ));
         assert_eq!(head(b"one\ntwo\nthree\n", 8), b"one\ntwo\n");
         assert_eq!(head(b"abcdefghij", 4), b"abcd");
+    }
+
+    /// A side at the limit passes; one byte past it is refused in words.
+    #[test]
+    fn a_diff_side_over_eight_mebibytes_is_refused() {
+        let options = FileOptions::default();
+        let mut shown = compare_documents(&documents("a\n", "b\n"), &options).unwrap();
+        assert_eq!(diff_within_limits(&shown), Ok(()));
+        shown.result.after.size = Some(MAX_DIFF_SIDE_BYTES);
+        assert_eq!(diff_within_limits(&shown), Ok(()));
+        shown.result.after.size = Some(MAX_DIFF_SIDE_BYTES + 1);
+        let words = diff_within_limits(&shown).unwrap_err();
+        assert_eq!(words, "Diff refused: a 9 MiB side, at most 8 MiB.");
+        assert_eq!(words.chars().count(), 42);
     }
 }

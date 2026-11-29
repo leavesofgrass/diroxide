@@ -737,6 +737,26 @@ impl App {
 
     /// A new catalog: the proposed keys bound again, an open Manage
     /// plugins list made again, a command waiting for its enable run.
+    /// The catalog changed: every parked and closed tab's columns of
+    /// fields' keys are resolved again over the plugins' columns now, each
+    /// by its own columns (alpha 6, lane HK, commit 77), so a plugin
+    /// enabled while a tab is parked has its column there when the tab is
+    /// shown. A parked tab's cells are still read only when it is shown.
+    fn plugin_columns_follow_parked_tabs(&mut self) {
+        let pipeline = self.column_pipeline();
+        let keys = pipeline.keys();
+        let plugins = self.plugin_columns();
+        let clock = std::sync::Arc::clone(&self.clock);
+        let patterns = self.settings.regex_columns.clone();
+        for panel in self.tabs.parked_panels_mut() {
+            if !panel.columns().iter().any(|c| c.key().is_some()) {
+                continue;
+            }
+            let fields = crate::columns::resolve(panel.columns(), &keys, &patterns, &plugins);
+            panel.set_field_columns(fields, clock.as_ref());
+        }
+    }
+
     fn catalog_found(&mut self, catalog: Catalog) -> Vec<Effect> {
         self.plugins.catalog = catalog;
         // A disabled or changed plugin's words leave the title line.
@@ -762,6 +782,7 @@ impl App {
         }) {
             self.resolve_columns();
         }
+        self.plugin_columns_follow_parked_tabs();
         self.plugins.scanned = true;
         let mut effects = Vec::new();
         let rows = self.manage_rows();
@@ -1640,6 +1661,37 @@ impl App {
         })));
     }
 
+    /// A form or a diff past its limits (lane HK, commit 76) is refused
+    /// before any dialog opens: the owner hears the words with the
+    /// plugin's name last, and the plugin gets them as its error.
+    fn plugin_call_over_limits(
+        &mut self,
+        call: CallId,
+        plugin: &str,
+        request: &Call,
+    ) -> Option<Vec<Effect>> {
+        let name = self
+            .plugins
+            .catalog
+            .item(plugin)
+            .map_or_else(|| plugin.to_owned(), |item| item.name.clone());
+        let refused = match request {
+            Call::Form(form) => form::form_within_limits(form, &name).err(),
+            Call::ShowDiff(shown) => crate::plugins::diff::diff_within_limits(shown).err(),
+            _ => None,
+        }?;
+        self.reply(
+            call,
+            Reply::Done(Err(RpcError::new(
+                ErrorKind::LimitExceeded,
+                refused.clone(),
+            ))),
+        );
+        Some(vec![
+            self.say(Message::error(format!("{refused} By {name}."))),
+        ])
+    }
+
     fn plugin_call(&mut self, call: CallId, plugin: String, request: Call) -> Vec<Effect> {
         let opens_dialog = matches!(
             request,
@@ -1652,6 +1704,9 @@ impl App {
         if opens_dialog && self.plugin_dialog_blocked() {
             self.plugins.queue.push_back((call, plugin, request));
             return Vec::new();
+        }
+        if let Some(effects) = self.plugin_call_over_limits(call, &plugin, &request) {
+            return effects;
         }
         match request {
             Call::Ask(question) => {

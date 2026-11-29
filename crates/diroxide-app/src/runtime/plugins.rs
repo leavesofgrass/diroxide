@@ -183,6 +183,7 @@ impl HostServices for AppServices {
     fn form(&self, form: &Form) -> Result<FormAnswer, RpcError> {
         match self.call(Call::Form(Box::new(form.clone())), Wait::Owner) {
             Some(Reply::Form(answer)) => Ok(answer),
+            Some(Reply::Done(Err(error))) => Err(error),
             _ => Ok(FormAnswer::Cancelled),
         }
     }
