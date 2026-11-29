@@ -521,6 +521,18 @@ fn plan_one(
         Some(preset) => preset_of(paths, preset)?,
         None => None,
     };
+    // A `{meta:FIELD}` placeholder needs the file's details, which a task
+    // does not read yet: refused before anything is planned, so no name
+    // is ever made from a value that is not there.
+    if let diroxide_ops::tasks::TaskAction::Rename { recipe, .. } = &checked.action {
+        let reads_details = [preset.as_ref(), recipe.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|recipe| !recipe.meta_field_keys().is_empty());
+        if reads_details {
+            return Err(words::RENAME_NEEDS_DETAILS.to_owned());
+        }
+    }
     let filter = match &checked.filter {
         Some(text) => Some(AppTaskFilter::new(
             &checked.name,

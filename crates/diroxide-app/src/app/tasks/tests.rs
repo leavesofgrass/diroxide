@@ -709,3 +709,27 @@ fn a_trash_task_whose_filter_names_a_label_is_refused_before_any_listing() {
     assert!(bench.fake.exists(&local("/photos/a.jpg")));
     assert!(!bench.fake.in_trash(&local("/photos/a.jpg")));
 }
+
+#[test]
+fn a_rename_task_that_reads_file_details_is_refused_before_any_rename() {
+    let fake = folders();
+    let mut bench = started(&fake);
+    bench.write_task(
+        "dated",
+        &format!(
+            "name = \"dated\"\nkind = \"rename\"\nhere = {}\n\n[trigger]\nkind = \"manual\"\n\n[[rename.pass]]\n[[rename.pass.rule]]\nkind = \"template\"\ntext = \"{{meta:exif.date}} {{stem}}\"\n",
+            lit("/photos")
+        ),
+    );
+    for action in ["dry-run", "run"] {
+        bench.run(ids::TASKS_LIST);
+        bench.enter("dated");
+        let said = bench.enter(action);
+        assert_eq!(said, [words::RENAME_NEEDS_DETAILS], "{action}");
+        assert!(
+            bench.app.dialogs.is_empty(),
+            "nothing listed, nothing asked"
+        );
+    }
+    assert!(bench.fake.exists(&local("/photos/a.jpg")));
+}
