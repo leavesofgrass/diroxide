@@ -1131,6 +1131,82 @@ fn a_cancelled_read_at_the_yes_renames_nothing_and_shows_the_preview() {
     assert_eq!(f.names(), PHOTOS);
 }
 
+// ----- The two new rules in the Tidy list (lane SF, ruling 11) -----
+
+#[test]
+fn the_tidy_list_offers_plain_letters_and_the_unicode_forms() {
+    let mut f = fixture(&PHOTOS, unchanged);
+    f.run(ids::BATCH_RENAME);
+    f.enter("add");
+    f.enter("tidy");
+    let rows = f.rows();
+    assert_eq!(rows.len(), 11, "{rows:?}");
+    for (label, cells) in [
+        ("Plain letters for accented ones", 31),
+        ("Unicode form: composed (NFC)", 28),
+        ("Unicode form: decomposed (NFD)", 30),
+    ] {
+        assert!(rows.contains(&label.to_owned()), "{label}: {rows:?}");
+        assert_eq!(label.chars().count(), cells);
+    }
+    // Each row makes its rule, in the engine's sentence; the Unicode form
+    // edits the whole name.
+    f.enter("plain-letters");
+    assert!(
+        f.rows()
+            .contains(&"Plain letters for accented ones, in the name".to_owned()),
+        "{:?}",
+        f.rows()
+    );
+    f.enter("add");
+    f.enter("tidy");
+    f.enter("unicode-composed");
+    let sentence = "Unicode form: composed (NFC), in the whole name";
+    assert!(f.rows().contains(&sentence.to_owned()), "{:?}", f.rows());
+    assert_eq!(sentence.chars().count(), 47);
+    // Changing a rule to the form sets the whole name too.
+    f.enter("rule-0");
+    f.enter("change");
+    f.enter("unicode-decomposed");
+    assert!(
+        f.rows()
+            .contains(&"Unicode form: decomposed (NFD), in the whole name".to_owned()),
+        "{:?}",
+        f.rows()
+    );
+}
+
+#[test]
+fn a_change_of_form_only_is_a_care_row() {
+    let decomposed = "Cafe\u{301}.txt";
+    let mut f = fixture(&[decomposed, "plain.txt"], unchanged);
+    f.run(ids::BATCH_RENAME);
+    f.enter("add");
+    f.enter("tidy");
+    let said = f.enter("unicode-composed");
+    let count = "1 needs care. 1 of 2 will change.";
+    assert_eq!(count.chars().count(), 33);
+    assert!(said.iter().any(|s| s.starts_with(count)), "{said:?}");
+    f.enter("count");
+    let rows = f.rows();
+    assert!(
+        rows.iter()
+            .any(|row| row.starts_with("Care, form only, to NFC: ")),
+        "{rows:?}"
+    );
+    assert_eq!("Care, form only, to NFC: ".chars().count(), 25);
+    // Rename now names the care in its question, which starts on No.
+    f.escape();
+    let said = f.enter("apply");
+    assert_eq!(
+        said,
+        ["Rename 1 file in photos, 1 needs care? No is the default. y or n"]
+    );
+    let effects = f.app.handle(AppEvent::Key(Key::parse("n").unwrap()));
+    f.settle(effects);
+    assert!(f.folder.join(decomposed).is_file(), "nothing renamed on No");
+}
+
 #[test]
 fn the_words_fit_forty_cells() {
     for line in [READING, NO_BATCH, DONE_EDITING, NO_PROBLEMS, STILL_READING] {

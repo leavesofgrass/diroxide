@@ -52,7 +52,7 @@ use diroxide_core::{
 use diroxide_ops::rename_rules::{
     CaseForm, CharacterClass, Choices, Counter, EditorFormat, End, FindMode, MAX_COUNTER_WIDTH,
     PLACEHOLDERS, Part, Pass, Position, Presets, Recipe, RecipeError, RenamePlan, RenameRow,
-    RenameSource, RowState, Rule, Tidy, editor_text, read_editor_text,
+    RenameSource, RowState, Rule, Tidy, UnicodeForm, editor_text, read_editor_text,
 };
 
 use super::organize::Wants;
@@ -571,8 +571,18 @@ fn next_part(part: Part) -> Part {
     }
 }
 
+/// The part a tidying rule edits when chosen: the Unicode form is of the
+/// whole name, as the engine's rule wants (lane SF); the others keep the
+/// draft's part.
+fn tidy_part(tidy: &Tidy, draft: Part) -> Part {
+    match tidy {
+        Tidy::UnicodeForm { .. } => Part::Name,
+        _ => draft,
+    }
+}
+
 /// The tidying rules offered, with their row ids.
-fn tidies() -> [(&'static str, Tidy); 8] {
+fn tidies() -> [(&'static str, Tidy); 11] {
     [
         ("trim", Tidy::Trim),
         ("collapse", Tidy::CollapseSpaces),
@@ -610,6 +620,20 @@ fn tidies() -> [(&'static str, Tidy); 8] {
             "non-ascii",
             Tidy::Remove {
                 class: CharacterClass::NonAscii,
+            },
+        ),
+        // Lane RT's two rules, in the list at last (lane SF, ruling 11).
+        ("plain-letters", Tidy::PlainLetters),
+        (
+            "unicode-composed",
+            Tidy::UnicodeForm {
+                form: UnicodeForm::Composed,
+            },
+        ),
+        (
+            "unicode-decomposed",
+            Tidy::UnicodeForm {
+                form: UnicodeForm::Decomposed,
             },
         ),
     ]
@@ -2343,7 +2367,7 @@ impl App {
                 }) else {
                     return Vec::new();
                 };
-                let part = draft.rule.part();
+                let part = tidy_part(&tidy, draft.rule.part());
                 draft.rule = Rule::Tidy { tidy, part };
                 self.keep_rule(draft)
             }
