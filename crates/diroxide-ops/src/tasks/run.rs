@@ -280,6 +280,8 @@ fn run_locked(
                 sink,
                 lookup: inputs.lookup,
                 offset: inputs.offset(),
+                // Lane RT adds the origin here, one line, at the merge:
+                // origin: plan.request.origin.clone(),
             };
             match run_rename(rename, &env) {
                 Ok(report) => from_report(plan, report, unattended),
