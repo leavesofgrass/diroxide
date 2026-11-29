@@ -1048,6 +1048,8 @@ pub struct App {
     histories: BTreeMap<String, Vec<String>>,
     visits: Visits,
     clipboard: Option<Clipboard>,
+    /// Tag editing's jobs and each write's swaps for Undo (lane GA, R37).
+    tags: crate::tags_ui::TagsState,
     problems: Vec<ConfigProblem>,
     interrupted: Vec<Interrupted>,
     home: Option<Place>,
@@ -1448,6 +1450,7 @@ impl App {
             histories: startup.histories,
             visits,
             clipboard: None,
+            tags: Default::default(),
             problems: startup.problems,
             interrupted: startup.interrupted,
             home: startup.home,
