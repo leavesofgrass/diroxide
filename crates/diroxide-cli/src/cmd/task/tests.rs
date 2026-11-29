@@ -525,6 +525,45 @@ fn unknown_watched_and_broken_tasks_say_why_first() {
 }
 
 #[test]
+fn a_label_filter_and_a_rename_that_needs_file_details_are_refused_as_the_engine_says() {
+    let home = Home::new();
+    home.file("tmp/a.tmp", b"a");
+    home.file("names/a.txt", b"a");
+    home.write_task(
+        "tidy",
+        &format!(
+            "name = \"tidy\"\nkind = \"trash\"\nhere = '{}'\nfilter = \"not label keep\"\n",
+            home.path("tmp").display()
+        ),
+    );
+    home.write_task(
+        "dated",
+        &format!(
+            "name = \"dated\"\nkind = \"rename\"\nhere = '{}'\n\n[[rename.pass]]\n[[rename.pass.rule]]\nkind = \"template\"\ntext = \"{{meta:exif.date}} {{stem}}\"\n",
+            home.path("names").display()
+        ),
+    );
+    for (name, said) in [
+        ("tidy", "Refused: the filter names a label"),
+        ("dated", "Refused: this rename needs file details"),
+    ] {
+        for (list, stdin_terminal) in [
+            (&["run", name][..], true),
+            (&["run", name, "-n"], true),
+            (&["run", name], false),
+        ] {
+            let asker = Script::answering(&[true], &[]);
+            let (code, text) = home.run(&asker, stdin_terminal, list);
+            assert_eq!(code, EXIT_COULD_NOT_RUN, "{list:?}: {text}");
+            assert!(text.starts_with(&format!("{said}\n")), "{list:?}: {text}");
+            assert!(asker.asked().is_empty(), "{list:?}");
+        }
+    }
+    assert!(home.fake.exists(&home.place("tmp/a.tmp")));
+    assert!(home.fake.exists(&home.place("names/a.txt")));
+}
+
+#[test]
 fn a_task_that_uses_the_panels_is_refused_in_the_engine_s_words() {
     let home = Home::new();
     home.write_task(
