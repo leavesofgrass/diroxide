@@ -657,3 +657,6 @@ fn a_stopped_write_names_the_file_and_what_is_left() {
     }
     assert_eq!(whole.len(), 1);
 }
+
+#[path = "labels_tests.rs"]
+mod labels_tests;

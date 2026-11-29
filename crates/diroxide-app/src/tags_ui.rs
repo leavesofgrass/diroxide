@@ -22,6 +22,20 @@ use std::collections::HashMap;
 use diroxide_core::{JobId, Place};
 use diroxide_meta::tags::{TagField, TagSwap, Tags};
 
+/// The name of a labels-as-text buffer in the state folder:
+/// `labels-12.txt`.
+pub fn labels_buffer_name(id: u64) -> String {
+    format!("labels-{id}.txt")
+}
+
+/// Whether a file name is one of the labels-as-text buffers this lane
+/// writes: `labels-NUMBER.txt`.
+pub fn is_labels_buffer_name(name: &str) -> bool {
+    name.strip_prefix("labels-")
+        .and_then(|rest| rest.strip_suffix(".txt"))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// One file's changed fields, as the stage asks them written.
 pub type TagChanges = Vec<(TagField, Option<String>)>;
 
@@ -51,6 +65,25 @@ pub enum TagsAsk {
         /// file beside its new one (the tests' switch; the owner's trash
         /// is never touched by a test).
         trash_allowed: bool,
+    },
+    /// Write a labels-as-text buffer into the state folder.
+    WriteLabelsBuffer {
+        /// The buffer's number.
+        id: u64,
+        /// Its text.
+        text: String,
+    },
+    /// Read a labels-as-text buffer back.
+    ReadLabelsBuffer {
+        /// The buffer's number.
+        id: u64,
+        /// Its place.
+        place: Place,
+    },
+    /// Remove a labels-as-text buffer this lane wrote, once read.
+    DropLabelsBuffer {
+        /// Its place.
+        place: Place,
     },
 }
 
@@ -98,6 +131,20 @@ pub enum TagsNote {
         /// Whether Cancel stopped the staging.
         cancelled: bool,
     },
+    /// A labels buffer written, or why not.
+    LabelsBufferWritten {
+        /// The buffer's number.
+        id: u64,
+        /// Its place, or the cause in words.
+        result: Result<Place, String>,
+    },
+    /// A labels buffer read back, or why not.
+    LabelsBufferRead {
+        /// The buffer's number.
+        id: u64,
+        /// Its text, or the cause in words.
+        result: Result<String, String>,
+    },
 }
 
 /// A tag write the engine runs: its swaps, kept for the session's Undo
@@ -142,4 +189,98 @@ pub struct TagsState {
     /// Off in tests only: every old file and staged copy then stays
     /// beside its file, so no test touches a real trash.
     pub(crate) no_trash: bool,
+    /// The labels-as-text buffers not yet read back, by number: Edit
+    /// labels as text on the same files opens the same buffer again, so
+    /// the owner's edits are kept.
+    pub(crate) labels: HashMap<u64, LabelsBuffer>,
+}
+
+/// One labels-as-text buffer: the files written in it, one a line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LabelsBuffer {
+    /// The buffer's number.
+    pub(crate) id: u64,
+    /// The panel it started from.
+    pub(crate) side: diroxide_core::Side,
+    /// Each file written, with its name as written.
+    pub(crate) files: Vec<(Place, String)>,
+    /// The buffer's place, once written.
+    pub(crate) place: Option<Place>,
+}
+
+/// The buffer's text: one line a file, the file's name first, then its
+/// labels split by commas: "report.pdf: Work, Urgent".
+pub fn labels_text(files: &[(String, Vec<String>)]) -> String {
+    let mut text = String::new();
+    for (name, labels) in files {
+        text.push_str(name);
+        text.push(':');
+        if !labels.is_empty() {
+            text.push(' ');
+            text.push_str(&labels.join(", "));
+        }
+        text.push('\n');
+    }
+    text
+}
+
+/// Reads a buffer back against the names written: each line's file is
+/// the longest name written that the line starts with, followed by a
+/// colon (never guessed from a colon alone), its labels split on commas.
+/// Every file must be read exactly once, or the whole text is refused
+/// with the line that is wrong. Gives each file's labels in the names'
+/// order.
+pub fn read_labels_text(names: &[String], text: &str) -> Result<Vec<Vec<String>>, String> {
+    let mut read: Vec<Option<Vec<String>>> = vec![None; names.len()];
+    for (at, line) in text.lines().enumerate() {
+        let number = at + 1;
+        let line = line.trim_end_matches('\r');
+        if line.trim().is_empty() {
+            continue;
+        }
+        let found = names
+            .iter()
+            .enumerate()
+            .filter(|(_, name)| {
+                line.strip_prefix(name.as_str())
+                    .is_some_and(|rest| rest.starts_with(':'))
+            })
+            .max_by_key(|(_, name)| name.len());
+        let Some((index, name)) = found else {
+            return Err(format!("Line {number}: not one of the files"));
+        };
+        if read[index].is_some() {
+            return Err(format!(
+                "Line {number}: {} is there twice",
+                diroxide_core::names::display_name(name)
+            ));
+        }
+        let rest = &line[name.len() + 1..];
+        let mut labels: Vec<String> = Vec::new();
+        for part in rest.split(',') {
+            let part = part.trim();
+            if part.is_empty() {
+                continue;
+            }
+            let label =
+                crate::labels::check_name(part).map_err(|why| format!("Line {number}: {why}"))?;
+            if !labels.iter().any(|l| l.eq_ignore_ascii_case(&label)) {
+                labels.push(label);
+            }
+        }
+        read[index] = Some(labels);
+    }
+    let mut all = Vec::with_capacity(names.len());
+    for (name, labels) in names.iter().zip(read) {
+        match labels {
+            Some(labels) => all.push(labels),
+            None => {
+                return Err(format!(
+                    "{} has no line",
+                    diroxide_core::names::display_name(name)
+                ));
+            }
+        }
+    }
+    Ok(all)
 }

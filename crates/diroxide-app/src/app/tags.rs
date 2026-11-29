@@ -32,6 +32,15 @@
 //!   of each swap, the last file first (ruling R33); after a restart the
 //!   engine's undo puts the old file back and keeps the newer copy beside
 //!   it, and says so.
+//!
+//! **Edit labels as text** (ruling R35), the second half of this file:
+//! the marked files, one line a file ("report.pdf: Work, Urgent"), in a
+//! buffer `labels-NUMBER.txt` in the state folder, opened in the editor
+//! with the question "Done editing?", as batch rename's editor door does.
+//! Read back, every file exactly once or the whole text refused with the
+//! line that is wrong; then the files that change listed ("Labels read. 2
+//! of 5 files will change."), one question starting on No, and one change
+//! of the app's own label store with one undo. It is not an engine job.
 
 #[cfg(test)]
 use std::collections::HashMap;
@@ -51,8 +60,12 @@ use crate::commands::ids;
 use crate::dialog::{Dialog, with_default_no};
 use crate::entry::{CompletionSource, EntryField};
 use crate::jobs::FinishedJob;
-use crate::request::Request;
-use crate::tags_ui::{TagChanges, TagStaging, TagWrite, TagsAsk, TagsNote, TagsRead};
+use crate::labels::LabelChange;
+use crate::request::{Request, SpawnKind};
+use crate::tags_ui::{
+    LabelsBuffer, TagChanges, TagStaging, TagWrite, TagsAsk, TagsNote, TagsRead, labels_text,
+    read_labels_text,
+};
 
 /// The form's help.
 const FORM_HELP: &str = "Enter on a field changes it. The last row writes. Escape closes; nothing is written until you say yes.";
@@ -409,6 +422,11 @@ pub(super) enum TagsWants {
     Field { form: Box<TagForm>, field: TagField },
     /// The question before the write, its rows listed first.
     Write(Box<TagForm>),
+    /// Edit labels as text: the question after the editor opened.
+    LabelsDone(Box<LabelsBuffer>),
+    /// Edit labels as text: the files that change listed, then the
+    /// question.
+    LabelsChange(Box<LabelsChange>),
 }
 
 impl TagsWants {
@@ -419,8 +437,74 @@ impl TagsWants {
             TagsWants::Form(_) => "TagForm",
             TagsWants::Field { .. } => "TagField",
             TagsWants::Write(_) => "TagWrite",
+            TagsWants::LabelsDone(_) => "LabelsEditorDone",
+            TagsWants::LabelsChange(_) => "LabelsChange",
         }
     }
+}
+
+/// The labels read back that will change: each file's new set.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct LabelsChange {
+    /// The buffer read.
+    pub(super) buffer: LabelsBuffer,
+    /// Each file that changes, with its new labels.
+    pub(super) sets: Vec<(Place, Vec<String>)>,
+    /// The one file's name, when one changes.
+    pub(super) one: Option<String>,
+}
+
+/// A file left out of the buffer for a comma in one of its labels.
+pub(super) const LEFT_COMMA: &str = "Left out for a comma in a label";
+
+/// A file left out of the buffer for a line break in its name.
+pub(super) const LEFT_BREAK: &str = "Left out for a line break";
+
+/// "Left out for a comma in a label: 2 files" (40 cells).
+pub(super) fn left_out_line(why: &str, files: usize) -> String {
+    format!("{why}: {}", count(files as u64, "file", "files"))
+}
+
+/// The editor question (12 cells before the default's words).
+pub(super) const DONE_EDITING: &str = "Done editing";
+
+/// Escape on a labels question: nothing changed, the edits kept (37).
+pub(super) const LABELS_KEPT: &str = "Nothing changed; your edits are kept.";
+
+/// A file's row in the change's listing, its name first: "report.pdf:
+/// adds Work; removes Urgent".
+pub(super) fn labels_change_row(name: &str, now: &[String], new: &[String]) -> String {
+    let has = |set: &[String], l: &String| set.iter().any(|o| o.eq_ignore_ascii_case(l));
+    let added: Vec<&str> = new
+        .iter()
+        .filter(|l| !has(now, l))
+        .map(String::as_str)
+        .collect();
+    let removed: Vec<&str> = now
+        .iter()
+        .filter(|l| !has(new, l))
+        .map(String::as_str)
+        .collect();
+    let mut parts = Vec::new();
+    if !added.is_empty() {
+        parts.push(format!("adds {}", added.join(", ")));
+    }
+    if !removed.is_empty() {
+        parts.push(format!("removes {}", removed.join(", ")));
+    }
+    format!("{}: {}", display_name(name), parts.join("; "))
+}
+
+/// The count line after the buffer is read: "Labels read. 2 of 5 files
+/// will change." (38 cells).
+pub(super) fn labels_read_line(changing: usize, files: usize) -> String {
+    if changing == 0 {
+        return "Labels read. No file will change.".to_owned();
+    }
+    format!(
+        "Labels read. {changing} of {} will change.",
+        count(files as u64, "file", "files")
+    )
 }
 
 /// A tag or labels-as-text command.
@@ -941,7 +1025,9 @@ impl App {
                 None => Vec::new(),
             },
             TagsWants::Field { form, field } => self.tag_field_typed(*form, field, text),
-            TagsWants::Write(_) => self.dialog_escape(),
+            TagsWants::Write(_) | TagsWants::LabelsDone(_) | TagsWants::LabelsChange(_) => {
+                self.dialog_escape()
+            }
         }
     }
 
@@ -949,6 +1035,17 @@ impl App {
     pub(super) fn tags_yes(&mut self, wants: TagsWants) -> Vec<Effect> {
         match wants {
             TagsWants::Write(form) => self.tag_write_confirmed(*form),
+            TagsWants::LabelsDone(buffer) => match buffer.place.clone() {
+                Some(place) => {
+                    self.request(Request::Tags(Box::new(TagsAsk::ReadLabelsBuffer {
+                        id: buffer.id,
+                        place,
+                    })));
+                    Vec::new()
+                }
+                None => Vec::new(),
+            },
+            TagsWants::LabelsChange(change) => self.labels_change_confirmed(*change),
             TagsWants::Form(_) | TagsWants::Field { .. } => Vec::new(),
         }
     }
@@ -959,6 +1056,9 @@ impl App {
             TagsWants::Form(_) => vec![self.say(Message::info("Nothing written."))],
             TagsWants::Write(_) => vec![self.say(Message::info("Nothing written yet."))],
             TagsWants::Field { .. } => Vec::new(),
+            TagsWants::LabelsDone(_) | TagsWants::LabelsChange(_) => {
+                vec![self.say(Message::info(LABELS_KEPT))]
+            }
         }
     }
 
@@ -980,12 +1080,213 @@ impl App {
                 trash,
                 cancelled,
             } => self.tags_staged(job, swap_job, swaps, refused, copies, trash, cancelled),
+            TagsNote::LabelsBufferWritten { id, result } => self.labels_buffer_written(id, result),
+            TagsNote::LabelsBufferRead { id, result } => self.labels_buffer_read(id, result),
         }
     }
 
-    /// Edit labels as text: one line a file in the text editor.
-    fn labels_as_text(&mut self, command: &Command) -> Vec<Effect> {
-        self.not_built(&command.id)
+    // ----- Edit labels as text (ruling R35) -----
+
+    /// Edit labels as text: one line a file in the text editor, through
+    /// a buffer in the state folder, then the "Done editing?" question.
+    /// The same files again open the buffer not yet read, edits kept.
+    fn labels_as_text(&mut self, _command: &Command) -> Vec<Effect> {
+        let side = self.active;
+        let Some((places, _)) = self.frozen(side) else {
+            let empty = self.panel(side).list().empty_text().to_owned();
+            return vec![self.say(Message::status(empty))];
+        };
+        let mut effects = Vec::new();
+        let mut files = Vec::new();
+        let mut comma = 0;
+        let mut odd_name = 0;
+        for place in places {
+            let Some(name) = place.name().map(str::to_owned) else {
+                continue;
+            };
+            if name.chars().any(char::is_control) {
+                odd_name += 1;
+                continue;
+            }
+            if self
+                .organize
+                .labels
+                .labels_of(&place)
+                .iter()
+                .any(|l| l.contains(','))
+            {
+                comma += 1;
+                continue;
+            }
+            files.push((place, name));
+        }
+        if comma > 0 {
+            effects.push(self.say(Message::warning(left_out_line(LEFT_COMMA, comma))));
+        }
+        if odd_name > 0 {
+            effects.push(self.say(Message::warning(left_out_line(LEFT_BREAK, odd_name))));
+        }
+        if files.is_empty() {
+            effects.push(self.say(Message::info("No file to list as text.")));
+            return effects;
+        }
+        let kept = self
+            .tags
+            .labels
+            .values()
+            .find(|buffer| buffer.files == files && buffer.place.is_some())
+            .cloned();
+        if let Some(buffer) = kept {
+            effects.extend(self.open_labels_editor(buffer));
+            return effects;
+        }
+        let id = self.next_job_id().get();
+        let lines: Vec<(String, Vec<String>)> = files
+            .iter()
+            .map(|(place, name)| (name.clone(), self.organize.labels.labels_of(place).to_vec()))
+            .collect();
+        let text = labels_text(&lines);
+        self.tags.labels.insert(
+            id,
+            LabelsBuffer {
+                id,
+                side,
+                files,
+                place: None,
+            },
+        );
+        self.request(Request::Tags(Box::new(TagsAsk::WriteLabelsBuffer {
+            id,
+            text,
+        })));
+        effects
+    }
+
+    /// The buffer written: the editor on it, and the question.
+    fn labels_buffer_written(&mut self, id: u64, result: Result<Place, String>) -> Vec<Effect> {
+        let place = match result {
+            Ok(place) => place,
+            Err(cause) => {
+                self.tags.labels.remove(&id);
+                let line = format!("Labels not written for the editor: {cause}.");
+                return vec![self.say(Message::error(line))];
+            }
+        };
+        let Some(buffer) = self.tags.labels.get_mut(&id) else {
+            return Vec::new();
+        };
+        buffer.place = Some(place);
+        let buffer = buffer.clone();
+        self.open_labels_editor(buffer)
+    }
+
+    /// The editor on the buffer, and the question that waits for it,
+    /// whether or not the editor's program waits.
+    fn open_labels_editor(&mut self, buffer: LabelsBuffer) -> Vec<Effect> {
+        let Some(place) = buffer.place.clone() else {
+            return Vec::new();
+        };
+        let mut spawn = self.spawn_for(buffer.side, SpawnKind::Editor(place.clone()));
+        spawn.cursor = Some(place.clone());
+        spawn.selection = vec![place];
+        self.request(Request::Spawn(Box::new(spawn)));
+        let question = with_default_no(Message::question(DONE_EDITING));
+        self.open_organize(
+            Dialog::Confirm {
+                question,
+                listing: Vec::new(),
+                on_yes: Command::new(ids::YES),
+            },
+            Wants::Tags(TagsWants::LabelsDone(Box::new(buffer))),
+        )
+    }
+
+    /// The buffer read back: refused whole with the line that is wrong,
+    /// the edits kept; or the files that change listed and asked.
+    fn labels_buffer_read(&mut self, id: u64, result: Result<String, String>) -> Vec<Effect> {
+        let Some(buffer) = self.tags.labels.get(&id).cloned() else {
+            return Vec::new();
+        };
+        let text = match result {
+            Ok(text) => text,
+            Err(cause) => {
+                let line = format!("Labels not read: {cause}.");
+                return vec![self.say(Message::error(line))];
+            }
+        };
+        let names: Vec<String> = buffer.files.iter().map(|(_, name)| name.clone()).collect();
+        let read = match read_labels_text(&names, &text) {
+            Ok(read) => read,
+            Err(line) => {
+                return vec![
+                    self.say(Message::error(line)),
+                    self.say(Message::info(LABELS_KEPT)),
+                ];
+            }
+        };
+        let mut sets = Vec::new();
+        let mut rows = Vec::new();
+        for ((place, name), new) in buffer.files.iter().zip(read) {
+            let now = self.organize.labels.labels_of(place).to_vec();
+            let same = now.len() == new.len()
+                && now
+                    .iter()
+                    .all(|l| new.iter().any(|n| n.eq_ignore_ascii_case(l)));
+            if !same {
+                rows.push(labels_change_row(name, &now, &new));
+                sets.push((place.clone(), new));
+            }
+        }
+        let line = labels_read_line(sets.len(), buffer.files.len());
+        if sets.is_empty() {
+            self.labels_buffer_done(id);
+            return vec![self.say(Message::info(line))];
+        }
+        let one = match sets.as_slice() {
+            [(place, _)] => Some(name_of(place)),
+            _ => None,
+        };
+        let question = format!(
+            "Change labels on {}",
+            count(sets.len() as u64, "file", "files")
+        );
+        let question = with_default_no(Message::question(&question));
+        let mut effects = vec![self.say(Message::info(line))];
+        effects.extend(self.open_organize(
+            Dialog::Confirm {
+                question,
+                listing: rows,
+                on_yes: Command::new(ids::YES),
+            },
+            Wants::Tags(TagsWants::LabelsChange(Box::new(LabelsChange {
+                buffer,
+                sets,
+                one,
+            }))),
+        ));
+        effects
+    }
+
+    /// A buffer read and used, or found to change nothing: forgotten, and
+    /// its file removed from the state folder.
+    fn labels_buffer_done(&mut self, id: u64) {
+        if let Some(buffer) = self.tags.labels.remove(&id)
+            && let Some(place) = buffer.place
+        {
+            self.request(Request::Tags(Box::new(TagsAsk::DropLabelsBuffer { place })));
+        }
+    }
+
+    /// Yes: every file's labels set as read, as one change with one undo.
+    fn labels_change_confirmed(&mut self, change: LabelsChange) -> Vec<Effect> {
+        self.labels_buffer_done(change.buffer.id);
+        let places = change.sets.iter().map(|(place, _)| place.clone()).collect();
+        self.change_labels(
+            change.buffer.side,
+            LabelChange::Exact(change.sets),
+            places,
+            change.one,
+        )
     }
 }
 

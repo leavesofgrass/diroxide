@@ -8,17 +8,24 @@
 //! (the original never opened for writing, a copy written, read back and
 //! compared); this file only calls it, one file after another, and swaps
 //! nothing: the swaps are one engine plan the app runs (ruling R34).
+//!
+//! The labels-as-text buffer is a small file in the state folder, written
+//! whole through a temporary file (`write_atomic`) on the runtime's
+//! thread, as batch rename's buffer is.
 
 use std::path::Path;
 use std::sync::Arc;
 
+use diroxide_config::{Paths, write_atomic};
 use diroxide_core::{JobId, Place};
 use diroxide_meta::tags::{TagLeftover, read_tags, tag_leftover, tag_swap_plan, write_tags};
 use diroxide_vfs::{CancelToken, Registry};
 
 use super::{Runtime, lock};
 use crate::app::AppEvent;
-use crate::tags_ui::{TagChanges, TagsAsk, TagsNote, TagsRead};
+use crate::tags_ui::{
+    TagChanges, TagsAsk, TagsNote, TagsRead, is_labels_buffer_name, labels_buffer_name,
+};
 
 /// The refusal for a place that is not a file of this computer (30
 /// cells for `song.mp3`).
@@ -149,6 +156,27 @@ pub(crate) fn stage_all(
     }
 }
 
+/// An I/O error in lowercase words.
+fn error_words(error: &std::io::Error) -> String {
+    let text = error.to_string();
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_lowercase().chain(chars).collect(),
+        None => text,
+    }
+}
+
+/// Writes a labels buffer into the state folder and gives its place.
+fn write_labels_buffer(paths: Option<&Paths>, id: u64, text: &str) -> Result<Place, String> {
+    let paths = paths.ok_or_else(|| "diroxide has no state folder".to_owned())?;
+    let path = paths.state_dir.join(labels_buffer_name(id));
+    write_atomic(&path, text).map_err(|error| error_words(&error))?;
+    let shown = path
+        .to_str()
+        .ok_or_else(|| "the state folder's name is not valid Unicode".to_owned())?;
+    Place::parse(shown).map_err(|error| error.to_string())
+}
+
 impl Runtime {
     /// Carries out one ask of lane GA.
     pub(super) fn tags_request(&mut self, ask: TagsAsk) {
@@ -183,6 +211,43 @@ impl Runtime {
                     lock(&runs).remove(&job);
                     shared.send(AppEvent::Tags(Box::new(note)));
                 });
+            }
+            TagsAsk::WriteLabelsBuffer { id, text } => {
+                let result = write_labels_buffer(self.paths.as_ref(), id, &text);
+                self.queue
+                    .push_back(AppEvent::Tags(Box::new(TagsNote::LabelsBufferWritten {
+                        id,
+                        result,
+                    })));
+            }
+            TagsAsk::ReadLabelsBuffer { id, place } => {
+                let result = match place.local_path() {
+                    Some(path) => {
+                        std::fs::read_to_string(path).map_err(|error| error_words(&error))
+                    }
+                    None => Err("the buffer is not on this computer".to_owned()),
+                };
+                self.queue
+                    .push_back(AppEvent::Tags(Box::new(TagsNote::LabelsBufferRead {
+                        id,
+                        result,
+                    })));
+            }
+            TagsAsk::DropLabelsBuffer { place } => {
+                // Only a buffer this lane made: a file named as one,
+                // directly in the state folder, as batch rename's.
+                if let (Some(paths), Some(path)) = (&self.paths, place.local_path()) {
+                    let path = Path::new(path);
+                    let ours = path.parent() == Some(paths.state_dir.as_path())
+                        && path
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .is_some_and(is_labels_buffer_name);
+                    if ours {
+                        // A buffer already gone needs nothing more.
+                        let _ = std::fs::remove_file(path);
+                    }
+                }
             }
         }
     }
