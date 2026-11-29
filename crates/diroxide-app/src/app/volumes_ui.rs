@@ -5,9 +5,11 @@
 //! GB free"; "Connected: build, sftp, 1.2 TB free"; "Not mounted: Backup,
 //! removable, 931 GB").
 //!
-//! - Free space is asked off the input thread with a short limit, each
-//!   row's answer said in place as it comes; a volume that never answers
-//!   says "free space not known", and a drive's media is never read.
+//! - Free space is asked off the input thread, each row's answer said in
+//!   place as it comes. A slow volume says "checking free space" until it
+//!   answers, however late (alpha 6, lane VF); one that has not answered
+//!   in thirty seconds says "free space not known", never zero. An answer
+//!   for a list that was closed is dropped. A drive's media is never read.
 //! - **Enter** offers the row's actions: Open, Mount, Unmount, Eject,
 //!   Hide. An action the Volume actions plugin would do, when it is not
 //!   here, is shown unavailable with its reason ("Eject needs the Volume
@@ -260,14 +262,16 @@ impl App {
         if generation != self.volumes.generation {
             return Vec::new();
         }
+        // An answer that comes late, after the list was closed, is dropped
+        // (alpha 6, lane VF): nothing is said and no row changes.
+        let Some(at) = self.volumes_index() else {
+            return Vec::new();
+        };
         let Some(row) = self.volumes.rows.get_mut(index) else {
             return Vec::new();
         };
         row.apply(answer);
         let (key, words, detail) = (row.key(), row.words(), row.detail());
-        let Some(at) = self.volumes_index() else {
-            return Vec::new();
-        };
         let mut focused = false;
         if let Some((_, Dialog::Choose { list, .. })) = self.dialogs.get_mut(at) {
             let mut rows = list.rows().to_vec();
@@ -462,5 +466,161 @@ impl App {
         let mut effects = self.ask_volumes(false);
         effects.push(self.say(Message::status("Reading the volumes again")));
         Some(effects)
+    }
+}
+
+/// Alpha 6, lane VF, commit 85: a late answer changes its row in place,
+/// says the focused row once, moves no cursor and starts nothing; one for
+/// a closed list is dropped. The rows come from mounts the test names in
+/// a folder of its own; no drive is asked and no runtime runs.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{AppEvent, AppOptions};
+    use diroxide_vfs::{LocalPlace, PlaceRole, SpaceAnswer, VolumeKind, VolumeSources};
+
+    /// An app with the Volumes list open on two mounts, `quick` (row 0,
+    /// focused) and `slow` (row 1), neither answered.
+    fn opened(folder: &std::path::Path) -> App {
+        let here = Place::parse(&folder.to_string_lossy()).unwrap();
+        let mut app = App::new(AppOptions::new(here.clone(), here));
+        let mount = |name: &str| {
+            LocalPlace::new(
+                Place::parse(&folder.join(name).to_string_lossy()).unwrap(),
+                PlaceRole::Mount,
+                VolumeKind::Removable,
+            )
+        };
+        let sources = VolumeSources {
+            local: vec![mount("quick"), mount("slow")],
+            remote: Vec::new(),
+            devices: Vec::new(),
+        };
+        let rows = diroxide_vfs::volume_rows(&sources, &[]);
+        assert_eq!(rows.len(), 2);
+        let _ = app.dispatch(&Command::new(ids::VOLUMES));
+        let generation = app.volumes.generation;
+        let _ = app.handle(AppEvent::VolumesListed { generation, rows });
+        assert_eq!(app.dialog_purpose(), Some("Volumes"));
+        app
+    }
+
+    fn known() -> VolumeAnswer {
+        VolumeAnswer {
+            space: SpaceAnswer::Known {
+                free: 412_000_000_000,
+                total: Some(931_000_000_000),
+            },
+            label: None,
+        }
+    }
+
+    fn said(effects: &[Effect]) -> Vec<String> {
+        effects
+            .iter()
+            .filter_map(|e| match e {
+                Effect::Announce(message) => Some(message.text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn focused(app: &App) -> Option<String> {
+        match app.dialogs.last() {
+            Some((_, Dialog::Choose { list, .. })) => list.focused().map(|r| r.label.clone()),
+            _ => None,
+        }
+    }
+
+    fn late(app: &mut App, index: usize, answer: VolumeAnswer) -> Vec<Effect> {
+        let generation = app.volumes.generation;
+        app.handle(AppEvent::VolumeAnswered {
+            generation,
+            index,
+            answer,
+        })
+    }
+
+    #[test]
+    fn a_row_waits_saying_checking_free_space() {
+        let folder = tempfile::tempdir().unwrap();
+        let app = opened(folder.path());
+        let row = focused(&app).unwrap();
+        assert!(row.starts_with("Mounted: quick, "), "{row}");
+        assert!(row.ends_with("checking free space"), "{row}");
+    }
+
+    /// Safety rules 1 and 2: a late answer to a row the owner is not on
+    /// says nothing, moves no focus and starts no action.
+    #[test]
+    fn a_late_answer_to_another_row_says_nothing_and_moves_no_focus() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = opened(folder.path());
+        let before = focused(&app);
+        let effects = late(&mut app, 1, known());
+        assert!(said(&effects).is_empty(), "{effects:?}");
+        assert!(
+            !effects.iter().any(|e| matches!(e, Effect::AppRequests)),
+            "nothing started: {effects:?}"
+        );
+        assert_eq!(focused(&app), before);
+        assert_eq!(app.dialog_purpose(), Some("Volumes"));
+        assert_eq!(app.volume_rows()[1].space, known().space);
+    }
+
+    /// Safety rule 2: a late answer to the focused row says its new line
+    /// once, and only that row's line; the cursor stays on it.
+    #[test]
+    fn a_late_answer_to_the_focused_row_says_its_line_once() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = opened(folder.path());
+        let effects = late(&mut app, 0, known());
+        let lines = said(&effects);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].starts_with("Mounted: quick, removable, 412 GB free"),
+            "{lines:?}"
+        );
+        assert!(
+            !lines[0].contains("slow"),
+            "one row, not the list: {lines:?}"
+        );
+        let row = focused(&app).unwrap();
+        assert!(row.starts_with("Mounted: quick, "), "{row}");
+        assert_eq!(app.dialog_purpose(), Some("Volumes"));
+    }
+
+    /// At the limit the row says "free space not known" (20), never zero.
+    #[test]
+    fn a_row_not_known_at_the_limit_never_says_zero() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = opened(folder.path());
+        let lines = said(&late(&mut app, 0, VolumeAnswer::not_known()));
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("free space not known"), "{lines:?}");
+        assert!(!lines[0].contains(" 0 "), "{lines:?}");
+    }
+
+    /// A late answer after the list closed, or for an older listing, is
+    /// dropped: nothing said, no row changed.
+    #[test]
+    fn a_late_answer_for_a_closed_or_older_list_is_dropped() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = opened(folder.path());
+        let old = app.volumes.generation;
+        let _ = app.close_all();
+        assert!(app.dialog_purpose().is_none());
+        let effects = late(&mut app, 1, known());
+        assert!(effects.is_empty(), "{effects:?}");
+        assert_eq!(app.volume_rows()[1].space, SpaceAnswer::Asking);
+        // Opened again: an answer for the first listing is dropped.
+        let mut app = opened(folder.path());
+        app.volumes.generation += 1;
+        let effects = app.handle(AppEvent::VolumeAnswered {
+            generation: old,
+            index: 0,
+            answer: known(),
+        });
+        assert!(effects.is_empty(), "{effects:?}");
     }
 }

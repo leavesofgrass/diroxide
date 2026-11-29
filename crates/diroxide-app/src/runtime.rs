@@ -1401,38 +1401,7 @@ impl Runtime {
                 hidden,
                 devices,
                 spaces,
-            } => {
-                let registry = Arc::clone(&self.registry);
-                let sources = self.plugins.site_sources();
-                let local = self.local_volumes.clone();
-                self.worker(move |shared| {
-                    let (devices, _) =
-                        diroxide_vfs::DeviceReport::parse_lines(devices.iter().map(String::as_str));
-                    let sources = diroxide_vfs::VolumeSources {
-                        local: local.unwrap_or_else(diroxide_vfs::local_places),
-                        remote: plugins::remote_volumes(&sources),
-                        devices,
-                    };
-                    let rows = diroxide_vfs::volume_rows(&sources, &hidden);
-                    let requests = if spaces {
-                        diroxide_vfs::space_requests(&rows, |place| registry.resolve(place).ok())
-                    } else {
-                        Vec::new()
-                    };
-                    shared.send(AppEvent::VolumesListed { generation, rows });
-                    diroxide_vfs::ask_spaces(
-                        requests,
-                        diroxide_vfs::SPACE_LIMIT,
-                        &mut |index, answer| {
-                            shared.send(AppEvent::VolumeAnswered {
-                                generation,
-                                index,
-                                answer,
-                            });
-                        },
-                    );
-                });
-            }
+            } => self.volumes_asked(generation, hidden, devices, spaces),
             // The trash browser (lane A3, R25 commit 89): its listing and
             // its plans run off the input thread, through the engine's
             // trash.
