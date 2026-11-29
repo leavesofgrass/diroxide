@@ -24,6 +24,7 @@ mod create;
 mod diff;
 mod gist;
 mod history;
+mod marked;
 mod publish;
 mod remote;
 mod tree;
@@ -80,6 +81,7 @@ pub const IDS: &[&str] = &[
     "gh_gist_view",
     "gh_gist_delete",
     "gh_repo_new",
+    "gh_repo_marked",
 ];
 
 /// The lists this build opens.
@@ -278,6 +280,15 @@ impl Ctx<'_> {
             .and_then(Value::as_str)
             .and_then(local_path)
             .ok_or_else(|| GitError::Bad("the folder is not on this computer".to_owned()))
+    }
+
+    /// The other panel's folder, when it is on this computer.
+    pub fn other_folder(&self) -> Option<PathBuf> {
+        self.context()
+            .and_then(|c| c.get("other"))
+            .and_then(|o| o.get("place"))
+            .and_then(Value::as_str)
+            .and_then(local_path)
     }
 
     /// The repository of the active panel's folder, with git checked and
@@ -507,6 +518,7 @@ fn dispatch(ctx: &Ctx<'_>, command: &str) -> Result<Value, GitError> {
         "gh_gist_view" => gist::view(ctx),
         "gh_gist_delete" => gist::delete(ctx),
         "gh_repo_new" => publish::from_folder(ctx),
+        "gh_repo_marked" => marked::from_marked(ctx),
         other => Err(GitError::Host(diroxide_plugins::protocol::RpcError::new(
             diroxide_plugins::protocol::ErrorKind::MethodNotFound,
             format!("no command {other}"),

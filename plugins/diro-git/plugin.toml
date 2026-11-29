@@ -326,6 +326,13 @@ selection = "none"
 places = "local"
 needs = ["git", "gh"]
 
+[[command]]
+id = "gh_repo_marked"
+name = "GitHub: repository from marked entries"
+description = "Copies the marked entries into a new folder in the other panel, then makes a GitHub repository of it after a question."
+places = "local"
+needs = ["git", "gh"]
+
 # ---- Lists ----
 
 [[lister]]

@@ -3,7 +3,9 @@
 //! two texts in the compare screens (`ui/show_diff`), a document
 //! (`ui/show_text`), a list of rows (`lister/open`), a job's progress
 //! (`$/progress`) and the few file jobs it asks of the host (`fs/write`
-//! for `.gitignore`, `fs/delete` for a cancelled clone's folder).
+//! for `.gitignore`, `fs/delete` for a cancelled clone's folder, and, for
+//! a new GitHub repository from marked entries, `fs/mkdir` and `fs/copy`
+//! into the other panel), and `panel/set` to open the `github:` place.
 //!
 //! The host adds the plugin's name to every title and line, so nothing
 //! here does (the host-pieces lane's finding: a title that names the
@@ -171,6 +173,32 @@ impl Host<'_> {
             .get("written")
             .and_then(Value::as_bool)
             .unwrap_or(true))
+    }
+
+    /// Makes a new folder through the host's job, which refuses one that
+    /// is there: the job's answer.
+    pub fn make_folder(&self, place: &str) -> Result<Value, GitError> {
+        self.call(methods::FS_MKDIR, json!({"place": place}), OWNER_WAIT)
+    }
+
+    /// Copies places into a folder through the host's copy job, with its
+    /// own listing, questions and progress: the job's answer.
+    pub fn copy(&self, places: &[String], to: &str) -> Result<Value, GitError> {
+        self.call(
+            methods::FS_COPY,
+            json!({"items": places, "to": to}),
+            OWNER_WAIT,
+        )
+    }
+
+    /// Opens a place in the active panel, as the owner's own Go to does.
+    pub fn open_place(&self, place: &str) -> Result<(), GitError> {
+        self.call(
+            methods::PANEL_SET,
+            json!({"panel": "active", "place": place}),
+            SERVICE_WAIT,
+        )
+        .map(drop)
     }
 
     /// Hands places to the host's delete job, to the trash, with its
