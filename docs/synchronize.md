@@ -60,7 +60,7 @@ When the panels' folder watchers report a change under either compared folder, t
 
 ### Keeping a plan
 
-Save as task keeps the plan's mode and its two folders as a saved task, to run again, and [Tasks](tasks.md) says how. Save as script writes the plan as a file to read and start yourself, and [Scripts](scripts.md) says what it holds and refuses. Neither one runs anything. A saved task, and a script in the diro form, compare again each time they run, so rows you left out or turned around are not kept.
+Save as task keeps the plan's mode and its two folders as a saved task, to run again, and [Tasks](tasks.md) says how. Save as script writes the plan as a file to read and start yourself, and [Save as script](scripts.md) says what it holds and refuses. Neither one runs anything. A saved task, and a script in the diro form, compare again each time they run, so rows you left out or turned around are not kept.
 
 ## The question
 
@@ -116,7 +116,7 @@ The exit codes are 0 for done or a dry run, 1 for could not run, refused, a No, 
 - [Compare files and folders](compare.md)
 - [Duplicates](duplicates.md)
 - [Tasks](tasks.md)
-- [Scripts](scripts.md)
+- [Save as script](scripts.md)
 - [Hooks](hooks.md)
 - [Volumes and the trash](volumes-trash.md)
 - [Customizing keys](customizing-keys.md)
