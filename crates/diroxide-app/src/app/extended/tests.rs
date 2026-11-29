@@ -198,6 +198,16 @@ fn edit_value_shows_the_present_value_and_is_one_job_with_one_undo() {
     let done = "Changed user.note on f1.txt.";
     cells(done, 28);
     assert!(said.iter().any(|s| s == done), "{said:?}");
+    // Everything said, in order: the lane's start line, the shared
+    // run_plan's generic start line (lane LF1's to change), the result.
+    assert_eq!(
+        said,
+        [
+            "Changing user.note on f1.txt",
+            "Job started: 1 item",
+            "Changed user.note on f1.txt.",
+        ]
+    );
     assert_eq!(fake.extended_now(&file, "user.note").unwrap(), b"goodbye");
     // The list was read again, and the focus is back on it.
     assert_eq!(app.dialog_purpose(), Some("ExtendedItems"));
