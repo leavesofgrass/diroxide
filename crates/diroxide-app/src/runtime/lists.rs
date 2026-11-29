@@ -23,20 +23,20 @@ use crate::lists::{CollectionRow, ListPurpose, ListsAsk, ListsNote};
 
 /// The sentence when there is no state folder (a test, or a run that
 /// could not make one).
-const NO_STATE: &str = "Lists need a state folder, and this run has none.";
+pub(super) const NO_STATE: &str = "Lists need a state folder, and this run has none.";
 
 /// How places looked up came out: there, gone, not checked.
 #[derive(Default)]
-struct Looked {
-    hits: Vec<SearchHit>,
-    gone: Vec<Place>,
-    unknown: u64,
+pub(super) struct Looked {
+    pub(super) hits: Vec<SearchHit>,
+    pub(super) gone: Vec<Place>,
+    pub(super) unknown: u64,
 }
 
 /// Looks each place up through its provider: the ones there with their
 /// entries, the gone ones, and a count of those that could not be
 /// checked (listed as plain files, so they still show).
-fn look_up(registry: &Registry, places: Vec<Place>) -> Looked {
+pub(super) fn look_up(registry: &Registry, places: Vec<Place>) -> Looked {
     let ctx = OpContext::new();
     let mut looked = Looked::default();
     for place in places {
@@ -77,6 +77,29 @@ impl Runtime {
         } = ask
         {
             self.flat_walk(list, root, options);
+            return;
+        }
+        if let ListsAsk::CheckItems { list, name, places } = ask {
+            self.check_items(list, name, places);
+            return;
+        }
+        if let ListsAsk::PlanCopies { request, copies } = ask {
+            // Planned by the engine as moves into several folders are
+            // (`Request::PlanMoves`), so the checks and the queue's note
+            // of a planned job are any copy's.
+            self.scheduler.planned(&request);
+            let engine = self.engine.clone();
+            let control = diroxide_ops::JobControl::new();
+            self.worker(move |shared| {
+                let sink = super::forward_sink(request.id, shared, &engine, &control);
+                let result = engine
+                    .plan_copies(&request, &copies, &control, &sink)
+                    .map(Box::new);
+                shared.send(AppEvent::Planned {
+                    job: request.id,
+                    result,
+                });
+            });
             return;
         }
         if let ListsAsk::Places {
@@ -144,6 +167,83 @@ impl Runtime {
             Self::lists_send(shared, ListsNote::FlatDone { list, result });
         });
     }
+
+    /// A collection's items checked in batches for its open list (alpha
+    /// 6, lane FA): it takes the search's place, so Escape in the lister
+    /// stops it between two batches; each batch answers as it is checked.
+    fn check_items(&mut self, list: u64, name: String, places: Vec<Place>) {
+        if let Some((_, old)) = self.search.take() {
+            old.cancel();
+        }
+        let control = SearchControl::new();
+        self.search = Some((list, control.clone()));
+        let registry = Arc::clone(&self.registry);
+        self.worker(move |shared| {
+            let items = places.len() as u64;
+            let (mut checked, mut gone, mut unknown) = (0u64, 0u64, 0u64);
+            let mut stopped = false;
+            for batch in places.chunks(CHECK_BATCH) {
+                if control.is_cancelled() {
+                    stopped = true;
+                    break;
+                }
+                let (hits, lost, not_known) = check_in_order(&registry, batch);
+                checked += batch.len() as u64;
+                gone += lost.len() as u64;
+                unknown += not_known;
+                let note = ListsNote::ItemsChecked {
+                    list,
+                    hits,
+                    gone: lost,
+                };
+                Self::lists_send(shared, note);
+            }
+            let note = ListsNote::ItemsDone {
+                list,
+                name,
+                checked,
+                items,
+                gone,
+                unknown,
+                stopped,
+            };
+            Self::lists_send(shared, note);
+        });
+    }
+}
+
+/// How many of a collection's items are checked in one batch.
+const CHECK_BATCH: usize = 50;
+
+/// Checks a batch of items, keeping their order: each there with its
+/// entry, each gone or not checked with a bare entry; the gone ones, and
+/// how many could not be checked.
+fn check_in_order(registry: &Registry, batch: &[Place]) -> (Vec<SearchHit>, Vec<Place>, u64) {
+    let ctx = OpContext::new();
+    let mut hits = Vec::with_capacity(batch.len());
+    let mut gone = Vec::new();
+    let mut unknown = 0;
+    for place in batch {
+        let bare = || {
+            let name = place.name().unwrap_or_default().to_owned();
+            SearchHit::new(place.clone(), Entry::new(name, EntryKind::File))
+        };
+        match registry
+            .resolve(place)
+            .and_then(|provider| provider.stat(place, &ctx))
+        {
+            Ok(entry) => hits.push(SearchHit::new(place.clone(), entry)),
+            Err(VfsError::NotFound) => {
+                gone.push(place.clone());
+                hits.push(bare());
+            }
+            Err(_) => {
+                unknown += 1;
+                hits.push(bare());
+            }
+        }
+    }
+    (hits, gone, unknown)
 }
 
 /// The asks that read or write the state folder, on a worker. `None`
@@ -174,17 +274,13 @@ fn state_work(paths: &Paths, registry: &Registry, ask: ListsAsk) -> Option<Lists
             Some(found) if found.is_live() => ListsNote::Live {
                 saved: Box::new(found.saved),
             },
-            Some(found) => {
-                let places = found.saved.items.iter().map(|i| i.place.clone()).collect();
-                let looked = look_up(registry, places);
-                ListsNote::Collection {
-                    side,
-                    name: found.saved.name,
-                    hits: looked.hits,
-                    gone: looked.gone,
-                    unknown: looked.unknown,
-                }
-            }
+            // The list opens at once; its items are checked after, in
+            // batches (alpha 6).
+            Some(found) => ListsNote::CollectionItems {
+                side,
+                name: found.saved.name,
+                places: found.saved.items.iter().map(|i| i.place.clone()).collect(),
+            },
         },
         ListsAsk::Add {
             name,
@@ -246,7 +342,12 @@ fn state_work(paths: &Paths, registry: &Registry, ask: ListsAsk) -> Option<Lists
             ))),
         },
         // Answered on the runtime's own thread above.
-        ListsAsk::Flat { .. } | ListsAsk::Places { .. } => return None,
+        ListsAsk::Flat { .. }
+        | ListsAsk::Places { .. }
+        | ListsAsk::PlanCopies { .. }
+        | ListsAsk::CheckItems { .. } => {
+            return None;
+        }
     };
     Some(note)
 }

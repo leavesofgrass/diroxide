@@ -564,6 +564,8 @@ pub struct Runtime {
     /// The metadata commands' jobs running, each with its cancel token
     /// (alpha 4, lane MA).
     meta_runs: Arc<Mutex<HashMap<JobId, CancelToken>>>,
+    /// Duplicate searches waiting for the owner's answer to a large read.
+    dup_answers: Arc<Mutex<HashMap<JobId, Sender<bool>>>>,
     /// The details list's field read running: a newer one or the list
     /// closing stops it.
     details_run: Option<CancelToken>,
@@ -701,6 +703,7 @@ impl Runtime {
             components: components::ComponentRuntime::default(),
             picture_runs: Arc::default(),
             meta_runs: Arc::default(),
+            dup_answers: Arc::default(),
             details_run: None,
             components_source: String::new(),
             registry,
@@ -924,13 +927,20 @@ impl Runtime {
     }
 
     /// The editor F4 starts: the `editor` setting, the launcher's chosen
-    /// editor, textweaver when found, then the launcher's own.
+    /// editor, textweaver when found, then the launcher's own. In a
+    /// terminal (the launcher waits) on Linux and macOS, textweaver, a
+    /// window program, is passed over unless chosen, and the launcher's
+    /// own terminal editor starts (alpha 6, lane VF). On Windows the
+    /// launcher's own is a window program too, so nothing changes there.
     fn editor_program(&self) -> OsString {
         if let Some(editor) = self.editor.clone() {
             return editor;
         }
         if let Some(editor) = self.launcher.chosen_editor() {
             return editor;
+        }
+        if self.launcher.waits() && !cfg!(windows) {
+            return self.launcher.editor();
         }
         let textweaver = self.editor_lookup.as_ref().and_then(|tools| {
             match tools.find(crate::quickview::TEXTWEAVER) {
@@ -1401,38 +1411,7 @@ impl Runtime {
                 hidden,
                 devices,
                 spaces,
-            } => {
-                let registry = Arc::clone(&self.registry);
-                let sources = self.plugins.site_sources();
-                let local = self.local_volumes.clone();
-                self.worker(move |shared| {
-                    let (devices, _) =
-                        diroxide_vfs::DeviceReport::parse_lines(devices.iter().map(String::as_str));
-                    let sources = diroxide_vfs::VolumeSources {
-                        local: local.unwrap_or_else(diroxide_vfs::local_places),
-                        remote: plugins::remote_volumes(&sources),
-                        devices,
-                    };
-                    let rows = diroxide_vfs::volume_rows(&sources, &hidden);
-                    let requests = if spaces {
-                        diroxide_vfs::space_requests(&rows, |place| registry.resolve(place).ok())
-                    } else {
-                        Vec::new()
-                    };
-                    shared.send(AppEvent::VolumesListed { generation, rows });
-                    diroxide_vfs::ask_spaces(
-                        requests,
-                        diroxide_vfs::SPACE_LIMIT,
-                        &mut |index, answer| {
-                            shared.send(AppEvent::VolumeAnswered {
-                                generation,
-                                index,
-                                answer,
-                            });
-                        },
-                    );
-                });
-            }
+            } => self.volumes_asked(generation, hidden, devices, spaces),
             // The trash browser (lane A3, R25 commit 89): its listing and
             // its plans run off the input thread, through the engine's
             // trash.
@@ -3682,17 +3661,19 @@ mod tests {
             })));
             runtime.poll();
         };
-        // Found, nothing chosen: textweaver, with the file.
-        let recorder = Arc::new(Recorder::default());
+        // Found, nothing chosen, in the window (the launcher does not
+        // wait): textweaver, with the file. The terminal's rule is in
+        // `a_terminal_passes_over_textweaver_unless_it_is_chosen`.
+        let window = Arc::new(Starter::default());
         let mut runtime = Runtime::with_local()
-            .with_launcher(recorder.clone())
+            .with_launcher(window.clone())
             .with_editor_lookup(found());
         spawn(&mut runtime);
         // The setting comes first.
         runtime.set_editor("myeditor");
         spawn(&mut runtime);
         // Windows names it with PATHEXT's ending, in PATHEXT's case.
-        let used: Vec<String> = lock(&recorder.programs)
+        let used: Vec<String> = lock(&window.programs)
             .iter()
             .map(|p| p.program.to_string_lossy().to_lowercase())
             .collect();
@@ -3732,6 +3713,74 @@ mod tests {
                 OsString::from("testeditor")
             );
         }
+    }
+
+    /// Alpha 6, lane VF: in a terminal (the launcher waits) on Linux and
+    /// macOS, F4 passes over textweaver, a window program the terminal
+    /// would wait for, and starts the launcher's own terminal editor,
+    /// unless the owner chose an editor. On Windows nothing changes: the
+    /// launcher's own there is a window program too. No editor starts:
+    /// the launchers record.
+    #[test]
+    fn a_terminal_passes_over_textweaver_unless_it_is_chosen() {
+        let folder = tempfile::tempdir().unwrap();
+        let name = if cfg!(windows) { "tw.exe" } else { "tw" };
+        let tw = folder.path().join(name);
+        std::fs::write(&tw, b"").unwrap();
+        let path_var = Some(folder.path().as_os_str().to_owned());
+        let found = || diroxide_tools::ToolRegistry::builtin().with_path(path_var.clone());
+        let here = Place::parse(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let file = here.join("Cargo.toml").unwrap();
+        let spawn = |runtime: &mut Runtime| {
+            runtime.request(Request::Spawn(Box::new(Spawn {
+                kind: SpawnKind::Editor(file.clone()),
+                folder: here.clone(),
+                other: here.clone(),
+                cursor: None,
+                selection: Vec::new(),
+            })));
+            runtime.poll();
+        };
+        let tw_name = tw.to_string_lossy().to_lowercase();
+        let lower = |programs: &Mutex<Vec<Program>>| -> Vec<String> {
+            lock(programs)
+                .iter()
+                .map(|p| p.program.to_string_lossy().to_lowercase())
+                .collect()
+        };
+        // The terminal, textweaver found, nothing chosen.
+        let terminal = Arc::new(Recorder::default());
+        assert!(terminal.waits());
+        let mut runtime = Runtime::with_local()
+            .with_launcher(terminal.clone())
+            .with_editor_lookup(found());
+        spawn(&mut runtime);
+        // The owner's own choice by the setting starts in a terminal too,
+        // textweaver among them.
+        runtime.set_editor(&tw.to_string_lossy());
+        spawn(&mut runtime);
+        let used = lower(&terminal.programs);
+        if cfg!(windows) {
+            assert_eq!(used, [tw_name.as_str(), tw_name.as_str()]);
+        } else {
+            assert_eq!(used, ["testeditor", tw_name.as_str()]);
+        }
+        // $VISUAL or $EDITOR in a terminal: the chosen one, everywhere.
+        let chosen = Arc::new(Chosen(Recorder::default()));
+        assert!(chosen.waits());
+        let mut runtime = Runtime::with_local()
+            .with_launcher(chosen.clone())
+            .with_editor_lookup(found());
+        spawn(&mut runtime);
+        assert_eq!(lower(&chosen.0.programs), ["enveditor"]);
+        // The window (the launcher does not wait): textweaver, everywhere.
+        let window = Arc::new(Starter::default());
+        assert!(!window.waits());
+        let mut runtime = Runtime::with_local()
+            .with_launcher(window.clone())
+            .with_editor_lookup(found());
+        spawn(&mut runtime);
+        assert_eq!(lower(&window.programs), [tw_name.as_str()]);
     }
 
     #[test]

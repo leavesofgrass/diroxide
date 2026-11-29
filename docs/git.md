@@ -1,6 +1,6 @@
 # Git
 
-This guide covers the git plugin: what the title line and the Git column say inside a repository, the status list, staging and committing, diffs, the log and who changed a line, branches and stashes, fetch, pull and push, clone and new repositories, and the trust rule that keeps a repository you did not make from running programs when you only look at it.
+This guide covers the git plugin: what the title line and the Git column say inside a repository, the status list, staging and committing, diffs, the log and who changed a line, branches and stashes, fetch, pull and push, clone and new repositories, the trust rule that keeps a repository you did not make from running programs when you only look at it, and the GitHub commands: gists, new repositories on GitHub with a check for secrets, and a read-only place for your repositories.
 
 Git support is the git plugin (its id is `git`, its name "Git"), an optional component. Get it from Manage optional components. It runs the `git` program on your computer, version 2.30 or newer, always with a list of arguments and never through a shell; diroxide itself knows nothing about git. Without git the title line says "git not found", and the commands are shown with the reason they cannot run.
 
@@ -92,9 +92,93 @@ Progress comes from git's own progress lines, in words, at the progress interval
 - **Git: clone into this panel** asks for the address and, if you like, a folder name (plain letters, digits, `-`, `_` and `.`; empty takes the address's own). The clone is a job with its progress. A clone that stops partway hands its half-made folder to diroxide's delete, which lists it and asks before it goes to the trash.
 - **Git: make this folder a repository** asks for the first branch ("main"), a `.gitignore` template (None, Rust, Python, Node, System files) and whether to commit the files here now, with the message. Inside another repository's folder it asks first, starting on No.
 
+## GitHub
+
+The GitHub commands work through `gh`, the GitHub CLI, which is its own program and its own sign-in. diroxide never talks to GitHub itself. The commands are in the Plugins menu and the palette, all named "GitHub: ", with no keys of their own:
+
+- GitHub: check the GitHub CLI
+- GitHub: post as a gist
+- GitHub: my gists, and, on a gist's row, GitHub: show this gist and GitHub: delete this gist
+- GitHub: new repository from this folder
+- GitHub: repository from marked entries
+- GitHub: my repositories
+
+### What it needs, and what it reads
+
+It needs `gh`, version 2.0 or newer, found on your computer, and signed in. Without it: "GitHub CLI not found", with the next step, or "GitHub CLI is too old: 1.14, needs 2.0". If gh is not signed in: "GitHub CLI is not signed in", and then "Run gh auth login in a terminal, then try again." diroxide never signs in for you.
+
+GitHub: check the GitHub CLI says where gh is signed in: "GitHub CLI is signed in: example.invalid". It never says as whom.
+
+What diroxide reads from gh is whether it is signed in and to which host. It never asks for your token, never sees it, never stores or prints it, and never puts anything secret on a command line. Your account's name is not written to a file or a log. The commands call your account "Your account". With more than one host signed in, gists and new repositories go to gh's default host.
+
+### What changes on GitHub, and what protects it
+
+Three commands change something on GitHub: posting a gist, making a repository, and deleting a gist. Each asks a question first that starts on No, and says what changes and where in its first words. Nothing on GitHub changes without that question.
+
+Read these before you answer:
+
+- A secret gist is not private. Anyone who has its address can read it. Choose it for something you will share by address, never for something that must stay hidden.
+- A new repository is private unless you choose Public. A public gist or repository can be read by anyone online.
+- Deleting a gist is permanent. It is not in a trash, and Undo cannot bring it back. The page says so again before the step below.
+- A new repository sends the commits of your branch to GitHub. A repository that already has history sends all of it.
+
+### Post as a gist
+
+A gist is a small set of text files on GitHub. GitHub: post as a gist posts the marked files. It refuses a binary file, and a folder, before it asks anything: "Binary file refused: logo.png", then "Gists hold text only.", or "A folder cannot go in a gist: src". With nothing marked: "Mark the files to post first".
+
+1. Mark the text files and choose GitHub: post as a gist.
+2. A form named "Post as a gist" asks for a description, which may stay empty, and who can see it. Its choices are "Secret: only people with the address", the default, and "Public: anyone online can see it".
+3. The question names what will happen: "Post 2 files as a secret gist?" Under it are the choice, each file with its size, and the description. It starts on No.
+4. After Yes: "Gist posted: secret, 2 files", and then "Address: " and the address. The address is said, not copied to the clipboard.
+5. If gh refuses: "Gist not posted: " and gh's own words.
+
+### My gists, show and delete
+
+GitHub: my gists lists your gists, newest first, in a list named "My gists: 12". A row puts the description first: "notes for the net: secret, 2 files". A gist with no description says "No description: public, 1 file". With none: "No gists yet". The list holds one page of 100. When it is full you hear "Showing the newest 100 gists".
+
+Enter on a row, or GitHub: show this gist, shows the gist in the viewer, each file under its name and size, "File notes.txt, 7 bytes". A file GitHub cut short says so: "GitHub sent only the start of this file."
+
+GitHub: delete this gist removes the gist you are on from GitHub for good. There is no trash and no Undo. The question is "Delete this gist from GitHub?", with the row and "It cannot be undone." under it, and it starts on No. After Yes: "Gist deleted: notes". If gh refuses: "Gist not deleted: " and gh's words.
+
+### A new repository
+
+GitHub: new repository from this folder makes a GitHub repository of the folder in the active panel and sends it. GitHub: repository from marked entries does the same for entries you mark, after copying them.
+
+1. Choose the command. The folder must be a repository's top folder or not in a repository at all: inside one, you hear "Inside a repository: use its top folder". A repository that has a remote called origin says "Remote origin is set already", and "Use Git: push instead." One with no commit says "Nothing committed yet: commit first". An empty folder says "Nothing to send: the folder is empty".
+2. A form named "New GitHub repository" asks for the name, which takes plain letters, digits, `-`, `_` and `.`; who can read it, "Private: only you and people you add", the default, or "Public: anyone online can read these"; a description; and the owner, "Your account" or one of your organizations. For a folder that is not yet a repository it also asks for a `.gitignore` template and the first commit's message.
+3. A folder that is not yet a repository becomes one now, on your computer, with a first commit of everything in it that a `.gitignore` does not leave out. This happens before the question, so a No does not undo it: you hear "Nothing sent; the local repository stays". The folder keeps its new `.git` folder and its first commit, and nothing is sent.
+4. The folder is scanned for secrets. See below.
+5. The question comes. Its first words say what changes: "New repository: private, 14 files, 2 MB". Under it come what the scan found, who can read it, the owner, the name, and the branch: "Sends the branch main". It starts on No.
+6. After Yes the repository is made on GitHub and the branch is pushed with git's own progress. You hear "New repository pushed: 14 files", and then the address.
+7. If the repository is made and the push stops, you hear "Made, but the push stopped: " and git's words. The repository exists on GitHub by then, and the address is said. If gh refuses to make it: "Repository not made: " and gh's words.
+
+The folder from marked entries copies the entries first into a new folder in the other panel. The folder is named for the repository, must be new and must be on this computer, and the other panel must not be inside a repository. The copy is diroxide's own copy job, with its own listing, questions and progress, and the originals never move. If the copy stops: "Copy stopped: nothing was sent". The new folder then becomes a repository and goes on as above. With nothing marked: "Mark the entries to copy first".
+
+#### The check for secrets
+
+Before the question, every file in the commit is checked for something that looks like a secret. It looks at names: environment files such as `.env`, private key files, credentials files, key and certificate files, and password databases. It also reads the start of each file, up to 1 MiB, for a private key block, a GitHub token, a cloud access key, a chat service token or a payment service key. Files that only show the shape of one, such as `.env.example`, are passed over.
+
+It says how many it found and what each looks like, never the secret itself: "Found 2 files that look like secrets", and then rows such as ".env: an environment file". The first five are said, and then how many more. The scan runs before the question so you can say No.
+
+It is a help, not a guarantee. It does not find a secret in a file whose name and start it does not recognize, and it reads only the files of the latest commit, not the older commits of a repository that already has history.
+
+### The read-only place
+
+GitHub: my repositories opens GitHub as a place in the active panel, for the first host gh is signed in to. At its top are "your_repositories", which holds the account's own repositories, and one folder for each organization. A repository is a folder, and its row says in words whether it is private or public, then its description. Inside a repository is the default branch's files.
+
+You can look and copy, and nothing can be changed. F3 views a file, and F5 copies files into a local panel, without a clone. The place says once "Read only here: clone to edit", and Git: clone into this panel is the way to edit. A file over 5 MiB cannot be read there: "too large to read here: clone it".
+
+### What was not tried
+
+Nothing in the GitHub half was tried against a real GitHub account or a real gh. The tests use a stand-in for gh with recorded answers, and gh's real output was taken from its documentation. The plugin's tests ran on Windows. They were not run on Linux, in the container.
+
+By hand, with gh signed in, the first checks worth making are: check the GitHub CLI, then post one small text file as a secret gist, answering No first and then Yes, then open My gists and delete that test gist. For a new repository, try a scratch folder, private, and delete the repository on GitHub yourself afterward. Nothing about how the questions and the secrets lines read on a screen reader or a Braille display has been heard yet.
+
 ## Not in this alpha
 
-- The GitHub half (new repositories on GitHub, gists, pull requests, issues, runs and releases) comes in a later alpha.
+- Pull requests, issues, runs and releases come in a later alpha. The GitHub commands above are what is built.
+- A gist from the text you have selected in the viewer is not built. Mark files instead.
+- Open in the browser for a gist is not built.
 - Who changed a line asks for the line number; it does not yet read the viewer's cursor line.
 - Merging, rebasing and resolving conflicts are left to a terminal; the status list and the title line say when one is under way.
 - A repository whose names are not valid text (possible on Linux) is listed with stand-ins, and those files cannot be staged or compared from diroxide.

@@ -1,6 +1,6 @@
 # Disk images
 
-This guide covers disk images: opening an ISO, a raw disk or a virtual disk like a folder, its partitions, copying files out, what the plugin reads itself and what it hands to 7-Zip, the limits that protect you, and what it does not do.
+This guide covers disk images: opening an ISO, a raw disk or a virtual disk like a folder, its partitions, copying files out, what the plugin reads itself and what it hands to 7-Zip, the limits that protect you, making a new ISO or FAT image from files, converting an image with qemu-img, and what it does not do.
 
 Disk images are read by the disk image plugin (its id is `disk`, its name "Disk images"), an optional component. Get it from Manage optional components. Without it, Enter on `fedora.iso` says "Could not open fedora.iso: it needs the disk image plugin or 7-Zip. Get it from Manage optional components, then try again."
 
@@ -64,9 +64,74 @@ The archive limits of `config.toml` apply to images too, by their defaults:
 - A table, folder record, block map or region that claims more than 256 MiB is refused before it is read: "its block map claims 3.0 GB, over the 268 MB limit".
 - If the image file changes while it is open (it grows, or its time changes), the plugin says "Image changed since it was opened", and the next listing opens it again.
 
+## Create a disk image
+
+Create disk image makes a new ISO image or a new FAT image from files. It is a command of the disk image plugin, in the Plugins menu and the palette, with no key of its own. It never opens an existing image for writing: the result is always a new file.
+
+The short version: the files you choose are only read. The image goes into the folder in the other panel, under a name that is free, and it is read back and compared before it is put in place. A name that is taken is refused, so an image is never written over a file.
+
+### What can change, and what protects it
+
+The only thing that changes is that one new file appears in the other panel's folder. What protects you:
+
+- The plan comes first. Every name is checked against the kind of image, and for FAT the room is worked out in memory, before a byte is written. A problem is said with the plan and nothing is made.
+- A name that is taken is refused in the form: "Exists already: disk.iso". Nothing is replaced.
+- The image is written to a part file beside its place, read back with the plugin's own reader, and compared folder by folder, name by name, size by size and byte by byte. Only a whole, checked image is moved to its name.
+- Cancel, or a failure, removes only that part file. No half image is left under the image's name.
+- Ctrl+Z puts the image in the trash, and says it is there. As with an encryption, that Undo is kept for the session only. [Operations and undo](operations.md) says more.
+
+The question before the write does not start on No. Its buttons are Make image and Cancel, and Make image comes first. That is because nothing existing can be lost: the image is new, and Cancel is one key away. Read the plan lines in the question before you answer.
+
+What is not protected: the free space of the drive that will hold the image is not checked first. A full drive fails the write, and the part file is removed.
+
+### Make one
+
+1. In the other panel, open a folder on this computer. The image goes there. If it is not a folder here, you hear "Needs a folder here in the other panel" and then "Open a folder on this computer there."
+2. In the active panel, mark the entries to put in the image. With nothing marked, the folder's own entries go in. Only files on this computer can go in: "Only files on this computer go in".
+3. Choose Create disk image.
+4. A form opens. Its summary says where the image goes and that nothing is overwritten. The fields are Kind of image, Size for a typed size, Image name and Volume label.
+5. Choose Make image.
+
+The kinds are "ISO image", "FAT floppy, 1.44 MB", "FAT, 64 MB", "FAT, 1 GB" and "FAT, typed size". The size field matters only for the typed size: type `200 MB`, `1.5 GB` or `512 KiB`. The least is 65.5 KB and the most 2.0 TB. A size that does not read says "Size not read: type 64 MB or 2 GB". One that is too small says "Size too small: 65.5 KB is the least".
+
+The image name gets `.iso` or `.img` when you type no extension. The volume label is made from the name when you leave it empty, in capital letters. A FAT label holds 11 letters at most, an ISO label 32. A label takes letters, digits, spaces, hyphens and underscores: "Label not allowed: 11 letters at most". If an answer does not fit, the form opens again with the problem first, up to three times.
+
+### What the kinds do with names
+
+- An ISO keeps every name whole, up to 255 bytes, through its Rock Ridge names. Windows reads the Joliet names, which hold 64 letters at most and none from outside the basic range. The plan says how many names are shortened for Windows: "3 names shortened for Windows". Nothing is renamed on your disk.
+- A FAT image keeps long names of up to 255 characters. It refuses a name with a character FAT cannot hold, or one that ends in a dot or a space, and two names in one folder that differ only by case: "Names differ only by case: a.txt". A file over 4 GiB less one byte does not fit.
+- Links are left out of both, and said: "2 links left out". Special files are left out too.
+- At most 200,000 entries go in, and folders may nest 64 deep.
+
+### The plan and the question
+
+First you hear the plan: "Make ISO image: 120 files, 1.2 GB" or "Make FAT image: 64 MB, 12 files". For FAT a second line says how it will be laid out: "FAT16, 2 KB clusters, 61.1 MB free".
+
+When something is wrong, the problems are said, up to eight, and nothing is made. "No room: needs 70.0 MB, holds 64.0 MB" comes with "First that will not fit: a.bin". Then "And 12 more problems" if there are more, and the last line, "Not made: 3 problems, said above".
+
+Without problems, the question lists the plan, then "From 3 folders and 120 files" and "Named disk.iso, in backups", and then the notes about what was left out.
+
+### While it writes
+
+For an image of a megabyte or more you hear each tenth: "Writing 40 percent of disk.iso", and then, for the read back, "Checking 40 percent of disk.iso". Cancel in the Jobs list stops it: "Cancelled: no image made".
+
+When it is done you hear "Image written and read back, 1.2 GB" and then "Made disk.iso". If the read back finds a difference, the image is not kept: "Not kept: read back differs at" and the name. If the layout made is not the one planned: "Not kept: FAT32 made, FAT16 planned". Another failure says "Not made:" and the cause.
+
+No outside program is needed to make an ISO or a FAT image. The plugin writes them itself.
+
+## Convert a disk image
+
+Convert disk image changes one image to or from QCOW2, VHDX, VHD, VDI, VMDK or a raw disk. It needs qemu-img, an outside program. Without it you hear "Needs qemu-img, not found" and then "Install QEMU's tools to convert images." Nothing runs.
+
+This is a first cut. Mark one image file, or focus it, with a folder on this computer in the other panel. A form asks "Convert to" and the image name, and Convert goes at once: there is no second question. The new file goes into the other panel's folder, under a name that is free, through the same part file as Create disk image, so it is never written over a file, and a failed or cancelled convert leaves no file. You hear "Convert to QCOW2: disk.img, 1.2 GB" when it starts and "Converted to QCOW2: disk.qcow2" when it is done. An image that is already in the format asked says so, as in "Already VHD: nothing to convert". The result is not read back, and it does not say it was.
+
 ## Not in this alpha
 
-- Writing to an image, making one, and formatting are the plugin's writing half, in a later alpha.
+- Writing into an existing image, and formatting one, are not built.
+- Making an image was checked by its own tests, and in a Linux container with the outside programs fsck.fat, mtools, xorriso and 7-Zip, which read the made images and found them sound. A real qemu-img convert was never run, since a test may not start a program. A FAT image of 1 GB was checked by a dry run only. An ISO with a file over 4 GiB was not tried. The made images were not written to a real stick or disk, and the lines were not heard on a screen reader.
+- A FAT image's folder times are the time it was made. File times are kept.
+- Rock Ridge could hold a link, but links are left out of a new image.
+- The free space of the drive that holds a new image is not checked first.
 - Open as raw disk image, which would show a hybrid ISO's partitions, is not built.
 - An encrypted image or archive through 7-Zip is not asked a password.
 - ext4 images made by `mke2fs` are not among the plugin's test images yet; small ext2 and ext4 volumes written by the tests are.
@@ -74,6 +139,7 @@ The archive limits of `config.toml` apply to images too, by their defaults:
 ## See also
 
 - [Archives](archives.md), which diroxide reads itself
+- [Operations and undo](operations.md), for Undo
 - [Optional components](components.md), to get the plugin or 7-Zip
 - [Plugins](plugins.md), to turn a plugin on or off
 - [Remote places](remote-places.md), for an image on an SFTP site

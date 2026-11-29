@@ -1,6 +1,6 @@
 # Batch rename
 
-This guide covers Batch rename: renaming many entries by rules, with a preview of every new name before anything changes. It says how to open it, what the rules can do, how the preview reads, how to fix a problem, how to edit the names in your own text editor, how presets and passes work, what is checked again before the run, how to undo it, and `diro rename` for a shell.
+This guide covers Batch rename: renaming many entries by rules, with a preview of every new name before anything changes. It says how to open it, what the rules can do, how the preview reads, how to fix a problem, how to edit the names in your own text editor, how presets and passes work, the rules for plain letters and the Unicode form, what a date in a name looks like, what is checked again before the run, how to undo it, saving a batch as a task or a script, and `diro rename` for a shell.
 
 The short version: Batch rename never changes a name until you answer a question that starts on No. The preview is the plan, one row for each entry, and a row that cannot be renamed says why in its first words. Nothing is ever overwritten, deleted or moved to another folder. A batch is one job with one undo.
 
@@ -55,6 +55,28 @@ The count line is the first row of the list and the name of the preview. It says
 
 A rule is made by prompts over the list. Escape goes back one step. To change a rule, Enter on it in the rules list.
 
+Two more tidy rules, plain letters and the Unicode form, are described [below](#plain-letters-and-the-unicode-form). They are not in the Tidy list yet.
+
+### Plain letters and the Unicode form
+
+Two tidy rules read a table of letters. Both are in the rule engine, and both work on the part of the name you choose: "the name", "the extension" or "the whole name".
+
+- "Plain letters for accented ones" turns an accented Latin letter into its plain letters: `é` becomes `e`, `ß` becomes `ss` and `Ø` becomes `O`. The rule's own sentence in the list is "Plain letters for accented ones, in the name". It changes only accented Latin letters. Letters of other scripts, digits, symbols and emoji stay as they are, and a letter only ever becomes ASCII letters, so no slash, colon or other punctuation can come out of it. A name with nothing to change shows "Same name". The preview of "Café Müller.mp3" says "Café Müller.mp3 becomes Cafe Muller.mp3".
+- "Unicode form: composed (NFC)" and "Unicode form: decomposed (NFD)" write the part in one Unicode form. A letter with an accent can be one character (composed) or a letter and its accent mark (decomposed). The two look and sound the same, but the bytes of the name differ. Older Mac file systems wrote the decomposed form, and most other programs write the composed one. The rule's sentence is "Unicode form: composed (NFC), in the whole name". You cannot hear the change, so the preview says it for you: a row where only the form changes is a care row, and it starts "Care, form only, to NFC: ", then the two names. The count line says "1 needs care. 1 of 2 will change.", and the question counts it: "Rename 1 file in a, 1 needs care?"
+
+Neither rule is in the Tidy list of Add a rule yet. You use them from a preset or a recipe file, which you write by hand in the same shape the program saves. A recipe file for plain letters in the name:
+
+```toml
+[[pass]]
+
+[[pass.rule]]
+kind = "tidy"
+tidy = "plain-letters"
+part = "stem"
+```
+
+For the Unicode form the rule holds `tidy = "unicode-form"` and `form = "composed"` or `form = "decomposed"`. `part` is `stem` for the name, `extension` or `name` for the whole name. In `rename-presets.toml` the same rule lives under a preset: `[[preset]]` with a `name`, then `[[preset.pass]]` and `[[preset.pass.rule]]`. Load the preset in Batch rename, and its rules show in the list in words. From a shell, `diro rename --recipe FILE --in photos --dry-run` reads the recipe file, and nothing is renamed until you run it without `--dry-run` and say yes.
+
 ### Templates and the counter
 
 A template is text with placeholders in braces. The list of placeholders is read in words, "Template, put in:", and Enter on one puts it in. Doubling a brace, `{{`, writes one.
@@ -67,6 +89,15 @@ A template is text with placeholders in braces. The list of placeholders is read
 - `{size}` in bytes and `{size:human}` in words, such as 2.1 MB.
 
 The counter is one row, "Counter: from 1, step 1, 4 digits". A step can be negative. The width is at most 20 digits, and the numbers pad with zeros. Counters always number in the panel's order, whatever order the preview is in.
+
+#### A date in a name
+
+A date placeholder writes the file's own time into the name. With no format it writes `2026-05-28`: year, month and day, in that order, with hyphens, so a list of such names sorts by date. A format is made of the letters above and any other characters, which are copied as typed. `{modified:YYYY-MM-DD HH.mm.ss}` writes a name such as `2026-05-28 14.30.22`.
+
+- The hour is of 24 hours, with two digits. `YY` is the last two digits of the year.
+- No format of diroxide's own holds a colon, because Windows refuses one in a name. If you type a colon into a format, the row is a problem wherever the place refuses a colon, and it is said before anything is renamed. Use a period or a hyphen between the hour, minutes and seconds.
+- A format with none of the letters, such as `yyyy` in lowercase, is refused for the rule, in words, before the preview is made. The letters are case sensitive: `MM` is the month and `mm` is the minute.
+- The Details-based placeholders, such as `{meta:exif.date}`, are not fed values in this build. See the limits at the end of this guide.
 
 ### Regular expressions
 
@@ -144,6 +175,12 @@ A preset is a set of rules saved under a name, for a rename you do the same way 
 - The rules you used last are kept in `rename-last.toml` in the state folder and offered to the next batch.
 - "Next pass: more rules after these" applies this pass's rules in memory and starts another set of rules on the result. A pass has its own counter. Use it when one step depends on the one before: remove digits, then change case.
 
+## Saving a batch for later
+
+With a batch open, two commands in the Tools menu keep it: Save as task and Save as script. A task runs the rename again later, and a script is a file you start yourself. [Saved tasks](tasks.md) and [Scripts](scripts.md) describe both.
+
+Know one thing before you save a task. A task keeps the rules and the folder, not the names you marked. When it runs, it renames every file in that folder that its rules match, not only the files that were marked when you saved it.
+
 ## Recipes
 
 Each recipe is a list of rules in the list above. These are the ones people look for:
@@ -179,11 +216,16 @@ Nothing is ever overwritten. A name that is taken is a problem row, and the batc
 - The plan is made again after every change, on the app's thread. That is fast for hundreds of files and has not been timed for 10,000.
 - Back from an editor in a terminal, diroxide says "Back in diroxide, photos", and the open "Done editing?" question is not said again.
 - No Windows editor other than the default has been tried.
-- The rules that need a Unicode table, such as turning accented letters into plain ones or changing a Unicode form, are not built. `diro rename` has no `--format`, `--accept-care`, `--skip-problems`, `--sort`, `--undo` or `--edit` option yet.
+- Plain letters and the Unicode form are not in the Tidy list of Add a rule yet. A preset or recipe file holds them, as described above.
+- Plain letters changes only accented Latin letters. Letters of other scripts stay as they are.
+- Nothing about how the care row for a change of form reads on a screen reader or a Braille display has been heard yet.
+- `diro rename` has no `--format`, `--accept-care`, `--skip-problems`, `--sort`, `--undo` or `--edit` option yet.
 
 ## See also
 
 - [Operations and undo](operations.md)
+- [Saved tasks](tasks.md), for Save as task
+- [Scripts](scripts.md), for Save as script
 - [The panels](panels.md)
 - [Search and the filter language](search.md)
 - [Hooks](hooks.md)

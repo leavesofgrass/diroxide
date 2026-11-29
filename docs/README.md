@@ -33,6 +33,7 @@ If you are new, begin with the [quick start](quickstart.md).
 ### Using the panels
 
 - [The panels](panels.md): the three layouts, what a row says, moving, going to a path or a place (with its site, volume and trash rows), path jump, sorting, filtering and marking rows.
+- [The folder tree](folder-tree.md): the folders beside the panels in a terminal, rows that say name, level and state, the keys, copying and moving into the focused folder, and where it is not drawn yet.
 - [Tabs](tabs.md): several folders in one panel, each kept as you left it, said in words ("Documents, tab 2 of 3"), the lock and the pin, Undo close tab, the tab list, tab sets saved by name, and what is restored at the next start.
 - [Columns, notes and fields](columns.md): a song's artist or a document's pages said in the row, your own notes and fields, a pattern over the name, a plugin's column, the three loading modes, sorting by a column, and Fill columns.
 - [Operations and undo](operations.md): copy, move, rename, make folder, duplicate, the trash, deleting for good, the file clipboard, prompts with completion, jobs, progress and undo. [The transfer queue](transfer-queue.md) goes further into jobs.
@@ -52,6 +53,7 @@ If you are new, begin with the [quick start](quickstart.md).
 - [Conversions](conversions.md): Convert and its recipe list, the plan you answer first, a report and Undo, the 31 built-in recipes, a file type that names its recipe, your own `conversions.toml`, and `diro convert`.
 - [Previews and the quick view's formats](previews.md): what pictures, drawings, sound and video, archives, PDF, Word, EPUB, RTF and spreadsheets say, the Preview command and auto-preview, Read text in picture, and the limits that protect the quick view.
 - [The details view](details.md): Alt+Enter, the facts in their order, who can do what, the Privacy and Checksum rows, Show all with ExifTool, Say details, Copy details and Copy all details.
+- [Editing music tags](tags.md): Edit tags for MP3, FLAC, Ogg Vorbis and M4A, the checked copy written first, the question that starts on No, all or nothing for several files, where the old file goes, Undo, and a leftover from a broken write.
 - [File types and groups](file-types.md): what a row says about a file, how a type is found, the eight groups and the screenshot names, the retro pack, your own `filetypes.toml`, typed actions, Open with on each system, and the encoding chooser.
 - [Privacy before sharing](before-sharing.md): Check before sharing says what a file carries that could say who made it, where or with what, Strip metadata into a copy for JPEG, PNG and WebP, and Remove the internet mark with Undo.
 - [Checksums and verifying](checksums.md): Checksum with the value to read, copy, compare with a pasted one or save as `SHA256SUMS`, Verify checksum against the list beside a download, the verdict first and what a match does and does not show, and `diro sum`.
@@ -71,6 +73,8 @@ If you are new, begin with the [quick start](quickstart.md).
 - [Flat view, collections and recent files](collections.md): every file below a folder in one list, named lists of places, saved searches, the files you opened lately, and `diro -` for paths from another program.
 - [Watching a folder](watching.md): hearing when a new file has finished arriving, in the program and with `diro watch`.
 - [Watched folders](watched-folders.md): a folder that converts, moves, copies or notes each file that arrives, its task file, the approval you give first, the Watched folders list, retries and pauses, and `diro watch --task`.
+- [Tasks](tasks.md): a plan saved under a name from a synchronize or a batch rename, the Tasks list and form, Dry run and Run, the approval, the schedule line, what a run does when nobody is there, and `diro task`.
+- [Save as script](scripts.md): a plan or a task written as a diro command line, a shell script or a PowerShell script, what each does, the run switch, and what is refused.
 
 ### Plugins, scripts and optional components
 

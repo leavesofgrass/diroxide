@@ -28,12 +28,6 @@ use crate::request::Request;
 /// The question before copy or move out of a flat view: 35 cells.
 pub(super) const KEEP_OR_ONE: &str = "Keep folders, or all in one folder?";
 
-/// Said when copy is asked to keep folders: 39 cells.
-pub(super) const KEEP_COPY_NOT_BUILT: &str = "Keep folders is for Move only, for now.";
-
-/// Said when a kept folder would be two levels or more down: 40 cells.
-pub(super) const KEEP_ONE_LEVEL: &str = "Keep folders: one folder level, for now.";
-
 /// Its rows, the safer answer first.
 const KEEP: &str = "keep";
 const ONE: &str = "one";
@@ -140,7 +134,12 @@ impl App {
         }
         let side = self.active;
         let root = self.panel(side).place().clone();
-        let options = FlatOptions::for_panel(self.panel(side).shows_hidden());
+        // With `flat.remember` on, the last settings started come back,
+        // for this session only.
+        let options = match &self.dups.flat {
+            Some(kept) if self.settings.flat.remember => kept.clone(),
+            _ => FlatOptions::for_panel(self.panel(side).shows_hidden()),
+        };
         self.flat_form(side, root, options, None)
     }
 
@@ -248,6 +247,9 @@ impl App {
 
     /// Starts the flat view: the lister opens empty and streams.
     fn start_flat(&mut self, side: Side, root: Place, options: FlatOptions) -> Vec<Effect> {
+        if self.settings.flat.remember {
+            self.dups.flat = Some(options.clone());
+        }
         let name = root_name(&root);
         let open = ListOpen {
             kind: ListKind::Flat,
@@ -313,10 +315,10 @@ impl App {
     }
 
     /// The answer: all in one folder plans the job as the results would;
-    /// keep folders moves each file into its own folder below the
-    /// destination, made when missing (the engine's planner for moves to
-    /// several folders). Copy that keeps folders has no planner yet and
-    /// says so.
+    /// keep folders copies or moves each file into its own folder below
+    /// the destination, every missing level made (the engine's planners
+    /// for copies and moves into several folders, alpha 6). A name already
+    /// taken is asked about by the job, never written over.
     pub(super) fn flat_copy_chosen(&mut self, copy: FlatCopy, row: &str) -> Vec<Effect> {
         let mut effects = self.close_top();
         let job = self.next_job_id();
@@ -339,23 +341,14 @@ impl App {
             effects.extend(self.plan_job(copy.side, request, None, Then::Report, copy.confirm));
             return effects;
         }
-        // The engine's planner makes one missing folder level and moves
-        // only; the rest waits on a planner in the ops crate.
-        let refusal = if copy.kind != JobKind::Move {
-            Some(KEEP_COPY_NOT_BUILT)
-        } else if deepest > 1 {
-            Some(KEEP_ONE_LEVEL)
-        } else {
-            None
-        };
-        if let Some(line) = refusal {
-            effects.push(self.say(Message::status(line)));
-            effects.extend(self.flat_copy_question(copy));
-            return effects;
-        }
         if request.errors.is_ask() {
             request.errors = self.settings.jobs.on_errors.policy();
         }
+        let kind = if copy.kind == JobKind::Move {
+            JobKind::Move
+        } else {
+            JobKind::Copy
+        };
         self.flows.insert(
             request.id,
             Flow {
@@ -363,13 +356,21 @@ impl App {
                 note: None,
                 then: Then::Report,
                 confirm: copy.confirm,
-                kind: JobKind::Move,
+                kind,
             },
         );
-        self.request(Request::PlanMoves {
-            request: Box::new(request),
-            moves: kept,
-        });
+        if kind == JobKind::Move {
+            self.request(Request::PlanMoves {
+                request: Box::new(request),
+                moves: kept,
+            });
+        } else {
+            request.kind = JobKind::Copy;
+            self.lists_ask(ListsAsk::PlanCopies {
+                request: Box::new(request),
+                copies: kept,
+            });
+        }
         effects
     }
 }

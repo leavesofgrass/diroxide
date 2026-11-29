@@ -1,0 +1,32 @@
+# The phone plugin's fuzz target (lane MT), a workspace of its own:
+# libFuzzer is C++, so it never enters the plugin's own build. Run on a
+# nightly toolchain, from plugins/diro-mtp:
+#
+#   cargo fuzz run place
+#
+# The target's body is a plain function, diro_mtp::fuzzing::place, which
+# the plugin's own tests replay (tests/it/main.rs). Like the disk
+# plugin's, this folder keeps no lock of its own: CI copies the plugin's.
+
+[workspace]
+
+[package]
+name = "diro-mtp-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+diro-mtp = { path = ".." }
+
+[[bin]]
+name = "place"
+path = "fuzz_targets/place.rs"
+test = false
+doc = false
+bench = false

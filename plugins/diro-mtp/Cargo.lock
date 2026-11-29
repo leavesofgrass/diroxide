@@ -248,6 +248,7 @@ version = "0.1.0-alpha.5"
 dependencies = [
  "diroxide-core",
  "diroxide-plugins",
+ "diroxide-vfs",
  "futures",
  "mtp-rs",
  "serde",

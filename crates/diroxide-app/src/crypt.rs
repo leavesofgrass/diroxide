@@ -19,8 +19,10 @@
 use diroxide_core::{CommandId, JobId, Place};
 use diroxide_ops::crypt::{GpgOptions, GpgPlan, GpgReport, SignatureCheck, SignatureVerdict};
 
-/// What the gpg commands and Verify signature ask of the runtime.
-#[derive(Clone, Debug, PartialEq)]
+/// What the gpg commands and Verify signature ask of the runtime. Its
+/// `Debug` never prints a minisign key (alpha 6, lane VF): the check is
+/// shown by its signature and file only.
+#[derive(Clone, PartialEq)]
 pub enum CryptAsk {
     /// Plan a gpg job on a worker; answered with [`CryptNote::Planned`].
     Plan {
@@ -56,8 +58,8 @@ impl PartialEq for GpgToRun {
 
 impl Eq for GpgToRun {}
 
-/// What the runtime answers the gpg commands and Verify signature.
-#[derive(Debug)]
+/// What the runtime answers the gpg commands and Verify signature. Its
+/// `Debug` never prints a minisign key, as [`CryptAsk`]'s.
 pub enum CryptNote {
     /// A plan, or the sentence why there is none.
     Planned {
@@ -78,6 +80,194 @@ pub enum CryptNote {
         verdict: Box<SignatureVerdict>,
     },
 }
+
+/// A signature check in debug text without its minisign key: whether one
+/// is set, never its text or its path.
+struct CheckShown<'a>(&'a SignatureCheck);
+
+impl std::fmt::Debug for CheckShown<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let key = self.0.minisign_key.as_ref().map(|_| "set, hidden");
+        f.debug_struct("SignatureCheck")
+            .field("signature", &self.0.signature)
+            .field("data", &self.0.data)
+            .field("minisign_key", &key)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for CryptAsk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CryptAsk::Plan {
+                job,
+                sources,
+                options,
+            } => f
+                .debug_struct("Plan")
+                .field("job", job)
+                .field("sources", sources)
+                .field("options", options)
+                .finish(),
+            CryptAsk::Run(plan) => f.debug_tuple("Run").field(plan).finish(),
+            CryptAsk::Verify { file, check } => f
+                .debug_struct("Verify")
+                .field("file", file)
+                .field("check", &CheckShown(check))
+                .finish(),
+        }
+    }
+}
+
+impl std::fmt::Debug for CryptNote {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CryptNote::Planned { job, result } => f
+                .debug_struct("Planned")
+                .field("job", job)
+                .field("result", result)
+                .finish(),
+            CryptNote::Finished(report) => f.debug_tuple("Finished").field(report).finish(),
+            CryptNote::Verified {
+                file,
+                check,
+                verdict,
+            } => f
+                .debug_struct("Verified")
+                .field("file", file)
+                .field("check", &CheckShown(check))
+                .field("verdict", verdict)
+                .finish(),
+        }
+    }
+}
+
+/// The Encryption submenu's state for the session (alpha 6, lane VF):
+/// the minisign public key remembered after a good check. It is the key's
+/// own text, read once, never a path, held in memory and gone at exit;
+/// nothing of it is written anywhere. Its `Debug` prints no key.
+#[derive(Clone, Default)]
+pub struct CryptState {
+    /// The remembered public key's line, when one is.
+    remembered: Option<String>,
+    /// The signature now being checked with the remembered key, so its
+    /// verdict says so.
+    with_remembered: Option<Place>,
+}
+
+impl std::fmt::Debug for CryptState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let key = self.remembered.as_ref().map(|_| "remembered key, hidden");
+        f.debug_struct("CryptState")
+            .field("remembered", &key)
+            .field("with_remembered", &self.with_remembered)
+            .finish()
+    }
+}
+
+impl CryptState {
+    /// Whether a key is remembered.
+    pub fn has_remembered_key(&self) -> bool {
+        self.remembered.is_some()
+    }
+
+    /// Remembers the key a good check used, when it is the key's own
+    /// text (a path is never kept); `true` when the remembered key is new
+    /// or another than before, so it is said once.
+    pub fn remember_minisign_key(&mut self, key: &diroxide_ops::crypt::MinisignKey) -> bool {
+        let diroxide_ops::crypt::MinisignKey::Text(text) = key else {
+            return false;
+        };
+        let Some(line) = minisign_key_line(text) else {
+            return false;
+        };
+        if self.remembered.as_deref() == Some(line) {
+            return false;
+        }
+        self.remembered = Some(line.to_owned());
+        true
+    }
+
+    /// The remembered key, as its text, for a check the owner chose it
+    /// for; the check's verdict will say so.
+    pub fn use_remembered_key(
+        &mut self,
+        signature: &Place,
+    ) -> Option<diroxide_ops::crypt::MinisignKey> {
+        let line = self.remembered.clone()?;
+        self.with_remembered = Some(signature.clone());
+        Some(diroxide_ops::crypt::MinisignKey::Text(line))
+    }
+
+    /// Whether the check of `signature` used the remembered key; asked
+    /// once, by its verdict.
+    pub fn checked_with_remembered(&mut self, signature: &Place) -> bool {
+        if self.with_remembered.as_ref() == Some(signature) {
+            self.with_remembered = None;
+            return true;
+        }
+        false
+    }
+
+    /// Forgets the remembered key; `true` when one was.
+    pub fn forget_minisign_key(&mut self) -> bool {
+        self.with_remembered = None;
+        self.remembered.take().is_some()
+    }
+}
+
+/// A minisign public key's line in its text: the last non-empty line that
+/// is not the "untrusted comment:" line.
+fn minisign_key_line(text: &str) -> Option<&str> {
+    text.lines()
+        .map(str::trim)
+        .rfind(|l| !l.is_empty() && !l.starts_with("untrusted comment:"))
+}
+
+/// The most a public key file may hold, as the check reads it.
+const KEY_FILE_MAX: u64 = 64 * 1024;
+
+/// A typed minisign key read once: a key file's path becomes the file's
+/// text, so the key checked is the key kept, and a file changed later
+/// changes nothing. A file that cannot be read stays a path, which the
+/// check then says it cannot read.
+pub fn minisign_key_read_once(
+    key: diroxide_ops::crypt::MinisignKey,
+) -> diroxide_ops::crypt::MinisignKey {
+    use diroxide_ops::crypt::MinisignKey;
+    use std::io::Read as _;
+    let MinisignKey::File(path) = &key else {
+        return key;
+    };
+    let Ok(file) = std::fs::File::open(path) else {
+        return key;
+    };
+    let mut text = String::new();
+    match file.take(KEY_FILE_MAX + 1).read_to_string(&mut text) {
+        Ok(read) if read as u64 <= KEY_FILE_MAX => MinisignKey::Text(text),
+        _ => key,
+    }
+}
+
+/// The rows offered before the key's field when a key is remembered: its
+/// id and its words, the remembered key first.
+pub const MINISIGN_KEY_ROWS: [(&str, &str); 3] = [
+    ("remembered", "Remembered key: use it"),
+    ("another", "Another key"),
+    ("forget", "Forget the remembered key"),
+];
+
+/// The title of those rows (29 cells).
+pub const MINISIGN_CHOICE_TITLE: &str = "Check with which minisign key";
+
+/// Said once, when a good check's key becomes the remembered one.
+pub const KEY_REMEMBERED: &str = "Key remembered for this session.";
+
+/// Said with the verdict of a check made with the remembered key.
+pub const CHECKED_WITH_REMEMBERED: &str = "Checked with the remembered key.";
+
+/// Said on Forget the remembered key, before the key's field.
+pub const KEY_FORGOTTEN: &str = "Remembered key forgotten.";
 
 /// The field for Encrypt with gpg: the recipients, or empty for a
 /// passphrase (40 cells).
@@ -291,6 +481,133 @@ mod tests {
             minisign_key_of("minisign.pub", Some(folder)),
             MinisignKey::File(folder.join("minisign.pub"))
         );
+    }
+
+    /// A public key made up for the tests: never a key of the owner's.
+    const TEST_KEY: &str = "RWTestKeyMadeUpForDiroxideTests0123456789AbCdEfGhIjKlMn";
+
+    /// Whether `text` holds any six characters in a row of the key.
+    fn holds_key(text: &str) -> bool {
+        let key: Vec<char> = TEST_KEY.chars().collect();
+        key.windows(6)
+            .any(|w| text.contains(&w.iter().collect::<String>()))
+    }
+
+    #[test]
+    fn the_remembered_key_words_say_their_meaning_first() {
+        let counts = [
+            (MINISIGN_KEY_ROWS[0].1, 22),
+            (MINISIGN_KEY_ROWS[1].1, 11),
+            (MINISIGN_KEY_ROWS[2].1, 25),
+            (MINISIGN_CHOICE_TITLE, 29),
+            (KEY_REMEMBERED, 32),
+            (CHECKED_WITH_REMEMBERED, 32),
+            (KEY_FORGOTTEN, 25),
+        ];
+        for (line, cells) in counts {
+            assert_eq!(line.chars().count(), cells, "{line}");
+            assert!(line.chars().next().unwrap().is_alphabetic(), "{line}");
+        }
+        assert_eq!(MINISIGN_KEY_ROWS[0].1, "Remembered key: use it");
+        assert_eq!(MINISIGN_KEY_ROWS[1].1, "Another key");
+        assert_eq!(MINISIGN_KEY_ROWS[2].1, "Forget the remembered key");
+        assert_eq!(KEY_REMEMBERED, "Key remembered for this session.");
+        assert_eq!(CHECKED_WITH_REMEMBERED, "Checked with the remembered key.");
+    }
+
+    /// Safety rule 4: the state's debug text holds no part of the key, a
+    /// path is never remembered, and Forget drops it.
+    #[test]
+    fn a_remembered_key_is_its_text_never_a_path_and_never_printed() {
+        use diroxide_ops::crypt::MinisignKey;
+        let mut state = CryptState::default();
+        assert!(!state.has_remembered_key());
+        let path = std::path::PathBuf::from("keys").join("minisign.pub");
+        assert!(!state.remember_minisign_key(&MinisignKey::File(path)));
+        assert!(!state.has_remembered_key());
+        // A minisign.pub's two lines: the key line is kept.
+        let text = format!("untrusted comment: minisign public key\n{TEST_KEY}\n");
+        assert!(state.remember_minisign_key(&MinisignKey::Text(text)));
+        // The same key again is not said again.
+        assert!(!state.remember_minisign_key(&MinisignKey::Text(TEST_KEY.to_owned())));
+        let shown = format!("{state:?}");
+        assert!(!holds_key(&shown), "{shown}");
+        assert!(shown.contains("hidden"), "{shown}");
+        let signature = Place::parse(&local("report.pdf.minisig")).unwrap();
+        assert_eq!(
+            state.use_remembered_key(&signature),
+            Some(MinisignKey::Text(TEST_KEY.to_owned()))
+        );
+        assert!(!holds_key(&format!("{state:?}")));
+        assert!(state.checked_with_remembered(&signature));
+        assert!(!state.checked_with_remembered(&signature), "asked once");
+        assert!(state.forget_minisign_key());
+        assert!(!state.has_remembered_key());
+        assert!(!state.forget_minisign_key());
+    }
+
+    /// Safety rule 4: the asks and notes that carry the key print none of
+    /// it. (`SignatureCheck` is ops', whose own `Debug` prints the key: a
+    /// contract request; no line of this crate formats it alone.)
+    #[test]
+    fn the_verify_ask_and_its_note_print_no_key_and_no_key_path() {
+        use diroxide_ops::crypt::MinisignKey;
+        let signature = Place::parse(&local("report.pdf.minisig")).unwrap();
+        let file = Place::parse(&local("report.pdf")).unwrap();
+        let key_path = std::path::PathBuf::from("secretfolder").join("owner-key.pub");
+        for key in [
+            MinisignKey::Text(TEST_KEY.to_owned()),
+            MinisignKey::File(key_path),
+        ] {
+            let check =
+                SignatureCheck::detached(signature.clone(), file.clone()).with_minisign_key(key);
+            let ask = CryptAsk::Verify {
+                file: file.clone(),
+                check: Box::new(check.clone()),
+            };
+            let note = CryptNote::Verified {
+                file: file.clone(),
+                check: Box::new(check),
+                verdict: Box::new(SignatureVerdict::Bad { key: None }),
+            };
+            let request = crate::request::Request::Crypt(Box::new(ask.clone()));
+            for shown in [
+                format!("{ask:?}"),
+                format!("{note:?}"),
+                format!("{request:?}"),
+            ] {
+                assert!(!holds_key(&shown), "{shown}");
+                assert!(!shown.contains("owner-key"), "{shown}");
+                assert!(!shown.contains("secretfolder"), "{shown}");
+                assert!(shown.contains("set, hidden"), "{shown}");
+                assert!(shown.contains("report.pdf.minisig"), "{shown}");
+            }
+        }
+    }
+
+    /// A key file is read once, into its text; one that cannot be read
+    /// stays a path, which the check says it cannot read.
+    #[test]
+    fn a_key_file_is_read_once_into_its_text() {
+        use diroxide_ops::crypt::MinisignKey;
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("test.pub");
+        std::fs::write(&path, format!("untrusted comment: test\n{TEST_KEY}\n")).unwrap();
+        let read = minisign_key_read_once(MinisignKey::File(path.clone()));
+        let MinisignKey::Text(text) = &read else {
+            panic!("the key file was not read");
+        };
+        assert!(text.contains(TEST_KEY));
+        // Changed afterward: the key read stays the one checked.
+        std::fs::write(&path, "another").unwrap();
+        assert!(matches!(&read, MinisignKey::Text(t) if t.contains(TEST_KEY)));
+        let missing = folder.path().join("missing.pub");
+        assert_eq!(
+            minisign_key_read_once(MinisignKey::File(missing.clone())),
+            MinisignKey::File(missing)
+        );
+        let pasted = MinisignKey::Text(TEST_KEY.to_owned());
+        assert_eq!(minisign_key_read_once(pasted.clone()), pasted);
     }
 
     #[test]

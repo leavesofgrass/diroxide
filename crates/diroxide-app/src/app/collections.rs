@@ -28,7 +28,7 @@ use std::sync::Arc;
 use diroxide_core::format::{count, grouped};
 use diroxide_core::names::{display_name, spell_out};
 use diroxide_core::{Command, CommandId, ListModel, ListRow, Message, Place, Side};
-use diroxide_search::{FlatOptions, SearchHit};
+use diroxide_search::{FlatOptions, Freshness, SearchHit};
 
 use super::searching::{ListKind, ListOpen};
 use super::{App, Effect, Purpose};
@@ -160,6 +160,36 @@ fn said_name(name: &str) -> String {
     display_name(name).into_owned()
 }
 
+/// The count line said when a collection's last batch is in, its name
+/// first: "Trip photos, collection, 2 items, 1 missing."; or, stopped,
+/// "Trip photos: stopped, 50 of 120 items checked." (alpha 6, lane FA).
+pub(super) fn items_checked_line(
+    name: &str,
+    checked: u64,
+    items: u64,
+    gone: u64,
+    unknown: u64,
+    stopped: bool,
+) -> String {
+    let shown = said_name(name);
+    if stopped {
+        return format!(
+            "{shown}: stopped, {} of {} checked.",
+            grouped(checked),
+            items_words(items)
+        );
+    }
+    let mut line = format!("{shown}, collection, {}", items_words(items));
+    if gone > 0 {
+        line.push_str(&format!(", {} missing", grouped(gone)));
+    }
+    if unknown > 0 {
+        line.push_str(&format!(", {} not checked", grouped(unknown)));
+    }
+    line.push('.');
+    line
+}
+
 impl App {
     /// The commands of the flat view, collections and recent files;
     /// `None` for any other. Files opened with Enter and F4 are kept in
@@ -234,6 +264,7 @@ impl App {
                 ListPurpose::Open => "No collections yet. Save as collection makes one.",
                 ListPurpose::Rename => "No collection to rename.",
                 ListPurpose::Remove => "No collection to remove.",
+                ListPurpose::Duplicates => "No collection to search.",
             };
             effects.push(self.say(Message::status(line)));
         } else {
@@ -250,6 +281,10 @@ impl App {
                 ListPurpose::Remove => (
                     "Remove which collection".to_owned(),
                     "Enter asks first; its file goes to the trash. Escape closes.",
+                ),
+                ListPurpose::Duplicates => (
+                    crate::dups_ui::WHICH_COLLECTION.to_owned(),
+                    "Enter finds duplicates among its items; items that are gone are counted, not searched. Escape searches nothing.",
                 ),
             };
             let mut list_rows: Vec<ListRow> = rows
@@ -305,6 +340,9 @@ impl App {
             (ListPurpose::Remove, name) => self.lists_ask(ListsAsk::FileOf {
                 name: name.to_owned(),
             }),
+            (ListPurpose::Duplicates, name) => {
+                effects.extend(self.dups_collection_chosen(side, name));
+            }
         }
         effects
     }
@@ -345,6 +383,33 @@ impl App {
         {
             list.set_empty_text("This collection is empty");
         }
+        effects
+    }
+
+    /// A collection opens at once, its rows arriving as its items are
+    /// checked in batches; the count line is said when the last batch is
+    /// in (alpha 6, lane FA).
+    fn collection_opening(&mut self, side: Side, name: String, places: Vec<Place>) -> Vec<Effect> {
+        let shown = said_name(&name);
+        let items = places.len() as u64;
+        let open = ListOpen {
+            kind: ListKind::Collection(name.clone()),
+            side,
+            title: format!("{shown}, collection"),
+            root: None,
+            hits: Vec::new(),
+            gone: Vec::new(),
+            notes: Vec::new(),
+            start: format!("{shown}, checking {}", items_words(items)),
+            streaming: true,
+        };
+        let (effects, list) = self.open_list(open);
+        if items == 0
+            && let Some((_, Dialog::Choose { list, .. })) = self.dialogs.last_mut()
+        {
+            list.set_empty_text("This collection is empty");
+        }
+        self.lists_ask(ListsAsk::CheckItems { list, name, places });
         effects
     }
 
@@ -591,6 +656,29 @@ impl App {
                 gone,
                 unknown,
             } => self.collection_read(side, name, hits, gone, unknown),
+            ListsNote::CollectionItems { side, name, places } => {
+                self.collection_opening(side, name, places)
+            }
+            ListsNote::ItemsChecked { list, hits, gone } => {
+                // The gone are marked before their rows arrive, so each
+                // row says "missing" as it shows.
+                for place in gone {
+                    let _ = self.stale_checked(list, place.to_string(), Freshness::Gone);
+                }
+                self.search_found(list, hits)
+            }
+            ListsNote::ItemsDone {
+                list,
+                name,
+                checked,
+                items,
+                gone,
+                unknown,
+                stopped,
+            } => {
+                let line = items_checked_line(&name, checked, items, gone, unknown, stopped);
+                self.finish_list(list, Message::done(line))
+            }
             ListsNote::Live { saved } => {
                 let name = said_name(&saved.name);
                 match saved.to_query(&self.filter_options()) {

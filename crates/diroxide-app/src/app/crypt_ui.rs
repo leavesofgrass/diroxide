@@ -350,16 +350,70 @@ impl App {
             minisign_key: None,
         };
         if check.is_minisign() {
-            let field = EntryField::new(crypt::MINISIGN_KEY_LABEL, CompletionSource::Paths);
-            return self.open_organize(
-                Dialog::edit(field),
-                Wants::Crypt(CryptWants::MinisignKey {
-                    file,
-                    check: Box::new(check),
-                }),
-            );
+            if self.crypt.has_remembered_key() {
+                return self.minisign_key_choice(file, check);
+            }
+            return self.minisign_key_field(file, check);
         }
         self.request_verify(file, check)
+    }
+
+    /// The field for a minisign public key, empty: a file or pasted.
+    fn minisign_key_field(&mut self, file: Place, check: SignatureCheck) -> Vec<Effect> {
+        let field = EntryField::new(crypt::MINISIGN_KEY_LABEL, CompletionSource::Paths);
+        self.open_organize(
+            Dialog::edit(field),
+            Wants::Crypt(CryptWants::MinisignKey {
+                file,
+                check: Box::new(check),
+            }),
+        )
+    }
+
+    /// With a key remembered this session (alpha 6, lane VF): three rows
+    /// before the field, the remembered key first, chosen each time. The
+    /// rows never say the key or where it came from.
+    fn minisign_key_choice(&mut self, file: Place, check: SignatureCheck) -> Vec<Effect> {
+        let rows = crypt::MINISIGN_KEY_ROWS
+            .iter()
+            .map(|(id, words)| diroxide_core::ListRow::new(*id, *words))
+            .collect();
+        let list = diroxide_core::ListModel::new(crypt::MINISIGN_CHOICE_TITLE).with_rows(rows);
+        self.open_organize(
+            Dialog::Choose {
+                list,
+                on_enter: Command::new(ids::ACCEPT),
+            },
+            Wants::Crypt(CryptWants::MinisignKey {
+                file,
+                check: Box::new(check),
+            }),
+        )
+    }
+
+    /// Enter on a row of the remembered key's choice.
+    fn minisign_key_chosen(
+        &mut self,
+        row: &str,
+        file: Place,
+        check: Box<SignatureCheck>,
+    ) -> Vec<Effect> {
+        let mut effects = self.close_top();
+        match row {
+            "remembered" => match self.crypt.use_remembered_key(&check.signature) {
+                Some(key) => {
+                    effects.extend(self.request_verify(file, check.with_minisign_key(key)))
+                }
+                None => effects.extend(self.minisign_key_field(file, *check)),
+            },
+            "forget" => {
+                self.crypt.forget_minisign_key();
+                effects.push(self.say(Message::info(crypt::KEY_FORGOTTEN)));
+                effects.extend(self.minisign_key_field(file, *check));
+            }
+            _ => effects.extend(self.minisign_key_field(file, *check)),
+        }
+        effects
     }
 
     /// Asks the runtime to check a signature.
@@ -390,13 +444,22 @@ impl App {
         if signs_list && let Some(list) = check.data.as_ref().and_then(|d| d.name()) {
             lines.push(crypt::list_signature(list));
         }
+        let notes = self.minisign_key_notes(check, verdict);
         let message = if verdict.is_good() {
             Message::done(first.clone())
         } else {
             Message::warning(first.clone())
         };
         if lines.is_empty() || !self.dialogs.is_empty() {
-            return vec![self.say(message)];
+            let mut effects = vec![self.say(message)];
+            for note in notes {
+                effects.push(self.say(Message::info(note)));
+            }
+            return effects;
+        }
+        // The key's words come first after the verdict's line.
+        for (at, note) in notes.into_iter().enumerate() {
+            lines.insert(at, note);
         }
         let mut effects = vec![Effect::Redraw(Redraw::All)];
         effects.extend(self.open_dialog(
@@ -407,6 +470,30 @@ impl App {
             Purpose::Read,
         ));
         effects
+    }
+
+    /// What a minisign verdict says of its key (alpha 6, lane VF):
+    /// "Checked with the remembered key." when the owner chose it; "Key
+    /// remembered for this session." once, when a good check's key, read
+    /// once as its text, becomes the remembered one. A path is never kept.
+    fn minisign_key_notes(
+        &mut self,
+        check: &SignatureCheck,
+        verdict: &SignatureVerdict,
+    ) -> Vec<String> {
+        if !check.is_minisign() {
+            return Vec::new();
+        }
+        let mut notes = Vec::new();
+        if self.crypt.checked_with_remembered(&check.signature) {
+            notes.push(crypt::CHECKED_WITH_REMEMBERED.to_owned());
+        } else if verdict.is_good()
+            && let Some(key) = &check.minisign_key
+            && self.crypt.remember_minisign_key(key)
+        {
+            notes.push(crypt::KEY_REMEMBERED.to_owned());
+        }
+        notes
     }
 
     /// An age command: the plugin's, run as any plugin command is (its
@@ -515,6 +602,13 @@ impl App {
                 effects
             }
             CryptWants::MinisignKey { file, check } => {
+                // The remembered key's choice is a list: its row decides.
+                if matches!(self.dialogs.last(), Some((_, Dialog::Choose { .. }))) {
+                    let Some(row) = self.top_row_id() else {
+                        return Vec::new();
+                    };
+                    return self.minisign_key_chosen(&row, file, check);
+                }
                 let mut effects = self.close_top();
                 if text.trim().is_empty() {
                     effects.push(self.say(Message::info("No key given; nothing was checked.")));
@@ -590,6 +684,7 @@ fn start_line(summary: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::AppEvent;
 
     #[test]
     fn the_start_line_puts_the_verb_first_in_a_braille_line() {
@@ -597,5 +692,203 @@ mod tests {
         assert_eq!(line, "Encrypt started: 3 files for 1 recipient");
         assert!(line.chars().count() <= 40);
         assert_eq!(start_line("Decrypt 1 file"), "Decrypt started: 1 file");
+    }
+
+    /// A public key made up for the test, in a key file of the test's own
+    /// folder: never a key of the owner's. minisign is never run: the
+    /// verdict is the test's.
+    const TEST_KEY: &str = "RWTestKeyMadeUpForDiroxideTests0123456789AbCdEfGhIjKlMn";
+
+    fn holds_key(text: &str) -> bool {
+        let key: Vec<char> = TEST_KEY.chars().collect();
+        key.windows(6)
+            .any(|w| text.contains(&w.iter().collect::<String>()))
+    }
+
+    /// An app on a folder of the test's own with `report.pdf`, its
+    /// `report.pdf.minisig` and a key file `test.pub`, `report.pdf`
+    /// focused.
+    fn signed_folder(folder: &std::path::Path) -> App {
+        for (name, text) in [
+            ("report.pdf", "a report".to_owned()),
+            ("report.pdf.minisig", "a signature".to_owned()),
+            ("test.pub", format!("untrusted comment: test\n{TEST_KEY}\n")),
+        ] {
+            std::fs::write(folder.join(name), text).unwrap();
+        }
+        let here = Place::parse(&folder.to_string_lossy()).unwrap();
+        let mut options = crate::app::AppOptions::new(here.clone(), here);
+        options.settings.dialog_settle_ms = 0;
+        let mut app = App::new(options);
+        let mut runtime = crate::runtime::Runtime::with_local();
+        let start = app.start();
+        runtime.run_until_idle(&mut app, start);
+        assert!(app.focus_name(Side::Left, "report.pdf"));
+        app
+    }
+
+    fn top_wants(app: &App) -> CryptWants {
+        match app.opens.last().map(|o| &o.purpose) {
+            Some(Purpose::Organize(wants)) => match &**wants {
+                Wants::Crypt(wants) => wants.clone(),
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn rows_of(app: &App) -> Vec<String> {
+        match app.dialogs.last() {
+            Some((_, Dialog::Choose { list, .. })) => {
+                list.rows().iter().map(|r| r.label.clone()).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The check the app asked for, as the runtime would read it: a key
+    /// file read once into its text.
+    fn asked_check(app: &mut App) -> (Place, Box<SignatureCheck>) {
+        let asked = app.take_requests().into_iter().find_map(|r| match r {
+            Request::Crypt(ask) => match *ask {
+                CryptAsk::Verify { file, check } => Some((file, check)),
+                _ => None,
+            },
+            _ => None,
+        });
+        let (file, mut check) = asked.expect("a check was asked");
+        if let Some(key) = check.minisign_key.take() {
+            check.minisign_key = Some(crypt::minisign_key_read_once(key));
+        }
+        (file, check)
+    }
+
+    fn good() -> Box<SignatureVerdict> {
+        Box::new(SignatureVerdict::Good {
+            signer: diroxide_ops::crypt::Signer::Minisign,
+            key: "ABCD".to_owned(),
+            name: None,
+            certified: true,
+        })
+    }
+
+    fn read_lines(app: &App) -> Vec<String> {
+        match app.dialogs.last() {
+            Some((_, Dialog::Read { lines, .. })) => lines.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn shown(effects: &[Effect]) -> String {
+        format!("{effects:?}")
+    }
+
+    /// Safety rules 4 and 5: a typed key file is read once; after a good
+    /// check its text is remembered and that is said once; the next check
+    /// offers it first, chosen by a row, and its verdict says so; Forget
+    /// drops it. No effect of the flow holds the key or its path.
+    #[test]
+    fn the_minisign_key_is_remembered_after_a_good_check_and_chosen_each_time() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = signed_folder(folder.path());
+        // Nothing remembered: the field, empty.
+        let effects = app.dispatch(&Command::new(ids::VERIFY_SIGNATURE));
+        assert!(!holds_key(&shown(&effects)));
+        assert!(matches!(top_wants(&app), CryptWants::MinisignKey { .. }));
+        assert!(rows_of(&app).is_empty(), "the field, not the rows");
+        let effects = app.crypt_accept(top_wants(&app), "test.pub");
+        assert!(!holds_key(&shown(&effects)));
+        assert!(!shown(&effects).contains("test.pub"), "{effects:?}");
+        let (file, check) = asked_check(&mut app);
+        assert!(matches!(
+            &check.minisign_key,
+            Some(diroxide_ops::crypt::MinisignKey::Text(_))
+        ));
+        let effects = app.handle(AppEvent::Crypt(Box::new(CryptNote::Verified {
+            file,
+            check,
+            verdict: good(),
+        })));
+        assert!(!holds_key(&shown(&effects)));
+        assert_eq!(read_lines(&app)[0], crypt::KEY_REMEMBERED);
+        assert!(app.crypt.has_remembered_key());
+        assert!(!holds_key(&format!("{:?}", app.crypt)));
+        let _ = app.close_all();
+
+        // Remembered: three rows before the field, the remembered first.
+        let effects = app.dispatch(&Command::new(ids::VERIFY_SIGNATURE));
+        assert!(!holds_key(&shown(&effects)));
+        assert_eq!(
+            rows_of(&app),
+            [
+                "Remembered key: use it",
+                "Another key",
+                "Forget the remembered key"
+            ]
+        );
+        assert_eq!(app.top_row_id().as_deref(), Some("remembered"));
+        let effects = app.crypt_accept(top_wants(&app), "");
+        assert!(!holds_key(&shown(&effects)));
+        let (file, check) = asked_check(&mut app);
+        assert_eq!(
+            check.minisign_key,
+            Some(diroxide_ops::crypt::MinisignKey::Text(TEST_KEY.to_owned()))
+        );
+        let _ = app.handle(AppEvent::Crypt(Box::new(CryptNote::Verified {
+            file,
+            check,
+            verdict: good(),
+        })));
+        let lines = read_lines(&app);
+        assert_eq!(lines[0], crypt::CHECKED_WITH_REMEMBERED);
+        assert!(
+            !lines.iter().any(|l| l == crypt::KEY_REMEMBERED),
+            "{lines:?}"
+        );
+        let _ = app.close_all();
+
+        // Another key: the field, empty; nothing checked yet.
+        let _ = app.dispatch(&Command::new(ids::VERIFY_SIGNATURE));
+        if let Some((_, Dialog::Choose { list, .. })) = app.dialogs.last_mut() {
+            assert!(list.focus_id("another"));
+        }
+        let _ = app.crypt_accept(top_wants(&app), "");
+        assert!(rows_of(&app).is_empty());
+        assert!(matches!(top_wants(&app), CryptWants::MinisignKey { .. }));
+        assert!(app.take_requests().is_empty(), "nothing checked yet");
+        let _ = app.close_all();
+
+        // Forget: said, gone, and the field follows.
+        let _ = app.dispatch(&Command::new(ids::VERIFY_SIGNATURE));
+        if let Some((_, Dialog::Choose { list, .. })) = app.dialogs.last_mut() {
+            assert!(list.focus_id("forget"));
+        }
+        let effects = app.crypt_accept(top_wants(&app), "");
+        assert!(
+            shown(&effects).contains(crypt::KEY_FORGOTTEN),
+            "{effects:?}"
+        );
+        assert!(!app.crypt.has_remembered_key());
+        assert!(rows_of(&app).is_empty());
+    }
+
+    /// A key is never remembered after a check that was not good.
+    #[test]
+    fn a_key_is_not_remembered_after_a_bad_check() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = signed_folder(folder.path());
+        let _ = app.dispatch(&Command::new(ids::VERIFY_SIGNATURE));
+        let _ = app.crypt_accept(top_wants(&app), TEST_KEY);
+        let (file, check) = asked_check(&mut app);
+        let effects = app.handle(AppEvent::Crypt(Box::new(CryptNote::Verified {
+            file,
+            check,
+            verdict: Box::new(SignatureVerdict::Bad { key: None }),
+        })));
+        assert!(
+            !shown(&effects).contains(crypt::KEY_REMEMBERED),
+            "{effects:?}"
+        );
+        assert!(!app.crypt.has_remembered_key());
     }
 }

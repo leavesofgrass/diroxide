@@ -131,6 +131,34 @@ impl SearchHit {
         text
     }
 
+    /// Where a flat view's row is, below the flat view's folder and
+    /// without that folder's own name (alpha 6, lane FA): "in b/deep" for
+    /// `work\b\deep\readme.txt` in a flat view of `work`, and nothing for
+    /// a file directly in it. With no start known, or a hit outside it,
+    /// the words are [`SearchHit::folder_words`]'s.
+    pub fn flat_folder_words(&self, root: Option<&Place>) -> String {
+        let Some(parent) = self.place.parent() else {
+            return String::new();
+        };
+        let Some(start) = root.filter(|root| parent.is_within(root)) else {
+            return self.folder_words(root);
+        };
+        let mut names = Vec::new();
+        let mut current = Some(parent);
+        while let Some(place) = current {
+            if place == *start {
+                break;
+            }
+            names.push(display_name(place.name().unwrap_or_default()).into_owned());
+            current = place.parent();
+        }
+        if names.is_empty() {
+            return String::new();
+        }
+        names.reverse();
+        format!("in {}", names.join("/"))
+    }
+
     /// The row's details after the name, in the order said.
     pub fn details(&self, root: Option<&Place>) -> Vec<String> {
         let mut details = Vec::new();
@@ -258,6 +286,38 @@ mod tests {
         let drive = place(r"D:\");
         let top = SearchHit::new(place(r"D:\a\b.txt"), Entry::new("b.txt", EntryKind::File));
         assert_eq!(top.folder_words(Some(&drive)), r"in D:\a");
+    }
+
+    #[test]
+    fn a_flat_views_words_drop_its_own_folders_name() {
+        let root = place(r"D:\work");
+        let deep = SearchHit::new(
+            place(r"D:\work\b\deep\readme.txt"),
+            Entry::new("readme.txt", EntryKind::File),
+        );
+        let words = deep.flat_folder_words(Some(&root));
+        assert_eq!(words, "in b/deep");
+        let row = format!("readme.txt, {words}");
+        assert_eq!(row, "readme.txt, in b/deep");
+        assert_eq!(row.chars().count(), 21);
+        // A file directly in the flat view's folder: its name alone.
+        let top = SearchHit::new(
+            place(r"D:\work\readme.txt"),
+            Entry::new("readme.txt", EntryKind::File),
+        );
+        assert_eq!(top.flat_folder_words(Some(&root)), "");
+        assert_eq!("readme.txt".chars().count(), 10);
+        // Every other list keeps its words, the start's name first.
+        assert_eq!(deep.folder_words(Some(&root)), "in work/b/deep");
+        assert_eq!(top.folder_words(Some(&root)), "in work");
+        // No start, or outside it: the whole folder, as before.
+        assert_eq!(deep.flat_folder_words(None), r"in D:\work\b\deep");
+        let other = place(r"D:\other");
+        assert_eq!(deep.flat_folder_words(Some(&other)), r"in D:\work\b\deep");
+        // A drive as the start: the folders below it.
+        let drive = place(r"D:\");
+        let near = SearchHit::new(place(r"D:\a\b.txt"), Entry::new("b.txt", EntryKind::File));
+        assert_eq!(near.flat_folder_words(Some(&drive)), "in a");
     }
 
     #[test]
