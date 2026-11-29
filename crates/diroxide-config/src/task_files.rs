@@ -26,7 +26,7 @@
 
 use std::fs;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use toml_edit::DocumentMut;
 
@@ -295,6 +295,18 @@ fn changes_between(
     }
 }
 
+/// A task saved by [`save_task`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SavedTask {
+    /// The task's file.
+    pub path: PathBuf,
+    /// A line to say beside the save, meaning first: today only
+    /// "Replaced an unfinished save of task NAME.", when an earlier save
+    /// of a new task under this name ended before it was whole.
+    pub note: Option<String>,
+}
+
 /// Saves a task to `tasks/NAME.toml`, `NAME` the task's name, and gives
 /// the file's path (alpha 6, ruling R3). Every refusal is a sentence that
 /// names the task first, and nothing is written:
@@ -308,13 +320,18 @@ fn changes_between(
 ///   photos-to-nas changed on disk; nothing was saved.").
 ///
 /// A new file holds only the keys that differ from a task's defaults,
-/// with `name` and `kind` always. An edit changes only the values that
-/// changed, so the owner's comments, blank lines and order survive.
+/// with `name` and `kind` always, and is written whole under a temporary
+/// name beside it before it is put in place, so a save cut off partway
+/// (the program's end, a full disk) never leaves a half-written task that
+/// blocks the name. An unfinished file such a save left is replaced, and
+/// [`SavedTask::note`] says so. An edit changes only the values that
+/// changed, so the owner's comments, blank lines and order survive, and
+/// is written atomically.
 pub fn save_task(
     paths: &Paths,
     task: &TaskConfig,
     was: Option<&TaskConfig>,
-) -> Result<PathBuf, String> {
+) -> Result<SavedTask, String> {
     let stem = task.name.trim();
     if !is_plain(stem) {
         return Err(format!(
@@ -344,23 +361,19 @@ pub fn save_task(
             for (key, value) in &changes {
                 set_in_document(&mut document, key, value.as_ref());
             }
-            if let Some(folder) = path.parent() {
-                fs::create_dir_all(folder)
-                    .map_err(|error| format!("Task {stem} not saved: {error}."))?;
-            }
-            let mut out = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
-                .map_err(|error| match error.kind() {
-                    io::ErrorKind::AlreadyExists => {
-                        format!("Task {stem} exists already; nothing was saved.")
-                    }
-                    _ => format!("Task {stem} not saved: {error}."),
-                })?;
-            out.write_all(document.to_string().as_bytes())
-                .and_then(|()| out.sync_all())
-                .map_err(|error| format!("Task {stem} not saved: {error}."))?;
+            let leftover = put_new(&path, &document.to_string(), &mut |file, bytes| {
+                file.write_all(bytes)
+            })
+            .map_err(|error| match error.kind() {
+                io::ErrorKind::AlreadyExists => {
+                    format!("Task {stem} exists already; nothing was saved.")
+                }
+                _ => format!("Task {stem} not saved: {error}."),
+            })?;
+            return Ok(SavedTask {
+                path,
+                note: leftover.then(|| format!("Replaced an unfinished save of task {stem}.")),
+            });
         }
         Some(was) => {
             let changed = || format!("Task {stem} changed on disk; nothing was saved.");
@@ -376,7 +389,7 @@ pub fn save_task(
             let mut changes = Vec::new();
             changes_between(&table_of(was, stem)?, &after, "", &mut changes);
             if changes.is_empty() {
-                return Ok(path);
+                return Ok(SavedTask { path, note: None });
             }
             for (key, value) in &changes {
                 set_in_document(&mut document, key, value.as_ref());
@@ -385,7 +398,64 @@ pub fn save_task(
                 .map_err(|error| format!("Task {stem} not saved: {error}."))?;
         }
     }
-    Ok(path)
+    Ok(SavedTask { path, note: None })
+}
+
+/// The temporary name a new task file is written under before it is put
+/// in place: `NAME.toml.new` beside it, the name the settings store's
+/// atomic writer uses, which the task loader never reads.
+fn unfinished_name(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".new");
+    PathBuf::from(name)
+}
+
+/// Puts a new file at `path` whole or not at all, never over a file that
+/// is there: the text goes to the unfinished name beside it through
+/// `write`, is flushed to the disk, and is then hard-linked to `path`,
+/// which fails when `path` exists; the unfinished name is then removed. A
+/// volume with no hard links gets an existence check and a rename instead.
+///
+/// Returns whether an unfinished file of an earlier save that ended early
+/// was found there and replaced. A write that fails removes its own
+/// unfinished file; one cut off by the program's end leaves it, and the
+/// next save replaces it. `write` is the file's write, a parameter so a
+/// test can cut it off after a counted number of bytes.
+fn put_new(
+    path: &Path,
+    text: &str,
+    write: &mut dyn FnMut(&mut fs::File, &[u8]) -> io::Result<()>,
+) -> io::Result<bool> {
+    if let Some(folder) = path.parent()
+        && !folder.as_os_str().is_empty()
+    {
+        fs::create_dir_all(folder)?;
+    }
+    if fs::symlink_metadata(path).is_ok() {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    let unfinished = unfinished_name(path);
+    let leftover = fs::symlink_metadata(&unfinished).is_ok_and(|meta| meta.is_file());
+    let written = fs::File::create(&unfinished).and_then(|mut file| {
+        write(&mut file, text.as_bytes())?;
+        file.sync_all()
+    });
+    let placed = written.and_then(|()| match fs::hard_link(&unfinished, path) {
+        Ok(()) => {
+            // The task is in place; a second name left here is replaced
+            // by the next save under it.
+            let _ = fs::remove_file(&unfinished);
+            Ok(())
+        }
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(error),
+        Err(_) if fs::symlink_metadata(path).is_ok() => Err(io::ErrorKind::AlreadyExists.into()),
+        Err(_) => fs::rename(&unfinished, path),
+    });
+    if placed.is_err() {
+        // Only this save's own unfinished file, never the task's.
+        let _ = fs::remove_file(&unfinished);
+    }
+    placed.map(|()| leftover)
 }
 
 #[cfg(test)]
@@ -595,8 +665,11 @@ mod tests {
         let photos = read_task(PHOTOS, "photos-to-nas").unwrap();
 
         // A new task round-trips, the defaults left out.
-        let path = save_task(&paths, &photos, None).unwrap();
+        let saved = save_task(&paths, &photos, None).unwrap();
+        assert_eq!(saved.note, None);
+        let path = saved.path;
         assert_eq!(path, task_path(&paths, "photos-to-nas"));
+        assert!(!unfinished_name(&path).exists(), "no temporary left");
         let text = fs::read_to_string(&path).unwrap();
         assert!(
             text.starts_with("name = \"photos-to-nas\"\nkind = \"synchronize\"\n"),
@@ -640,5 +713,77 @@ mod tests {
                 .unwrap_err()
                 .starts_with("Task Photos to nas not saved: a task's name may hold only")
         );
+    }
+
+    /// A new task's text, as the writer makes it.
+    fn new_text(task: &TaskConfig) -> String {
+        let dir = scratch();
+        let paths = Paths::new(dir.path().join("config"), dir.path().join("state"));
+        fs::read_to_string(save_task(&paths, task, None).unwrap().path).unwrap()
+    }
+
+    /// A save cut off after every count of bytes, by a failed write (a
+    /// full disk): nothing is at the task's name, nothing is left beside
+    /// it, the folder loads with no problem, and the next save of the name
+    /// is whole and says nothing.
+    #[test]
+    fn a_write_cut_off_partway_leaves_no_task_and_no_leftover() {
+        let photos = read_task(PHOTOS, "photos-to-nas").unwrap();
+        let text = new_text(&photos);
+        let mut cuts = 0;
+        for cut in 0..=text.len() {
+            let dir = scratch();
+            let paths = Paths::new(dir.path().join("config"), dir.path().join("state"));
+            let path = task_path(&paths, "photos-to-nas");
+            let failed = put_new(&path, &text, &mut |file, bytes| {
+                file.write_all(&bytes[..cut.min(bytes.len())])?;
+                Err(io::Error::other("the disk is full"))
+            });
+            assert_eq!(failed.unwrap_err().to_string(), "the disk is full");
+            assert!(!path.exists(), "cut at {cut}: no task");
+            assert!(
+                !unfinished_name(&path).exists(),
+                "cut at {cut}: no leftover"
+            );
+            let loaded = load_tasks(&paths);
+            assert!(loaded.value.is_empty() && loaded.problems.is_empty());
+            let saved = save_task(&paths, &photos, None).unwrap();
+            assert_eq!(saved.note, None, "cut at {cut}");
+            assert_eq!(fs::read_to_string(&saved.path).unwrap(), text);
+            cuts += 1;
+        }
+        assert_eq!(cuts, text.len() + 1);
+    }
+
+    /// A save the program's end cut off after every count of bytes leaves
+    /// only its unfinished file: the task's name is free, the folder loads
+    /// with no problem, and the next save replaces the leftover and says
+    /// so.
+    #[test]
+    fn a_leftover_of_an_ended_save_is_said_and_replaced() {
+        let photos = read_task(PHOTOS, "photos-to-nas").unwrap();
+        let text = new_text(&photos);
+        let mut cuts = 0;
+        for cut in 0..=text.len() {
+            let dir = scratch();
+            let paths = Paths::new(dir.path().join("config"), dir.path().join("state"));
+            let path = task_path(&paths, "photos-to-nas");
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(unfinished_name(&path), &text.as_bytes()[..cut]).unwrap();
+            let loaded = load_tasks(&paths);
+            assert!(loaded.value.is_empty(), "cut at {cut}");
+            assert!(loaded.problems.is_empty(), "cut at {cut}");
+            let saved = save_task(&paths, &photos, None).unwrap();
+            assert_eq!(
+                saved.note.as_deref(),
+                Some("Replaced an unfinished save of task photos-to-nas."),
+                "cut at {cut}"
+            );
+            assert_eq!(fs::read_to_string(&saved.path).unwrap(), text);
+            assert!(!unfinished_name(&path).exists(), "cut at {cut}");
+            assert_eq!(load_tasks(&paths).value[0].task, photos);
+            cuts += 1;
+        }
+        assert_eq!(cuts, text.len() + 1);
     }
 }
