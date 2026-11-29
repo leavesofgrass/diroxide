@@ -117,8 +117,10 @@ pub enum OnQuestion {
 }
 
 /// A rename task's recipe, kept as the TOML table it was written as: the
-/// engine's rename recipe (`passes`, `compound-extensions`), read by the
-/// job engine, which the config crate does not depend on (alpha 6).
+/// engine's rename recipe, in the presets file's spelling (`[[rename.pass]]`
+/// tables, each with its `[[rename.pass.rule]]` tables, and the switch
+/// `compound_extensions`), read by the job engine, which the config crate
+/// does not depend on (alpha 6).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct RenameRecipe(pub toml::Table);

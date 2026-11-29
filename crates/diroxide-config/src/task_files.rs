@@ -547,12 +547,20 @@ mod tests {
         // A trash task with no trigger table is still not a watched folder.
         assert!(!panels.is_watched_folder());
         let tidy = read_task(
-            "kind = \"rename\"\n[trigger]\nkind = \"manual\"\n\n[[rename.passes]]\n[[rename.passes.rules]]\nkind = \"replace\"\nfind = \" \"\nwith = \"-\"\n",
+            "kind = \"rename\"\n[trigger]\nkind = \"manual\"\n\n[rename]\ncompound_extensions = true\n\n[[rename.pass]]\n[[rename.pass.rule]]\nkind = \"replace\"\nfind = \" \"\nwith = \"-\"\n",
             "tidy-names",
         )
         .unwrap();
         assert_eq!(tidy.kind, TaskKind::Rename);
-        assert!(tidy.rename.is_some());
+        // The engine's spelling, the presets file's: `pass`, `rule` and
+        // `compound_extensions` (the engine ignores any other key).
+        let recipe = &tidy.rename.as_ref().unwrap().0;
+        let mut keys: Vec<&str> = recipe.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["compound_extensions", "pass"]);
+        let pass = recipe["pass"].as_array().unwrap()[0].as_table().unwrap();
+        let rule = pass["rule"].as_array().unwrap()[0].as_table().unwrap();
+        assert_eq!(rule["kind"].as_str(), Some("replace"));
 
         let say = |text: &str| read_task(text, "photos-to-nas").unwrap_err();
         assert_eq!(
