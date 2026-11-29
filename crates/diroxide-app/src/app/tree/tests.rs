@@ -407,6 +407,29 @@ fn palette_commands_act_on_the_tree_while_it_has_the_focus() {
     assert!(!q3(&lines), "{lines:?}");
 }
 
+/// The title line follows the tree's focused folder while the tree has
+/// the focus, and the panel's place again once it leaves.
+#[test]
+fn the_title_line_names_the_trees_folder_while_it_has_the_focus() {
+    let fake = folders();
+    let (mut app, mut runtime) = started(&fake);
+    let panel_title = app.title_line();
+    run(&mut app, &mut runtime, ids::VIEW_TREE);
+    assert_eq!(app.title_line(), panel_title, "the focus is in the panel");
+    press(&mut app, &mut runtime, "tab");
+    let title = format!("work, folder tree, in {}", local("/set/tree"));
+    assert_eq!(app.title_line(), title);
+    if cfg!(windows) {
+        fits(&title, 33);
+    }
+    press(&mut app, &mut runtime, "down");
+    assert!(app.title_line().starts_with("2026, folder tree, in "));
+    assert_eq!(app.title_line_within(17), "2026, folder tree");
+    press(&mut app, &mut runtime, "escape");
+    assert!(!app.in_tree());
+    assert_eq!(app.title_line(), panel_title);
+}
+
 /// `tree.show` on: the shared start turns the tree on, quietly, and its
 /// first reads are taken, so the rows are there before any key.
 #[test]

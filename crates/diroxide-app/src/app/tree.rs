@@ -443,6 +443,29 @@ impl App {
         self.tree.tree(self.active)?.facts(id)
     }
 
+    /// The title line while the tree has the focus: the focused folder,
+    /// then the tree, then where the folder is ("work, folder tree, in
+    /// D:\set\tree", 33), cut to `cells`; `None` while the focus is
+    /// elsewhere. One tree per panel names the panel: "work, folder tree,
+    /// left panel, in ...".
+    pub(super) fn tree_title_line(&self, cells: usize) -> Option<String> {
+        if !self.in_tree() {
+            return None;
+        }
+        let place = self.tree.tree(self.active)?.focused_place()?;
+        let mut line = format!("{}, folder tree", place_leaf(&place));
+        if self.tree.per_panel {
+            line.push_str(&format!(", {} panel", self.active.word()));
+        }
+        if let Some(parent) = place.parent() {
+            let parent =
+                diroxide_core::place::strip_extended_prefix(&parent.to_string()).into_owned();
+            let parent = diroxide_core::names::display_name(&parent).into_owned();
+            line.push_str(&format!(", in {parent}"));
+        }
+        Some(line.chars().take(cells).collect())
+    }
+
     /// The region's header line: "Folder tree", or with one tree per panel
     /// "Folder tree, left panel".
     pub fn tree_title(&self) -> String {

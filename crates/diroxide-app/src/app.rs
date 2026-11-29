@@ -1820,6 +1820,9 @@ impl App {
         if let Some(title) = self.preview_title(cells) {
             return title;
         }
+        if let Some(title) = self.tree_title_line(cells) {
+            return title;
+        }
         // A plugin list over the panel's place says its own title (lane L).
         if let Some(title) = self.plugin_list_title(cells) {
             return title;
