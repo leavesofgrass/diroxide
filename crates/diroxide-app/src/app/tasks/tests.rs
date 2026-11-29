@@ -531,7 +531,35 @@ fn dry_run_and_run_show_the_same_listing_and_run_the_plan_shown() {
     bench.run(ids::TASKS_LIST);
     bench.enter("photos-to-nas");
     let said = bench.enter("run");
-    assert_eq!(said, ["Task Photos to nas: nothing to do"]);
+    assert_eq!(
+        said,
+        [
+            "Planning task Photos to nas",
+            "Task Photos to nas: nothing to do"
+        ]
+    );
+}
+
+#[test]
+fn the_planning_is_a_job_on_the_jobs_line_until_its_plan_comes_back() {
+    let fake = folders();
+    let mut bench = started(&fake);
+    bench.write_task("photos-to-nas", &mirror_task("photos-to-nas"));
+    bench.run(ids::TASKS_LIST);
+    bench.enter("photos-to-nas");
+    match bench.app.dialogs.last_mut() {
+        Some((_, Dialog::Choose { list, .. })) => assert!(list.focus_id("dry-run")),
+        _ => panic!("no actions"),
+    }
+    let effects = bench.app.dispatch(&Command::new(ids::ACCEPT));
+    assert_eq!(bench.app.jobs.len(), 1, "planning shows as a job");
+    cells(
+        &words::planning("Photos to nas"),
+        "Planning task Photos to nas",
+        27,
+    );
+    bench.runtime.run_until_idle(&mut bench.app, effects);
+    assert!(bench.app.jobs.is_empty(), "the plan came back");
 }
 
 #[test]
@@ -700,7 +728,14 @@ fn a_trash_task_whose_filter_names_a_label_is_refused_before_any_listing() {
         bench.run(ids::TASKS_LIST);
         bench.enter("tidy");
         let said = bench.enter(action);
-        assert_eq!(said, [words::FILTER_NAMES_A_LABEL], "{action}");
+        assert_eq!(
+            said,
+            [
+                words::planning("Tidy").as_str(),
+                words::FILTER_NAMES_A_LABEL
+            ],
+            "{action}"
+        );
         assert!(
             bench.app.dialogs.is_empty(),
             "nothing listed, nothing asked"
@@ -725,7 +760,14 @@ fn a_rename_task_that_reads_file_details_is_refused_before_any_rename() {
         bench.run(ids::TASKS_LIST);
         bench.enter("dated");
         let said = bench.enter(action);
-        assert_eq!(said, [words::RENAME_NEEDS_DETAILS], "{action}");
+        assert_eq!(
+            said,
+            [
+                words::planning("Dated").as_str(),
+                words::RENAME_NEEDS_DETAILS
+            ],
+            "{action}"
+        );
         assert!(
             bench.app.dialogs.is_empty(),
             "nothing listed, nothing asked"

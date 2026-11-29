@@ -552,7 +552,38 @@ fn plan_one(
         lookup: None,
         filter: filter.as_ref().map(|filter| filter as &dyn TaskFilter),
     };
-    let plan = plan_task(&checked, &places, &inputs).map_err(|error| error.to_string())?;
+    let planned = plan_task(&checked, &places, &inputs);
+    // A cancel during the compare can leave a partial plan: never shown.
+    if let Some(line) = cancelled(control) {
+        return Err(line);
+    }
+    let plan = planned.map_err(|error| error.to_string())?;
     let question = record_of(paths, name)?.question(&plan);
     Ok((plan, question))
+}
+
+/// The line for a planning the owner cancelled, when it was: "Planning
+/// cancelled; nothing was changed" (39 cells).
+fn cancelled(control: &diroxide_ops::JobControl) -> Option<String> {
+    control
+        .cancel
+        .is_cancelled()
+        .then(|| words::PLANNING_CANCELLED.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cancelled_planning_says_so_and_shows_no_plan() {
+        let control = diroxide_ops::JobControl::new();
+        assert_eq!(cancelled(&control), None);
+        control.cancel.cancel();
+        assert_eq!(
+            cancelled(&control).as_deref(),
+            Some("Planning cancelled; nothing was changed")
+        );
+        assert_eq!(words::PLANNING_CANCELLED.chars().count(), 39);
+    }
 }

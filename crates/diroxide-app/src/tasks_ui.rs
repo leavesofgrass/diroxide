@@ -249,6 +249,15 @@ pub mod words {
     /// (39 cells).
     pub const RENAME_NEEDS_DETAILS: &str = "Refused: this rename needs file details";
 
+    /// A task's planning the owner cancelled (39 cells).
+    pub const PLANNING_CANCELLED: &str = "Planning cancelled; nothing was changed";
+
+    /// A task's planning, on the Jobs line: "Planning task Photos to nas"
+    /// (27 cells).
+    pub fn planning(title: &str) -> String {
+        format!("Planning task {title}")
+    }
+
     /// The runtime has no config folder (28 cells).
     pub const NO_FOLDER: &str = "Tasks need the config folder";
 
