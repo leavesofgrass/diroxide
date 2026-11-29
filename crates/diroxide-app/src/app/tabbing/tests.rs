@@ -116,6 +116,50 @@ fn a_new_tab_is_a_copy_and_every_tab_keeps_its_own_place() {
     assert_eq!(said[0], "diroxide-app, tab 1 of 2", "{said:?}");
 }
 
+/// Alpha 6, lane VF: a lone tab says its lock in the title line and an
+/// arrival, and only its lock; a lone free tab still says nothing of tabs.
+/// Saying the lock changes no lock, place or history.
+#[test]
+fn a_lone_locked_tab_says_its_lock_and_a_lone_free_tab_says_nothing() {
+    let (mut app, mut runtime) = started(options());
+    assert_eq!(app.tab_title_words(Side::Left), None);
+    let title = app.title_line();
+    assert!(title.starts_with("diroxide-app, left panel"), "{title}");
+    let history = app.panel(Side::Left).history().to_vec();
+    run(&mut app, &mut runtime, ids::TAB_LOCK);
+    assert_eq!(app.tab_title_words(Side::Left).as_deref(), Some("locked"));
+    // The title as the owner hears it of a lone locked Documents tab.
+    let words = format!("Documents, {}", app.tab_title_words(Side::Left).unwrap());
+    assert_eq!(words, "Documents, locked");
+    assert_eq!(words.chars().count(), 17);
+    // The title line: the folder, its lock, then the panel.
+    let title = app.title_line();
+    assert!(
+        title.starts_with("diroxide-app, locked, left panel"),
+        "{title}"
+    );
+    // Rule 7: the words changed; the tab did not.
+    assert_eq!(app.tab_lock(Side::Left), TabLock::Locked);
+    assert_eq!(app.tab_count(Side::Left), 1);
+    assert_eq!(app.panel(Side::Left).place(), &here());
+    assert_eq!(app.panel(Side::Left).history(), history.as_slice());
+    // A lone pinned tab changes folder in place, and its arrival says
+    // the lock after the folder: "src, pinned, 12 items, in ...".
+    run(&mut app, &mut runtime, ids::TAB_LOCK);
+    assert_eq!(app.tab_title_words(Side::Left), None);
+    run(&mut app, &mut runtime, ids::TAB_PIN);
+    let said = into_src(&mut app, &mut runtime);
+    assert_eq!(app.tab_count(Side::Left), 1);
+    assert!(said[0].starts_with("src, pinned, "), "{said:?}");
+    assert!(said[0].contains(" items, in "), "{said:?}");
+    assert_eq!(app.tab_lock(Side::Left), TabLock::Pinned);
+    // Freed, the lone tab says nothing of tabs again.
+    run(&mut app, &mut runtime, ids::TAB_PIN);
+    assert_eq!(app.tab_title_words(Side::Left), None);
+    let title = app.title_line();
+    assert!(title.starts_with("src, left panel"), "{title}");
+}
+
 #[test]
 fn the_gui_keys_are_the_decided_ones_and_a_terminal_has_the_menu() {
     let info = |id| crate::commands::info(&id).unwrap();

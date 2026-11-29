@@ -266,12 +266,13 @@ impl App {
     }
 
     /// What the title line and an arrival say of the current tab after
-    /// the folder: "tab 2 of 3" and its lock when it holds, only when the
-    /// panel has more than one tab; `None` otherwise.
+    /// the folder: "tab 2 of 3" and its lock when it holds, when the panel
+    /// has more than one tab; a lone tab says its lock alone ("locked"),
+    /// and a lone free tab gives `None`.
     pub fn tab_title_words(&self, side: Side) -> Option<String> {
         let strip = &self.tabs.strips[side.index()];
         if strip.len() < 2 {
-            return None;
+            return strip.now().lock.said().map(str::to_string);
         }
         let mut words = tabs::position_words(strip.current, strip.len());
         if let Some(lock) = strip.now().lock.said() {
