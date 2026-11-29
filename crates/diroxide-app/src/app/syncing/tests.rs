@@ -515,6 +515,282 @@ fn the_same_folders_have_nothing_to_synchronize() {
     cells(NOTHING_TO_DO, NOTHING_TO_DO, 23);
 }
 
+/// The app over the fake, with config and state folders of the test's
+/// own, so a finished Save as task writes only there.
+fn started_with_paths(fake: &FakeProvider) -> (App, Runtime, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = diroxide_config::Paths::new(dir.path().join("config"), dir.path().join("state"));
+    let mut registry = Registry::new();
+    registry.set_local(Arc::new(fake.clone()));
+    let mut options = AppOptions::new(local("/photos"), local("/backup"));
+    options.clock = Arc::new(FixedClock::new(
+        Timestamp::from_civil(2026, 11, 12, 16, 0, 0, UtcOffset::UTC).unwrap(),
+        UtcOffset::UTC,
+    ));
+    options.settings.dialog_settle_ms = 0;
+    let mut app = App::new(options);
+    let mut runtime = Runtime::new(Arc::new(registry))
+        .with_trash_bin(Arc::new(fake.trash_list()))
+        .with_paths(paths);
+    let start = app.start();
+    runtime.run_until_idle(&mut app, start);
+    (app, runtime, dir)
+}
+
+/// A place of a made-up host, served by the fake registered as `sftp`;
+/// nothing reaches a network.
+fn remote(path: &str) -> Place {
+    Place::parse(&format!("sftp://build{path}")).unwrap()
+}
+
+/// The same folders as `folders`, on the made-up host.
+fn remote_folders(switches: diroxide_ops::FakeSwitches) -> FakeProvider {
+    let fake = FakeProvider::with_switches(switches);
+    fake.add_folder(&remote("/photos"));
+    fake.add_folder(&remote("/backup"));
+    for (path, data, seconds) in [
+        ("/photos/plan.md", &b"plan"[..], 0),
+        ("/photos/notes.txt", b"new notes", 100),
+        ("/backup/notes.txt", b"old notes", 0),
+        ("/photos/same.txt", b"same", 0),
+        ("/backup/same.txt", b"same", 0),
+        ("/backup/old.txt", b"old", 0),
+    ] {
+        fake.add_file(&remote(path), data);
+        fake.set_modified(&remote(path), time(seconds));
+    }
+    fake
+}
+
+/// The app with both panels on the made-up host.
+fn started_remote(fake: &FakeProvider) -> (App, Runtime) {
+    let mut registry = Registry::new();
+    registry.set_local(Arc::new(FakeProvider::new()));
+    registry.register("sftp", Arc::new(fake.clone()));
+    let mut options = AppOptions::new(remote("/photos"), remote("/backup"));
+    options.settings.dialog_settle_ms = 0;
+    let mut app = App::new(options);
+    let mut runtime = Runtime::new(Arc::new(registry)).with_trash_bin(Arc::new(fake.trash_list()));
+    let start = app.start();
+    runtime.run_until_idle(&mut app, start);
+    (app, runtime)
+}
+
+/// Compares, then opens the plan of update the other panel.
+fn planned(app: &mut App, runtime: &mut Runtime) {
+    compared(app, runtime);
+    enter(app, runtime, SYNC);
+    enter(app, runtime, &mode_id(SyncMode::UpdateThere));
+    assert_eq!(top(app), Some("SyncPlan"));
+}
+
+/// The purpose of lane KA's dialog on top, when one is.
+fn top_task(app: &App) -> Option<&'static str> {
+    app.top_tasks().map(crate::app::tasks::TasksWants::purpose)
+}
+
+fn escape(app: &mut App, runtime: &mut Runtime) -> Vec<String> {
+    let effects = app.dialog_escape();
+    said_of(app, runtime, effects)
+}
+
+/// The focused row's id of the list on top.
+fn focused(app: &App) -> Option<String> {
+    match app.dialogs.last() {
+        Some((_, Dialog::Choose { list, .. })) => list.focused().map(|row| row.id.clone()),
+        _ => None,
+    }
+}
+
+#[test]
+fn the_plan_view_has_save_as_task_and_save_as_script_after_compare_again() {
+    let fake = folders();
+    let (mut app, mut runtime) = started(&fake);
+    planned(&mut app, &mut runtime);
+    let rows = labels(&app);
+    let again = rows.iter().position(|r| r == "Compare again").unwrap();
+    assert_eq!(rows[again + 1], "Save as task");
+    assert_eq!(rows[again + 2], "Save as script");
+    cells("Save as task", "Save as task", 12);
+    cells("Save as script", "Save as script", 14);
+    // Synchronize now stays the first action row.
+    let run_at = rows
+        .iter()
+        .position(|r| r.starts_with("Synchronize now"))
+        .unwrap();
+    assert!(run_at < again);
+    // The result list has no such rows.
+    let effects = app.dialog_escape();
+    runtime.run_until_idle(&mut app, effects);
+    assert_eq!(top(&app), Some("SyncResult"));
+    assert!(!labels(&app).iter().any(|r| r.starts_with("Save as")));
+}
+
+#[test]
+fn save_as_task_from_the_plan_view_opens_the_name_field_over_the_plan() {
+    let fake = folders();
+    let (mut app, mut runtime) = started(&fake);
+    planned(&mut app, &mut runtime);
+    let before = app.open_sync_plan().cloned().unwrap();
+    let files = fake.snapshot();
+    let said = enter(&mut app, &mut runtime, SAVE_TASK);
+    assert_eq!(said, ["Task name for this plan, empty"]);
+    cells("Task name for this plan", "Task name for this plan", 23);
+    assert_eq!(top_task(&app), Some("TaskName"));
+    // The plan view is still under it, unchanged.
+    let under = app.opens.len() - 2;
+    assert!(matches!(
+        &app.opens[under].purpose,
+        Purpose::Organize(w) if matches!(w.as_ref(), Wants::Sync(SyncWants::Plan(_)))
+    ));
+    assert_eq!(app.open_sync_plan(), Some(&before));
+    assert_eq!(fake.snapshot(), files);
+    // Escape comes back to the plan, the focus on the row chosen.
+    let said = escape(&mut app, &mut runtime);
+    assert!(said.contains(&"No task was saved.".to_owned()), "{said:?}");
+    assert_eq!(top(&app), Some("SyncPlan"));
+    assert_eq!(focused(&app).as_deref(), Some(SAVE_TASK));
+    assert_eq!(app.open_sync_plan(), Some(&before));
+    assert_eq!(fake.snapshot(), files);
+}
+
+#[test]
+fn save_as_script_from_the_plan_view_opens_the_forms_over_the_plan() {
+    let fake = folders();
+    let (mut app, mut runtime) = started(&fake);
+    planned(&mut app, &mut runtime);
+    let before = app.open_sync_plan().cloned().unwrap();
+    let files = fake.snapshot();
+    let said = enter(&mut app, &mut runtime, SAVE_SCRIPT);
+    assert!(
+        said[0].starts_with("Save as script: choose a form, "),
+        "{said:?}"
+    );
+    cells(
+        "Save as script: choose a form",
+        "Save as script: choose a form",
+        29,
+    );
+    assert_eq!(top_task(&app), Some("ScriptForms"));
+    assert_eq!(app.open_sync_plan(), Some(&before));
+    // Escape from the form list, and from the name field, comes back.
+    let said = escape(&mut app, &mut runtime);
+    assert!(
+        said.contains(&"No script was saved.".to_owned()),
+        "{said:?}"
+    );
+    assert_eq!(top(&app), Some("SyncPlan"));
+    assert_eq!(focused(&app).as_deref(), Some(SAVE_SCRIPT));
+    enter(&mut app, &mut runtime, SAVE_SCRIPT);
+    enter(&mut app, &mut runtime, "diro");
+    assert_eq!(top_task(&app), Some("ScriptName"));
+    let said = escape(&mut app, &mut runtime);
+    assert!(
+        said.contains(&"No script was saved.".to_owned()),
+        "{said:?}"
+    );
+    assert_eq!(top(&app), Some("SyncPlan"));
+    assert_eq!(app.open_sync_plan(), Some(&before));
+    assert_eq!(fake.snapshot(), files);
+}
+
+#[test]
+fn a_finished_save_leaves_the_plan_open_and_runs_nothing() {
+    let fake = folders();
+    let (mut app, mut runtime, dir) = started_with_paths(&fake);
+    planned(&mut app, &mut runtime);
+    let before = app.open_sync_plan().cloned().unwrap();
+    // A task: the name, then the places.
+    enter(&mut app, &mut runtime, SAVE_TASK);
+    match app.dialogs.last_mut() {
+        Some((_, Dialog::Edit { field, .. })) => field.set_text("photos-to-backup"),
+        _ => panic!("no name field"),
+    }
+    run(&mut app, &mut runtime, ids::ACCEPT);
+    assert_eq!(top_task(&app), Some("TaskPlaces"));
+    let said = enter(&mut app, &mut runtime, "these");
+    assert!(said.iter().any(|s| s.starts_with("Saved task")), "{said:?}");
+    assert_eq!(top(&app), Some("SyncPlan"));
+    assert_eq!(app.open_sync_plan(), Some(&before));
+    let task = dir.path().join("config");
+    assert!(task.is_dir(), "the task went to the test's own folder");
+    // Nothing ran: the other panel is as it was.
+    assert!(!fake.exists(&local("/backup/plan.md")));
+    // A script: the form, then the name; it goes into this panel's
+    // folder of the fake, and the plan stays.
+    enter(&mut app, &mut runtime, SAVE_SCRIPT);
+    enter(&mut app, &mut runtime, "diro");
+    match app.dialogs.last_mut() {
+        Some((_, Dialog::Edit { field, .. })) => field.set_text("photos.txt"),
+        _ => panic!("no name field"),
+    }
+    let said = run(&mut app, &mut runtime, ids::ACCEPT);
+    assert!(
+        said.iter()
+            .any(|s| s.starts_with("Script saved: photos.txt")),
+        "{said:?}"
+    );
+    assert!(fake.exists(&local("/photos/photos.txt")));
+    assert_eq!(top(&app), Some("SyncPlan"));
+    assert_eq!(app.open_sync_plan(), Some(&before));
+    assert!(!fake.exists(&local("/backup/plan.md")));
+}
+
+#[test]
+fn an_old_result_refuses_a_script_and_still_saves_a_task() {
+    let fake = folders();
+    let (mut app, mut runtime) = started(&fake);
+    planned(&mut app, &mut runtime);
+    let effects = app.handle(AppEvent::Watched {
+        side: Side::Right,
+        place: local("/backup"),
+        event: diroxide_vfs::WatchEvent::Changed(local("/backup/old.txt")),
+    });
+    runtime.run_until_idle(&mut app, effects);
+    let said = enter(&mut app, &mut runtime, SAVE_SCRIPT);
+    assert_eq!(said, [format!("{STALE}. Compare again first.")]);
+    assert_eq!(top(&app), Some("SyncPlan"));
+    let said = enter(&mut app, &mut runtime, SAVE_TASK);
+    assert_eq!(said, ["Task name for this plan, empty"]);
+    assert_eq!(top_task(&app), Some("TaskName"));
+}
+
+#[test]
+fn a_stale_mark_under_the_name_field_shows_when_escape_comes_back() {
+    let fake = folders();
+    let (mut app, mut runtime) = started(&fake);
+    planned(&mut app, &mut runtime);
+    enter(&mut app, &mut runtime, SAVE_TASK);
+    assert_eq!(top_task(&app), Some("TaskName"));
+    let effects = app.handle(AppEvent::Watched {
+        side: Side::Right,
+        place: local("/backup"),
+        event: diroxide_vfs::WatchEvent::Changed(local("/backup/old.txt")),
+    });
+    let heard = said(runtime.run_until_idle(&mut app, effects));
+    assert!(heard.contains(&STALE.to_owned()), "{heard:?}");
+    escape(&mut app, &mut runtime);
+    assert_eq!(top(&app), Some("SyncPlan"));
+    assert_eq!(labels(&app)[0], STALE);
+}
+
+#[test]
+fn a_script_from_a_panel_that_is_not_of_this_computer_is_refused() {
+    let fake = remote_folders(diroxide_ops::FakeSwitches::default());
+    let (mut app, mut runtime) = started_remote(&fake);
+    planned(&mut app, &mut runtime);
+    let before = app.open_sync_plan().cloned().unwrap();
+    let said = enter(&mut app, &mut runtime, SAVE_SCRIPT);
+    assert_eq!(said, [crate::tasks_ui::words::SCRIPT_NOT_HERE]);
+    cells(
+        crate::tasks_ui::words::SCRIPT_NOT_HERE,
+        "No script: not a folder of this computer",
+        40,
+    );
+    assert_eq!(top(&app), Some("SyncPlan"));
+    assert_eq!(app.open_sync_plan(), Some(&before));
+}
+
 #[test]
 fn the_differences_open_as_a_list_in_the_results_lister() {
     use crate::app::searching::ListKind;

@@ -202,7 +202,7 @@ fn the_rules_list_opens_on_the_marked_files_and_says_the_count_once() {
     let said = f.run(ids::BATCH_RENAME);
     assert_eq!(
         said[0],
-        "Batch rename, 3 files, Reading the folder first, 1 of 10"
+        "Batch rename, 3 files, Reading the folder first, 1 of 12"
     );
     assert_eq!(said[1], "No file would change.");
     assert_eq!(said.len(), 2);
@@ -524,7 +524,7 @@ fn f2_on_several_marked_opens_batch_rename_and_on_one_the_prompt() {
     let said = f.settle(effects);
     assert_eq!(
         said[0],
-        "Batch rename, 3 files, Reading the folder first, 1 of 10"
+        "Batch rename, 3 files, Reading the folder first, 1 of 12"
     );
     assert_eq!(f.title(), "Batch rename, 3 files");
     let effects = f.app.dialog_escape();
@@ -534,6 +534,168 @@ fn f2_on_several_marked_opens_batch_rename_and_on_one_the_prompt() {
     let said = f.settle(effects);
     assert!(said[0].starts_with("Rename "), "{said:?}");
     assert!(said[0].contains(" to"), "{said:?}");
+}
+
+impl Fixture {
+    fn escape(&mut self) -> Vec<String> {
+        let effects = self.app.dialog_escape();
+        self.settle(effects)
+    }
+
+    /// The purpose of lane KA's dialog on top, when one is.
+    fn top_task(&self) -> Option<&'static str> {
+        self.app
+            .top_tasks()
+            .map(crate::app::tasks::TasksWants::purpose)
+    }
+
+    /// The purpose of the batch's dialog on top, when one is.
+    fn top_rename(&self) -> Option<&'static str> {
+        match self.app.opens.last().map(|open| &open.purpose) {
+            Some(Purpose::Organize(wants)) => match wants.as_ref() {
+                Wants::Rename(wants) => Some(wants.purpose()),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn focused(&self) -> Option<String> {
+        match self.app.dialogs.last() {
+            Some((_, Dialog::Choose { list, .. })) => list.focused().map(|row| row.id.clone()),
+            _ => None,
+        }
+    }
+}
+
+#[test]
+fn the_rules_list_ends_with_save_as_task_and_save_as_script() {
+    let mut f = fixture(&PHOTOS, unchanged);
+    f.run(ids::BATCH_RENAME);
+    let rows = f.rows();
+    let n = rows.len();
+    assert_eq!(rows[n - 3], "Presets: load, save or delete");
+    assert_eq!(rows[n - 2], "Save as task");
+    assert_eq!(rows[n - 1], "Save as script");
+    for row in [SAVE_TASK, SAVE_SCRIPT] {
+        for taken in ["apply", "count", "presets", "tidy", "add", "pass"] {
+            assert_ne!(row, taken);
+        }
+        assert!(!row.starts_with("rule-") && !row.starts_with("pass-"));
+        assert!(!row.starts_with("preset-") && row.parse::<usize>().is_err());
+    }
+}
+
+#[test]
+fn save_as_task_from_the_rules_list_opens_the_name_field_over_the_batch() {
+    let mut f = fixture(&PHOTOS, unchanged);
+    f.run(ids::BATCH_RENAME);
+    f.add_replace("IMG_", "trip-");
+    let before = f.app.open_rename_plan().unwrap();
+    let said = f.enter(SAVE_TASK);
+    assert_eq!(said, ["Task name for this plan, empty"]);
+    assert_eq!(f.top_task(), Some("TaskName"));
+    let said = f.escape();
+    assert!(said.contains(&"No task was saved.".to_owned()), "{said:?}");
+    assert_eq!(f.top_rename(), Some("RenameRules"));
+    assert_eq!(f.focused().as_deref(), Some(SAVE_TASK));
+    assert_eq!(f.app.open_rename_plan(), Some(before.clone()));
+    // A finished save leaves the batch open as it was, renaming nothing.
+    f.enter(SAVE_TASK);
+    f.answer("trip-names");
+    assert_eq!(f.top_task(), Some("TaskPlaces"));
+    let said = f.enter("these");
+    assert!(said.iter().any(|s| s.starts_with("Saved task")), "{said:?}");
+    let paths = Paths::new(f.config.clone(), f.state.clone());
+    assert!(diroxide_config::task_files::task_path(&paths, "trip-names").is_file());
+    assert_eq!(f.top_rename(), Some("RenameRules"));
+    assert_eq!(f.app.open_rename_plan(), Some(before));
+    assert_eq!(f.names(), PHOTOS);
+}
+
+#[test]
+fn save_as_script_from_the_rules_list_opens_the_forms_over_the_batch() {
+    let mut f = fixture(&PHOTOS, unchanged);
+    f.run(ids::BATCH_RENAME);
+    f.add_replace("IMG_", "trip-");
+    let before = f.app.open_rename_plan().unwrap();
+    let said = f.enter(SAVE_SCRIPT);
+    assert!(
+        said[0].starts_with("Save as script: choose a form, "),
+        "{said:?}"
+    );
+    assert_eq!(f.top_task(), Some("ScriptForms"));
+    let said = f.escape();
+    assert!(
+        said.contains(&"No script was saved.".to_owned()),
+        "{said:?}"
+    );
+    assert_eq!(f.top_rename(), Some("RenameRules"));
+    assert_eq!(f.focused().as_deref(), Some(SAVE_SCRIPT));
+    // A finished save: the script is in this panel's folder, the batch
+    // still open and unchanged, nothing renamed.
+    f.enter(SAVE_SCRIPT);
+    f.enter("diro");
+    assert_eq!(f.top_task(), Some("ScriptName"));
+    let said = f.answer("trip.txt");
+    assert!(
+        said.iter().any(|s| s.starts_with("Script saved: trip.txt")),
+        "{said:?}"
+    );
+    assert_eq!(f.top_rename(), Some("RenameRules"));
+    assert_eq!(f.app.open_rename_plan(), Some(before));
+    let mut names = PHOTOS.map(str::to_owned).to_vec();
+    names.push("trip.txt".to_owned());
+    names.sort();
+    assert_eq!(f.names(), names);
+}
+
+#[test]
+fn the_save_rows_wait_for_a_ready_plan() {
+    let mut f = fixture(&PHOTOS, unchanged);
+    // Not settled: the folder's facts have not come back yet.
+    let _ = f.app.dispatch(&Command::new(ids::BATCH_RENAME));
+    for row in [SAVE_TASK, SAVE_SCRIPT] {
+        match f.app.dialogs.last_mut() {
+            Some((_, Dialog::Choose { list, .. })) => assert!(list.focus_id(row)),
+            _ => panic!("no rules list"),
+        }
+        let said: Vec<String> = f
+            .app
+            .dispatch(&Command::new(ids::ACCEPT))
+            .into_iter()
+            .filter_map(|effect| match effect {
+                Effect::Announce(message) => Some(message.text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(said, [STILL_READING]);
+        assert_eq!(f.top_rename(), Some("RenameRules"));
+    }
+    let _ = f.settle(Vec::new());
+}
+
+#[test]
+fn a_rename_that_reads_file_details_is_not_saved_as_a_task() {
+    let mut f = fixture(&PHOTOS, unchanged);
+    f.run(ids::BATCH_RENAME);
+    f.enter("add");
+    f.enter("template");
+    f.enter("type");
+    f.answer("{meta:exif.date} {stem}");
+    let said = f.enter(SAVE_TASK);
+    assert_eq!(said, [crate::tasks_ui::words::RENAME_NEEDS_DETAILS]);
+    assert_eq!(
+        crate::tasks_ui::words::RENAME_NEEDS_DETAILS.chars().count(),
+        39
+    );
+    assert_eq!(f.top_rename(), Some("RenameRules"));
+    // A script holds the finished names, so it is offered.
+    let said = f.enter(SAVE_SCRIPT);
+    assert!(
+        said[0].starts_with("Save as script: choose a form, "),
+        "{said:?}"
+    );
 }
 
 #[test]

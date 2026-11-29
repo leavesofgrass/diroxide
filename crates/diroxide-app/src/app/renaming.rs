@@ -76,6 +76,12 @@ pub(super) const READING: &str = "Reading the folder first";
 /// Said when Rename now is asked before the folders are read.
 const STILL_READING: &str = "Still reading the folder. Try again.";
 
+/// The rules list's Save as task row (lane SF, ruling 12).
+const SAVE_TASK: &str = "save-task";
+
+/// The rules list's Save as script row (lane SF, ruling 12).
+const SAVE_SCRIPT: &str = "save-script";
+
 /// A rename command with no batch open.
 pub(super) const NO_BATCH: &str = "No batch rename is open.";
 
@@ -151,6 +157,16 @@ impl Batch {
     /// The plan, when it can run.
     fn ready_plan(&self) -> Option<&RenamePlan> {
         self.plan.as_ref()?.as_ref().ok()
+    }
+
+    /// What stands in place of a ready plan, said by a command that needs
+    /// one; `None` when the plan is ready.
+    fn not_ready_line(&self) -> Option<String> {
+        match &self.plan {
+            None => Some(STILL_READING.to_owned()),
+            Some(Err(error)) => Some(format!("Cannot rename: {}", error.line())),
+            Some(Ok(_)) => None,
+        }
     }
 
     /// The rules of the pass being edited.
@@ -720,6 +736,10 @@ impl App {
         rows.push(ListRow::new("editor", "Edit names in editor"));
         rows.push(ListRow::new("pass", "Next pass: more rules after these"));
         rows.push(ListRow::new("presets", "Presets: load, save or delete"));
+        // Lane KA's two commands, reachable from the batch itself: the
+        // menus and the palette are closed over a dialog (lane SF).
+        rows.push(ListRow::new(SAVE_TASK, "Save as task"));
+        rows.push(ListRow::new(SAVE_SCRIPT, "Save as script"));
         let mut list =
             ListModel::new(format!("Batch rename, {}", files(batch.sources.len()))).with_rows(rows);
         list.set_help(RULES_HELP);
@@ -955,6 +975,8 @@ impl App {
             "editor" => self.edit_in_editor(batch),
             "pass" => self.next_pass(batch),
             "presets" => self.show_presets(batch, None),
+            SAVE_TASK => self.rename_save_as_task(&batch),
+            SAVE_SCRIPT => self.rename_save_as_script(&batch),
             other => {
                 if let Some(index) = other
                     .strip_prefix("rule-")
@@ -978,6 +1000,31 @@ impl App {
                 Vec::new()
             }
         }
+    }
+
+    /// Save as task from the rules list: lane KA's own command over the
+    /// open batch, which stays open; refused while the plan is not ready,
+    /// and for rules that read file details, since every run of such a
+    /// task is refused (lane SF, rulings 12 and 15).
+    fn rename_save_as_task(&mut self, batch: &Batch) -> Vec<Effect> {
+        if let Some(line) = batch.not_ready_line() {
+            return vec![self.say(Message::status(line))];
+        }
+        if !batch.recipe.meta_field_keys().is_empty() {
+            return vec![self.say(Message::info(crate::tasks_ui::words::RENAME_NEEDS_DETAILS))];
+        }
+        self.tasks_dispatch(&Command::new(ids::TASKS_SAVE))
+            .unwrap_or_default()
+    }
+
+    /// Save as script from the rules list: lane KA's own command over
+    /// the open batch's plan, which stays open (lane SF, ruling 12).
+    fn rename_save_as_script(&mut self, batch: &Batch) -> Vec<Effect> {
+        if let Some(line) = batch.not_ready_line() {
+            return vec![self.say(Message::status(line))];
+        }
+        self.scripts_dispatch(&Command::new(ids::SCRIPT_SAVE))
+            .unwrap_or_default()
     }
 
     /// The first row the preview shows, as a source position.

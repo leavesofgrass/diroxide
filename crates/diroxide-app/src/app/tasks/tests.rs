@@ -311,6 +311,13 @@ fn save_as_task_from_a_synchronize_plan_saves_and_never_runs_it() {
     // Saving never runs it.
     assert!(bench.fake.exists(&local("/nas/old.txt")));
     assert!(!bench.fake.exists(&local("/nas/a.jpg")));
+    // The plan is still open after the save (lane SF, ruling 13); Escape
+    // closes it and the result under it.
+    assert!(bench.app.open_sync_plan().is_some());
+    while !bench.app.dialogs.is_empty() {
+        let effects = bench.app.dialog_escape();
+        bench.runtime.run_until_idle(&mut bench.app, effects);
+    }
 
     // A second save of the same name is refused in the writer's words.
     bench.run(ids::COMPARE_FOLDERS);

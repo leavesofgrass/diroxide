@@ -193,6 +193,10 @@ const SAME: &str = "a:same";
 const ONLY: &str = "a:only";
 const AS_LIST: &str = "a:list";
 const AGAIN: &str = "a:again";
+/// The plan view's Save as task row (lane SF, ruling 12).
+const SAVE_TASK: &str = "a:task";
+/// The plan view's Save as script row (lane SF, ruling 12).
+const SAVE_SCRIPT: &str = "a:script";
 const RUN: &str = "a:run";
 const MODE: &str = "a:mode";
 const NO_MODE: &str = "m:none";
@@ -438,6 +442,10 @@ fn plan_list(view: &PlanView) -> ListModel {
         rows.push(ListRow::new(SAME, label));
     }
     rows.push(ListRow::new(AGAIN, "Compare again"));
+    // Lane KA's two commands, reachable from the plan itself: the menus
+    // and the palette are closed over a dialog (lane SF, ruling 12).
+    rows.push(ListRow::new(SAVE_TASK, "Save as task"));
+    rows.push(ListRow::new(SAVE_SCRIPT, "Save as script"));
     for (i, note) in plan.notes().into_iter().enumerate() {
         rows.push(ListRow::new(format!("n{i}"), note));
     }
@@ -496,6 +504,19 @@ fn interval_ms(app: &App) -> u64 {
             .saturating_mul(1000)
     } else {
         SIGHTED_INTERVAL_MS
+    }
+}
+
+/// Puts `list` in place of `open`, the focus on the same row, or near
+/// where it was.
+fn sync_keep_focus(open: &mut ListModel, list: ListModel) {
+    let focus = open.focused().map(|row| row.id.clone());
+    let position = open.focus_index();
+    *open = list;
+    let kept = focus.is_some_and(|id| open.focus_id(&id));
+    if !kept && let Some(position) = position {
+        let last = open.len().saturating_sub(1);
+        open.move_focus(diroxide_core::Move::To(position.min(last)));
     }
 }
 
@@ -573,14 +594,7 @@ impl App {
     /// the same row, or near where it was.
     fn replace_sync_top(&mut self, list: ListModel, wants: SyncWants) {
         if let Some((_, Dialog::Choose { list: open, .. })) = self.dialogs.last_mut() {
-            let focus = open.focused().map(|row| row.id.clone());
-            let position = open.focus_index();
-            *open = list;
-            let kept = focus.is_some_and(|id| open.focus_id(&id));
-            if !kept && let Some(position) = position {
-                let last = open.len().saturating_sub(1);
-                open.move_focus(diroxide_core::Move::To(position.min(last)));
-            }
+            sync_keep_focus(open, list);
         }
         if let Some(open) = self.opens.last_mut() {
             open.purpose = Purpose::Organize(Box::new(Wants::Sync(wants)));
@@ -952,6 +966,23 @@ impl App {
         match row {
             RUN => return self.ask_hooks(view),
             AGAIN => return self.compare_again(view.result.setup),
+            // Saving runs nothing and leaves the plan open under lane
+            // KA's prompts (lane SF, rulings 12 and 14).
+            SAVE_TASK => {
+                return self
+                    .tasks_dispatch(&Command::new(ids::TASKS_SAVE))
+                    .unwrap_or_default();
+            }
+            SAVE_SCRIPT => {
+                if view.result.stale {
+                    return vec![
+                        self.say(Message::warning(format!("{STALE}. Compare again first."))),
+                    ];
+                }
+                return self
+                    .scripts_dispatch(&Command::new(ids::SCRIPT_SAVE))
+                    .unwrap_or_default();
+            }
             MODE => {
                 let mut effects = self.close_top();
                 effects.extend(self.open_modes(view.result));
@@ -1025,13 +1056,21 @@ impl App {
         if !changed {
             return Vec::new();
         }
-        let list = match self.top_sync() {
-            Some(SyncWants::Result(view)) => Some((result_list(&view), SyncWants::Result(view))),
-            Some(SyncWants::Plan(view)) => Some((plan_list(&view), SyncWants::Plan(view))),
-            _ => None,
-        };
-        if let Some((list, wants)) = list {
-            self.replace_sync_top(list, wants);
+        // Every open result and plan list shows it, not only the top one,
+        // so a plan under lane KA's name field has its row when Escape
+        // brings it back (lane SF), each by its place in the stack.
+        for at in 0..self.opens.len() {
+            let list = match &self.opens[at].purpose {
+                Purpose::Organize(wants) => match wants.as_ref() {
+                    Wants::Sync(SyncWants::Result(view)) => result_list(view),
+                    Wants::Sync(SyncWants::Plan(view)) => plan_list(view),
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            if let Some((_, Dialog::Choose { list: open, .. })) = self.dialogs.get_mut(at) {
+                sync_keep_focus(open, list);
+            }
         }
         vec![
             Effect::Redraw(Redraw::All),
