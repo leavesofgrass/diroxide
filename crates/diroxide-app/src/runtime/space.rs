@@ -638,6 +638,19 @@ mod tests {
         });
     }
 
+    /// Settles until nothing is ready and no counted worker will send
+    /// more, as `run_until_idle` does; every event taken on the way.
+    fn settle_all(runtime: &mut Runtime) -> Vec<AppEvent> {
+        let mut all = Vec::new();
+        loop {
+            let events = runtime.settle();
+            if events.is_empty() {
+                return all;
+            }
+            all.extend(events);
+        }
+    }
+
     /// The answers for a row among events.
     fn answers_for(events: &[AppEvent], row: usize) -> Vec<VolumeAnswer> {
         events
@@ -686,7 +699,7 @@ mod tests {
         // gate opens well within it.
         let (mut runtime, open) = gated(folder.path(), Duration::from_millis(100));
         ask_volumes(&mut runtime);
-        let events = runtime.settle();
+        let events = settle_all(&mut runtime);
         assert!(
             events
                 .iter()
@@ -715,7 +728,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let (mut runtime, _open) = gated(folder.path(), Duration::from_millis(10));
         ask_volumes(&mut runtime);
-        let mut events = runtime.settle();
+        let mut events = settle_all(&mut runtime);
         events.extend(runtime.poll());
         let mut slow = answers_for(&events, 1);
         if slow.is_empty() {
@@ -741,7 +754,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let (mut runtime, open) = gated(folder.path(), Duration::from_millis(10));
         ask_volumes(&mut runtime);
-        let _ = runtime.settle();
+        let _ = settle_all(&mut runtime);
         assert!(!runtime.is_busy());
         drop(runtime);
         open.store(true, std::sync::atomic::Ordering::SeqCst);

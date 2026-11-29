@@ -502,6 +502,11 @@ mod tests {
         let generation = app.volumes.generation;
         let _ = app.handle(AppEvent::VolumesListed { generation, rows });
         assert_eq!(app.dialog_purpose(), Some("Volumes"));
+        // The listing's own request, which no runtime carries out here.
+        assert!(matches!(
+            app.take_requests().as_slice(),
+            [Request::Volumes { spaces: true, .. }]
+        ));
         app
     }
 
@@ -609,6 +614,7 @@ mod tests {
         let mut app = opened(folder.path());
         let old = app.volumes.generation;
         let _ = app.close_all();
+        let _ = app.take_requests();
         assert!(app.dialog_purpose().is_none());
         let effects = late(&mut app, 1, known());
         assert!(effects.is_empty(), "{effects:?}");
