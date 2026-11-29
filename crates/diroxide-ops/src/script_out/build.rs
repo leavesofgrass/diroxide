@@ -400,6 +400,9 @@ pub(crate) fn act_of(step: &Step, form: ScriptForm) -> Result<(Act, String), Scr
             return Err(cannot(form, "restores items"));
         }
         Step::Purge { .. } => return Err(cannot(form, "purges items")),
+        // A deduplicate step compares bytes, links and only then removes,
+        // in that order; a script cannot do that safely (ruling R20).
+        Step::Deduplicate { .. } => return Err(cannot(form, "replaces copies")),
     };
     Ok((act, step.describe()))
 }
