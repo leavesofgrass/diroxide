@@ -116,10 +116,17 @@ impl Runtime {
                     lock(&jobs).remove(&job);
                 });
             }
-            CryptAsk::Verify { file, check } => {
+            CryptAsk::Verify { file, mut check } => {
                 let tools = Arc::clone(self.engine.tools());
                 self.worker(move |shared| {
+                    // A key file is read once, here: the key checked is the
+                    // key the app may remember, never a path (lane VF).
+                    if let Some(key) = check.minisign_key.take() {
+                        check.minisign_key = Some(crate::crypt::minisign_key_read_once(key));
+                    }
                     let verdict = verify_signature(tools.as_ref(), &check, &CancelToken::new());
+                    // `check` is sent back with the key's text: the app
+                    // keeps it only after a good check, and prints none.
                     shared.send(note(CryptNote::Verified {
                         file,
                         check,

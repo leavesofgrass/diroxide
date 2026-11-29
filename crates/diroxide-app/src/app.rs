@@ -1158,6 +1158,8 @@ pub struct App {
     tool_overrides: diroxide_config::ToolsConfig,
     /// The installed helper components' programs (K's request 3).
     helper_programs: Vec<std::path::PathBuf>,
+    /// The Encryption submenu's session state: the remembered key (lane VF).
+    crypt: crate::crypt::CryptState,
     /// Each panel's other tabs, the closed ones and the saved sets (alpha
     /// 5, lane TB).
     tabs: tabbing::TabsState,
@@ -1509,6 +1511,7 @@ impl App {
             running_typed: false,
             tool_overrides: startup.tools,
             helper_programs: startup.helper_programs,
+            crypt: crate::crypt::CryptState::default(),
             tabs: tabbing::TabsState::new(startup.tab_sets),
             tree: crate::tree::TreeState::default(),
         };
