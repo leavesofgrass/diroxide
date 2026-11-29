@@ -137,3 +137,60 @@ impl Runtime {
         }
     }
 }
+
+/// Safety rule 6 of lane VF (alpha 6): a program the runtime starts gets
+/// the documented `DIRO_` variables and nothing else of diroxide's; none
+/// carries a secret. The test lives here because the program's making is
+/// private to the runtime; no program starts.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::request::{Spawn, SpawnKind};
+    use diroxide_core::Place;
+
+    #[test]
+    fn a_started_program_gets_only_the_documented_diro_variables() {
+        let folder = tempfile::tempdir().unwrap();
+        let state = folder.path().join("state");
+        let config = folder.path().join("config");
+        let work = folder.path().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(work.join("a.txt"), b"a").unwrap();
+        let runtime = Runtime::with_local().with_paths(diroxide_config::Paths::new(config, state));
+        let here = Place::parse(&work.to_string_lossy()).unwrap();
+        let file = here.join("a.txt").unwrap();
+        for kind in [
+            SpawnKind::Shell,
+            SpawnKind::CommandLine("echo".to_owned()),
+            SpawnKind::Editor(file.clone()),
+        ] {
+            let spawn = Spawn {
+                kind,
+                folder: here.clone(),
+                other: here.clone(),
+                cursor: Some(file.clone()),
+                selection: vec![file.clone()],
+            };
+            let program = runtime.program_for(&spawn).unwrap();
+            let mut names: Vec<&str> = program.env.iter().map(|(n, _)| n.as_str()).collect();
+            names.sort_unstable();
+            assert_eq!(
+                names,
+                [
+                    "DIRO_ACTIVE",
+                    "DIRO_CURSOR",
+                    "DIRO_LEVEL",
+                    "DIRO_OTHER",
+                    "DIRO_SELECTION_FILE"
+                ]
+            );
+            // None named for a secret.
+            assert!(
+                names
+                    .iter()
+                    .all(|n| !["PASS", "KEY", "SECRET"].iter().any(|s| n.contains(s))),
+                "{names:?}"
+            );
+        }
+    }
+}
