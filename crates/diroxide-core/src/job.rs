@@ -116,12 +116,15 @@ pub enum JobKind {
     /// streams on Windows) of one entry, the old bytes kept for undo
     /// (alpha 6, the extended-attribute editor).
     EditExtended,
-    /// Write an audio file's tags: a staged copy read back, then put in
-    /// the file's place, the old file to the trash first (alpha 6).
+    /// Write an audio file's tags: the tags go into a copy beside the
+    /// file, which is read back and compared; the original is renamed
+    /// aside, the copy takes its name, and the old file goes to the trash
+    /// last (alpha 6, ruling R16).
     EditTags,
-    /// Replace marked duplicates with links to the copies kept, after a
-    /// byte-for-byte reread, the marked copies to the trash first (alpha
-    /// 6).
+    /// Replace marked duplicates with links to the copies kept: the link
+    /// is made under a temporary name first, the bytes are compared, and
+    /// only then is the link put in the marked copy's place, the marked
+    /// copy to the trash (alpha 6, ruling R15).
     Deduplicate,
     /// A kind this version does not know. Never planned.
     #[serde(other)]
