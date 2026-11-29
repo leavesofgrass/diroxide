@@ -580,6 +580,11 @@ impl App {
         let job = self.next_job_id();
         let here = self.panel(self.active).place().clone();
         let there = self.panel(self.active.other()).place().clone();
+        // The planning is on the Jobs line, so the owner hears it is
+        // working and Cancel stops it (the runtime registers its control).
+        let line = words::planning(&title_of(name));
+        let now = self.now();
+        self.jobs.begin(job, JobKind::Compare, line.clone(), now);
         self.tasks_ask(TasksAsk::Plan {
             job,
             name: name.to_owned(),
@@ -588,7 +593,10 @@ impl App {
             clock: self.tasks_clock(),
             types: SharedTypes(Arc::clone(&self.types)),
         });
-        Vec::new()
+        vec![
+            Effect::Redraw(Redraw::JobsLine),
+            self.say(Message::status(line)),
+        ]
     }
 
     /// A plan came back: the dry run's listing, or the run's question
@@ -805,11 +813,18 @@ impl App {
                 effects
             }
             TasksNote::Planned {
+                job,
                 purpose,
                 result,
                 question,
-                ..
-            } => self.task_planned(purpose, result, question),
+            } => {
+                // The planning leaves the Jobs line; a run takes the same
+                // job again only after the owner's yes.
+                self.jobs.finish(job);
+                let mut effects = vec![Effect::Redraw(Redraw::JobsLine)];
+                effects.extend(self.task_planned(purpose, result, question));
+                effects
+            }
             TasksNote::Ran {
                 run,
                 reported,

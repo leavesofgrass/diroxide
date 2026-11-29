@@ -18,7 +18,7 @@ use std::sync::Arc;
 use diroxide_vfs::{OpContext, VfsError, WriteMode};
 
 use diroxide_config::{Paths, TaskConfig};
-use diroxide_core::filter::{Filter, FilterOptions, Lookup, Unknown};
+use diroxide_core::filter::{Expr, Field, Filter, FilterOptions, Flag, Lookup, Test, Unknown};
 use diroxide_core::{Clock, Entry, Place, PlaceKind};
 use diroxide_filetype::TypeRegistry;
 use diroxide_ops::Engine;
@@ -129,10 +129,29 @@ impl AppTaskFilter {
         let groups = types.group_names();
         let filter = Filter::parse_with_groups(text, &FilterOptions::default(), &groups)
             .map_err(|error| format!("Task {name}: filter needs care: {error}."))?;
+        // The entries a task lists carry no labels, so a label term would
+        // read as "no label" and `not label keep` would take every file:
+        // never planned as if the term were not there.
+        if names_a_label(filter.expr()) {
+            return Err(words::FILTER_NAMES_A_LABEL.to_owned());
+        }
         Ok(Self {
             evaluator: filter.evaluator(clock),
             types,
         })
+    }
+}
+
+/// Whether a filter tests a label anywhere: `label NAME` or `labeled`.
+fn names_a_label(expr: &Expr) -> bool {
+    match expr {
+        Expr::Test { test, .. } => {
+            test.field() == Some(Field::Label) || matches!(test, Test::Flag(Flag::Labeled))
+        }
+        Expr::Not(inner) => names_a_label(inner),
+        Expr::And(parts) | Expr::Or(parts) => parts.iter().any(names_a_label),
+        // A shape this lane does not know is taken to name one.
+        _ => true,
     }
 }
 
@@ -153,7 +172,7 @@ fn modified(file: &Path) -> i64 {
 /// Marks a ledger's unsaid refusal as said; a mark that cannot be written
 /// is a warning, and the refusal is said again next time (ruling R23).
 fn mark(ledger: &RunLedger, warnings: &mut Vec<String>) -> Option<String> {
-    let line = ledger.unsaid_refusal().ok().flatten()?;
+    let line = ledger.unsaid_not_run().ok().flatten()?;
     if let Err(error) = ledger.mark_said(&line) {
         warnings.push(error.to_string());
     }
@@ -183,7 +202,9 @@ fn list(paths: &Paths) -> TasksNote {
                     .latest()
                     .ok()
                     .flatten()
-                    .filter(|line| line.outcome == RunOutcome::Refused)
+                    .filter(|line| {
+                        matches!(line.outcome, RunOutcome::Refused | RunOutcome::Stopped)
+                    })
                     .map(|line| line.said)
             });
             TaskListRow {
@@ -246,6 +267,7 @@ fn save_script(
     }
     let source = match from {
         ScriptFrom::Sync(plan) => ScriptSource::Sync(plan),
+        ScriptFrom::Rename(plan) => ScriptSource::Rename(plan),
         ScriptFrom::Task(name) => ScriptSource::Task(name),
     };
     let header = ScriptHeader { file_name, clock };
@@ -500,6 +522,18 @@ fn plan_one(
         Some(preset) => preset_of(paths, preset)?,
         None => None,
     };
+    // A `{meta:FIELD}` placeholder needs the file's details, which a task
+    // does not read yet: refused before anything is planned, so no name
+    // is ever made from a value that is not there.
+    if let diroxide_ops::tasks::TaskAction::Rename { recipe, .. } = &checked.action {
+        let reads_details = [preset.as_ref(), recipe.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|recipe| !recipe.meta_field_keys().is_empty());
+        if reads_details {
+            return Err(words::RENAME_NEEDS_DETAILS.to_owned());
+        }
+    }
     let filter = match &checked.filter {
         Some(text) => Some(AppTaskFilter::new(
             &checked.name,
@@ -519,7 +553,38 @@ fn plan_one(
         lookup: None,
         filter: filter.as_ref().map(|filter| filter as &dyn TaskFilter),
     };
-    let plan = plan_task(&checked, &places, &inputs).map_err(|error| error.to_string())?;
+    let planned = plan_task(&checked, &places, &inputs);
+    // A cancel during the compare can leave a partial plan: never shown.
+    if let Some(line) = cancelled(control) {
+        return Err(line);
+    }
+    let plan = planned.map_err(|error| error.to_string())?;
     let question = record_of(paths, name)?.question(&plan);
     Ok((plan, question))
+}
+
+/// The line for a planning the owner cancelled, when it was: "Planning
+/// cancelled; nothing was changed" (39 cells).
+fn cancelled(control: &diroxide_ops::JobControl) -> Option<String> {
+    control
+        .cancel
+        .is_cancelled()
+        .then(|| words::PLANNING_CANCELLED.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cancelled_planning_says_so_and_shows_no_plan() {
+        let control = diroxide_ops::JobControl::new();
+        assert_eq!(cancelled(&control), None);
+        control.cancel.cancel();
+        assert_eq!(
+            cancelled(&control).as_deref(),
+            Some("Planning cancelled; nothing was changed")
+        );
+        assert_eq!(words::PLANNING_CANCELLED.chars().count(), 39);
+    }
 }
