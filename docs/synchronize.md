@@ -58,6 +58,10 @@ Changing the tolerance or the hour shift setting after the compare blocks the ru
 
 When the panels' folder watchers report a change under either compared folder, the result and the plan show a first row, "Result is old: folders changed", and it is said once. Synchronize now then refuses: "Result is old: folders changed. Compare again first." Choose Compare again, then plan again. Only the changes the panels' own watchers see count; a change in a folder neither panel shows is not noticed, and the run's own check still skips a step whose file changed.
 
+### Keeping a plan
+
+Save as task keeps the plan's mode and its two folders as a saved task, to run again, and [Tasks](tasks.md) says how. Save as script writes the plan as a file to read and start yourself, and [Scripts](scripts.md) says what it holds and refuses. Neither one runs anything. A saved task, and a script in the diro form, compare again each time they run, so rows you left out or turned around are not kept.
+
 ## The question
 
 "Synchronize now" first asks the plugins' hooks, if any are on: a `before_copy` hook is asked about the copies and a `before_delete` hook about the removals ([hooks](hooks.md#synchronize-and-batch-rename) says how). Then comes the question. It starts on No, and it lists the removals first when there are any:
@@ -101,7 +105,7 @@ The exit codes are 0 for done or a dry run, 1 for could not run, refused, a No, 
 - The compare and the run start at once. They do not wait in the queue behind other jobs.
 - Compare progress is spoken but does not update the Jobs list's line.
 - "By contents" is covered by the engine's tests, and has not been tried by hand on a large tree.
-- No rsync engine, no saved synchronize tasks and no Save as script yet.
+- No rsync engine.
 - The staleness notice depends on the panels' folder watchers, as said above.
 - The two "copy toward" commands have no default keys.
 
@@ -111,6 +115,8 @@ The exit codes are 0 for done or a dry run, 1 for could not run, refused, a No, 
 
 - [Compare files and folders](compare.md)
 - [Duplicates](duplicates.md)
+- [Tasks](tasks.md)
+- [Scripts](scripts.md)
 - [Hooks](hooks.md)
 - [Volumes and the trash](volumes-trash.md)
 - [Customizing keys](customizing-keys.md)
