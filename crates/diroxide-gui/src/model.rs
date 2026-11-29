@@ -70,6 +70,11 @@ pub struct RowView {
     /// every row a theme maps nothing for. The row's type and group are
     /// said in words either way; the color is the extra.
     pub group: Option<ColorRole>,
+    /// How many steps in the row is drawn, for the eye only: a folder
+    /// tree's row by its level (the terminal's two cells a level). Never
+    /// in the name, so the words start at the first cell for a screen
+    /// reader. 0 for every panel's row.
+    pub indent: usize,
 }
 
 impl RowView {
@@ -95,7 +100,15 @@ impl RowView {
             enabled: row.enabled,
             role: PanelRole::Text,
             group: None,
+            indent: 0,
         }
+    }
+
+    /// The same row drawn `steps` in, for the eye only (a tree's level).
+    #[must_use]
+    pub fn with_indent(mut self, steps: usize) -> Self {
+        self.indent = steps;
+        self
     }
 
     /// The same row drawn in `role`.
@@ -210,8 +223,9 @@ pub fn side_word(side: Side) -> &'static str {
 }
 
 /// A panel's tab after what it shows, a comma first: ", tab 2 of 3", with
-/// the lock when one holds (", tab 2 of 3, locked"); empty with one tab,
-/// so a panel of one tab says nothing of tabs (the app's rule, lane TB).
+/// the lock when one holds (", tab 2 of 3, locked"); a lone tab says its
+/// lock alone (", locked", lane VF), and a lone free tab nothing, so a
+/// panel of one tab says nothing of tabs (the app's rule, lane TB).
 pub fn tab_after(app: &App, side: Side) -> String {
     app.tab_title_words(side)
         .map(|tab| format!(", {tab}"))
@@ -418,6 +432,97 @@ pub fn panel_view(app: &App, side: Side, top: usize, page: usize) -> PanelView {
     }
 }
 
+/// The folder tree's list box (alpha 6, lane TW), from
+/// [`App::tree_rows`] alone: named by [`App::tree_title`] ("Folder
+/// tree"), each option the row's words exactly as the app gives them
+/// ("work, level 4, expanded, 2 folders"), the focus the tree's, and with
+/// no rows the app's own line ("Reading folders", "Folder tree: not
+/// available in an archive"), as a panel's empty list says it. The level
+/// reaches the drawing only, as indentation; the window computes no
+/// level, count or state of its own. `None` while Folder tree is off.
+pub fn tree_view(app: &App, top: usize, page: usize) -> Option<PanelView> {
+    let list = app.tree_rows()?;
+    let title = app.tree_title();
+    let total = list.len();
+    let focus = list.focus_index();
+    let top = scroll_top(top, focus, page, total);
+    let range = window_range(top, page, total);
+    let in_name = states_in_name();
+    let rows = list.rows()[range.clone()]
+        .iter()
+        .map(|row| {
+            let level = app.tree_row_facts(&row.id).map_or(1, |facts| facts.level);
+            RowView::of(row, in_name)
+                .with_role(PanelRole::Folder)
+                .with_indent(level.saturating_sub(1))
+        })
+        .collect();
+    // One list while the tree is the same tree: its rows keep their nodes
+    // as folders open and close; one tree per panel is two lists.
+    let mut hasher = DefaultHasher::new();
+    "folder-tree".hash(&mut hasher);
+    title.hash(&mut hasher);
+    Some(PanelView {
+        side: app.active_side(),
+        name: title.clone(),
+        header: title,
+        generation: hasher.finish(),
+        total,
+        top,
+        first: range.start,
+        rows,
+        focus,
+        active: app.in_tree(),
+        empty: display_name(list.empty_text()).into_owned(),
+        columns: String::new(),
+    })
+}
+
+/// The view a list box starts with when it shows nothing yet (the
+/// folder tree's while Folder tree is off; it is stashed then).
+pub fn blank_view(side: Side) -> PanelView {
+    PanelView {
+        side,
+        name: String::new(),
+        header: String::new(),
+        generation: 0,
+        total: 0,
+        top: 0,
+        first: 0,
+        rows: Vec::new(),
+        focus: None,
+        active: false,
+        empty: String::new(),
+        columns: String::new(),
+    }
+}
+
+/// The width of one cell of the row font, in logical pixels: the
+/// terminal's cell, for the folder tree's column, whose width the
+/// `tree.width` setting gives in cells.
+/// Six tenths of the row font's 16 pixels (`widgets::paint::TEXT_SIZE`,
+/// which is built with the window's feature only; a test holds the two
+/// together).
+pub const TREE_CELL_PX: f64 = 9.6;
+
+/// The panels' gap beside the folder tree's column, in logical pixels.
+pub const TREE_GAP_PX: f64 = 6.0;
+
+/// Where the folder tree's list box goes in a window `width` logical
+/// pixels wide with a column of `cells` cells ([`App::tree_width`]): its
+/// column's width in pixels when the panels keep 40 cells beside it (the
+/// terminal's rule, `tree_column` in the terminal's view), `None` when
+/// they would keep fewer, and always in the single layout. With `None`
+/// the tree takes the active panel's place while it has the focus.
+pub fn tree_column_width(width: f64, cells: u16, single: bool) -> Option<f64> {
+    if single {
+        return None;
+    }
+    let column = f64::from(cells) * TREE_CELL_PX;
+    let panels = width - column - TREE_GAP_PX;
+    (panels >= 40.0 * TREE_CELL_PX).then_some(column)
+}
+
 /// The columns a panel's rows say after the name, in their order, as a
 /// header in words (alpha 4's request MA 6: the rows said the cells only):
 /// "Columns: Name, Size, Modified, Artist". A field's column is said by
@@ -507,6 +612,7 @@ impl ListView {
                 enabled: true,
                 role: PanelRole::Text,
                 group: None,
+                indent: 0,
             })
             .collect();
         let total = rows.len();

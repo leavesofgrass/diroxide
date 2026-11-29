@@ -24,6 +24,8 @@ mod every_purpose;
 #[cfg(feature = "gui")]
 mod focus_mode;
 #[cfg(feature = "gui")]
+mod folder_tree;
+#[cfg(feature = "gui")]
 mod goldens;
 #[cfg(feature = "gui")]
 mod gui_keys;

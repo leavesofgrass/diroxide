@@ -1,10 +1,11 @@
 //! Every dialog purpose (R27's commit 25, R30's commit 114): the app's
-//! dialogs are 153 purposes drawn as seven shapes: the 77 variants of
+//! dialogs are 175 purposes drawn as seven shapes: the 77 variants of
 //! `Purpose` in `crates/diroxide-app/src/app.rs`, and the 35 lists and
 //! questions the alpha 4 lanes host under `Organize` and `RunArchive`,
 //! each with its own name (`Wants::purpose` in `app/organize.rs`), and
 //! since alpha 5 the tabs' 4 and the 37 dialogs the app lanes host in
-//! their own files ([`HOSTED_FILES`]), 153 in all. This
+//! their own files ([`HOSTED_FILES`]), and alpha 6's 22 in three more
+//! such files (tasks, extended attributes, tags), 175 in all. This
 //! test opens each one the app can open from a test through the window,
 //! checking that the dialog has a name and that the keyboard focus is on
 //! a named control inside it. The purposes it cannot open are listed
@@ -18,10 +19,11 @@
 //! system; every window runs its helper programs through a tools double
 //! that starts none, and Open with lists two made-up programs.
 //!
-//! The purposes are opened in six tests of about nineteen each, so a
-//! loaded machine stretches six short tests that run side by side rather
+//! The purposes are opened in nine tests of about nineteen each, so a
+//! loaded machine stretches nine short tests that run side by side rather
 //! than one long one (the run of over eight minutes AE saw while another
-//! lane built, Saturday, November 7, 2026).
+//! lane built, Saturday, November 7, 2026). The extended-attribute
+//! editor's six open over the engine's fake provider (`rig::over_fake`).
 
 #![allow(clippy::unwrap_used)]
 
@@ -46,8 +48,11 @@ const UNREACHABLE: &[(&str, &str)] = &[];
 /// 35 hosted lists and questions of alpha 4, the 4 of the tabs, and
 /// alpha 5's 37: batch rename's 17, compare and synchronize's 6,
 /// duplicates' 7 and the lists' 7 (lane AS added FlatCopy, the
-/// keep-folders question).
-const PURPOSES: usize = 153;
+/// keep-folders question); and alpha 6's 22: saved tasks and scripts'
+/// 11, the extended-attribute editor's 6, tags and labels as text's 5,
+/// and the duplicates' follow-ups' 4 (lane FA: the link's kind and
+/// question, the delete for good's question and its typed count).
+const PURPOSES: usize = 179;
 
 /// The purposes whose scenario may say "not made on this system", each
 /// for its reason: a symbolic link needs Developer Mode on Windows; the
@@ -106,12 +111,17 @@ fn purpose_names() -> BTreeSet<String> {
 /// 4's under `Organize`, and alpha 5's batch rename (RA), compare and
 /// synchronize (SA), duplicates (DA) and lists (LA). A lane that hosts
 /// dialogs in a new file adds it here, or its purposes go unopened.
-const HOSTED_FILES: [&str; 5] = [
+const HOSTED_FILES: [&str; 8] = [
     "app/organize.rs",
     "app/renaming.rs",
     "app/syncing.rs",
     "app/duplicates.rs",
     "app/collections.rs",
+    // Alpha 6: saved tasks and scripts (KA), the extended-attribute
+    // editor (XA), tags and labels as text (GA).
+    "app/tasks.rs",
+    "app/extended.rs",
+    "app/tags.rs",
 ];
 
 #[test]
@@ -389,7 +399,332 @@ fn scenarios() -> Vec<(&'static str, &'static str, Open)> {
     all.extend(sync_scenarios());
     all.extend(dups_scenarios());
     all.extend(lists_scenarios());
+    all.extend(tasks_scenarios());
+    all.extend(extended_scenarios());
+    all.extend(tags_scenarios());
     all
+}
+
+/// A place as a TOML literal string, for a task file.
+fn literal(path: &Path) -> String {
+    format!("'{}'", path.display())
+}
+
+/// The mirror task: `work` mirrored to `copies`, never approved, so its
+/// removal of `copies`' old.txt asks first.
+fn mirror_task(root: &Path) -> String {
+    format!(
+        "name = \"photos-to-nas\"\nkind = \"synchronize\"\nhere = {}\nthere = {}\nmode = \"mirror-there\"\non-question = \"stop\"\n\n[trigger]\nkind = \"manual\"\n",
+        literal(&root.join("work")),
+        literal(&root.join("copies"))
+    )
+}
+
+/// The rename task, the one kind that needs no approval: spaces to
+/// hyphens, then lower case, over `work`, where `My Notes.TXT` changes.
+fn rename_task(root: &Path) -> String {
+    format!(
+        "name = \"tidy-names\"\nkind = \"rename\"\nhere = {}\n\n[trigger]\nkind = \"manual\"\n\n[[rename.pass]]\n[[rename.pass.rule]]\nkind = \"replace\"\nfind = \" \"\nwith = \"-\"\n\n[[rename.pass.rule]]\nkind = \"case\"\nform = \"lower\"\n",
+        literal(&root.join("work"))
+    )
+}
+
+/// A window over `work` (here) and `copies` (there) with these task
+/// files in the test's own config folder; its launcher starts nothing,
+/// its helper programs go to the tools double, and Open with lists two
+/// made-up programs, so one stray Enter can start nothing.
+fn tasks_window(root: &Path, tasks: &[(&str, String)]) -> Rig {
+    use diroxide_gui::spawn::{Planned, WindowLauncher};
+    let work = world(root);
+    std::fs::write(work.join("My Notes.TXT"), b"notes").unwrap();
+    let there = root.join("copies");
+    std::fs::create_dir_all(&there).unwrap();
+    std::fs::write(there.join("old.txt"), b"only there").unwrap();
+    let folder = root.join("config").join(Paths::TASKS);
+    std::fs::create_dir_all(&folder).unwrap();
+    for (name, text) in tasks {
+        std::fs::write(folder.join(format!("{name}.toml")), text).unwrap();
+    }
+    let (mut app, runtime) = app_with(&work, &there, |_| {});
+    let tools = Arc::new(WindowTools::finding(&[]));
+    app.set_tool_runner(tools.clone());
+    let paths = Paths::new(root.join("config"), root.join("state"));
+    let launcher = WindowLauncher::with_starter(Box::new(|_: &Planned| Ok(())));
+    let runtime = runtime
+        .with_paths(paths)
+        .with_components_offline()
+        .with_tool_runner(tools)
+        .with_open_with(Arc::new(TwoPrograms))
+        .with_launcher(Arc::new(launcher));
+    Rig::new(app, runtime)
+}
+
+/// The Tasks list with the mirror task saved.
+fn tasks_list(root: &Path) -> Rig {
+    let mut rig = tasks_window(root, &[("photos-to-nas", mirror_task(root))]);
+    rig.run("app.tasks");
+    rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("TasksList"));
+    rig
+}
+
+/// A task's actions: the mirror task's.
+fn task_actions(root: &Path) -> Rig {
+    let mut rig = tasks_list(root);
+    answer(&mut rig, "photos-to-nas");
+    rig
+}
+
+/// The new task's form.
+fn task_form(root: &Path) -> Rig {
+    let mut rig = tasks_window(root, &[]);
+    rig.run("tasks.new");
+    rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("TaskForm"));
+    rig
+}
+
+/// Saved tasks and scripts (alpha 6, lane KA): no scenario chooses Edit
+/// file or Remove, answers Yes to a run, or presses Enter where a file
+/// would be written (the task's places, Save task, a script's name).
+fn tasks_scenarios() -> Vec<(&'static str, &'static str, Open)> {
+    vec![
+        ("TasksList", "Tasks: 1 saved", |root| Some(tasks_list(root))),
+        ("TaskActions", "", |root| Some(task_actions(root))),
+        ("TaskApprove", "", |root| {
+            let mut rig = task_actions(root);
+            answer(&mut rig, "run");
+            rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("TaskApprove"));
+            Some(rig)
+        }),
+        ("TaskRun", "", |root| {
+            let mut rig = tasks_window(root, &[("tidy-names", rename_task(root))]);
+            rig.run("app.tasks");
+            rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("TasksList"));
+            answer(&mut rig, "tidy-names");
+            answer(&mut rig, "run");
+            rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("TaskRun"));
+            Some(rig)
+        }),
+        ("TaskName", "", |root| {
+            let mut rig = sync_plan(root);
+            rig.run("tasks.save");
+            rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("TaskName"));
+            Some(rig)
+        }),
+        ("TaskPlaces", "", |root| {
+            let mut rig = sync_plan(root);
+            rig.run("tasks.save");
+            rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("TaskName"));
+            rig.type_text("photos-to-nas");
+            rig.press("enter");
+            rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("TaskPlaces"));
+            Some(rig)
+        }),
+        ("TaskForm", "New task", |root| Some(task_form(root))),
+        ("TaskFormChoice", "", |root| {
+            let mut rig = task_form(root);
+            answer(&mut rig, "kind");
+            Some(rig)
+        }),
+        ("TaskFormText", "", |root| {
+            let mut rig = task_form(root);
+            answer(&mut rig, "name");
+            Some(rig)
+        }),
+        ("ScriptForms", "Save as script", |root| {
+            let mut rig = task_actions(root);
+            answer(&mut rig, "script");
+            rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("ScriptForms"));
+            Some(rig)
+        }),
+        ("ScriptName", "", |root| {
+            let mut rig = task_actions(root);
+            answer(&mut rig, "script");
+            rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("ScriptForms"));
+            choose(&mut rig, "");
+            rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("ScriptName"));
+            Some(rig)
+        }),
+    ]
+}
+
+/// A window over the engine's fake provider, `f1.txt` focused, carrying
+/// `user.note`, a short text value: the attributes live in memory, so
+/// they open on every system and nothing touches the disk.
+fn extended_items(_root: &Path) -> Rig {
+    use crate::rig::{made_up, over_fake};
+    let fake = diroxide_ops::fake::FakeProvider::new();
+    let f1 = made_up("/set/attrs/work/f1.txt");
+    fake.add_file(&f1, b"one");
+    fake.add_folder(&made_up("/set/attrs/there"));
+    fake.set_extended_now(&f1, "user.note", b"a short note");
+    let mut rig = over_fake(
+        &fake,
+        &made_up("/set/attrs/work"),
+        &made_up("/set/attrs/there"),
+        |_| {},
+    )
+    .unwrap();
+    focus(&mut rig, "f1.txt");
+    rig.run("file.extended");
+    rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("ExtendedItems"));
+    rig
+}
+
+/// The value of `user.note`.
+fn extended_value(root: &Path) -> Rig {
+    let mut rig = extended_items(root);
+    answer(&mut rig, "item:user.note");
+    rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("ExtendedValue"));
+    rig
+}
+
+/// The extended-attribute editor (alpha 6, lane XA), over the fake: no
+/// scenario presses Enter on a value or answers Yes to a removal.
+fn extended_scenarios() -> Vec<(&'static str, &'static str, Open)> {
+    vec![
+        ("ExtendedItems", "", |root| Some(extended_items(root))),
+        ("ExtendedValue", "", |root| Some(extended_value(root))),
+        ("ExtendedAddName", "", |root| {
+            let mut rig = extended_items(root);
+            answer(&mut rig, "add");
+            Some(rig)
+        }),
+        ("ExtendedAddValue", "", |root| {
+            let mut rig = extended_items(root);
+            answer(&mut rig, "add");
+            rig.type_text("user.added");
+            rig.press("enter");
+            rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("ExtendedAddValue"));
+            Some(rig)
+        }),
+        ("ExtendedEditValue", "", |root| {
+            let mut rig = extended_value(root);
+            answer(&mut rig, "edit");
+            Some(rig)
+        }),
+        ("ExtendedRemove", "", |root| {
+            let mut rig = extended_value(root);
+            answer(&mut rig, "remove");
+            Some(rig)
+        }),
+    ]
+}
+
+/// An ID3 version 2.3 tag of text frames (the app's tag tests' bytes).
+fn id3v23(frames: &[(&str, &str)]) -> Vec<u8> {
+    let mut body = Vec::new();
+    for (id, value) in frames {
+        let mut text = vec![0];
+        text.extend_from_slice(value.as_bytes());
+        body.extend_from_slice(id.as_bytes());
+        body.extend_from_slice(&u32::try_from(text.len()).unwrap().to_be_bytes());
+        body.extend_from_slice(&[0, 0]);
+        body.extend_from_slice(&text);
+    }
+    let size = u32::try_from(body.len()).unwrap();
+    let mut out = b"ID3\x03\x00\x00".to_vec();
+    out.extend_from_slice(&[
+        ((size >> 21) & 0x7F) as u8,
+        ((size >> 14) & 0x7F) as u8,
+        ((size >> 7) & 0x7F) as u8,
+        (size & 0x7F) as u8,
+    ]);
+    out.extend_from_slice(&body);
+    out
+}
+
+/// A short silent song with a title, made from bytes in the test: 462
+/// MPEG-1 Layer III frames at 128 kbps and 44.1 kHz.
+fn song() -> Vec<u8> {
+    let mut out = id3v23(&[
+        ("TIT2", "Example Song"),
+        ("TPE1", "Ada Example"),
+        ("TALB", "Example Album"),
+    ]);
+    for _ in 0..462 {
+        out.extend_from_slice(&[0xFF, 0xFB, 0x90, 0x00]);
+        out.extend(std::iter::repeat_n(0u8, 417 - 4));
+    }
+    out
+}
+
+/// The tag form of song.mp3, a file the test made in its own folder.
+fn tag_form(root: &Path) -> Rig {
+    std::fs::create_dir_all(root.join("work")).unwrap();
+    std::fs::write(root.join("work").join("song.mp3"), song()).unwrap();
+    let mut rig = window_no_start(root);
+    focus(&mut rig, "song.mp3");
+    rig.run("file.edit-tags");
+    rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("TagForm"));
+    rig
+}
+
+/// Edit labels as text on notes.txt: the buffer written into the test's
+/// own state folder, the editor planned and dropped by the launcher that
+/// starts nothing, then "Done editing?".
+fn labels_done(root: &Path) -> Rig {
+    let mut rig = window_no_start(root);
+    focus(&mut rig, "notes.txt");
+    rig.run("label.edit-as-text");
+    rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("LabelsEditorDone"));
+    rig
+}
+
+/// Tags and labels as text (alpha 6, lane GA): no scenario answers Yes
+/// to the tag write or the labels' change; the one Yes is "Done
+/// editing?", which only reads the buffer back.
+fn tags_scenarios() -> Vec<(&'static str, &'static str, Open)> {
+    vec![
+        ("TagForm", "Tags of song.mp3", |root| Some(tag_form(root))),
+        ("TagField", "", |root| {
+            let mut rig = tag_form(root);
+            answer(&mut rig, "field-0");
+            Some(rig)
+        }),
+        ("TagWrite", "", |root| {
+            let mut rig = tag_form(root);
+            answer(&mut rig, "field-0");
+            rig.type_text(" Two");
+            rig.press("enter");
+            rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("TagForm"));
+            answer(&mut rig, "write");
+            rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("TagWrite"));
+            Some(rig)
+        }),
+        ("LabelsEditorDone", "Done editing", |root| {
+            Some(labels_done(root))
+        }),
+        ("LabelsChange", "", |root| {
+            let mut rig = labels_done(root);
+            // The test's own buffer gains a label for notes.txt.
+            let state = root.join("state");
+            let buffer = std::fs::read_dir(&state)
+                .unwrap()
+                .filter_map(Result::ok)
+                .map(|e| e.path())
+                .find(|p| {
+                    p.file_name()
+                        .is_some_and(|n| n.to_string_lossy().starts_with("labels-"))
+                })
+                .unwrap();
+            std::fs::write(&buffer, "notes.txt: Work\n").unwrap();
+            let Some((dialog, _)) = rig.f.app().dialog() else {
+                return Some(rig);
+            };
+            let now = rig.now;
+            rig.f.event(
+                &mut HostOf(&mut rig.h),
+                AppEvent::Answer {
+                    dialog,
+                    answer: Answer::Yes,
+                },
+                now,
+            );
+            rig.settle();
+            rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("LabelsChange"));
+            Some(rig)
+        }),
+    ]
 }
 
 /// The window over `work` whose launcher starts nothing: the editor door
@@ -673,11 +1008,112 @@ fn dups_scenarios() -> Vec<(&'static str, &'static str, Open)> {
             rig.run("dups.keep");
             rig.press("enter");
             rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("DupsGroups"));
-            choose(&mut rig, "Trash the marked");
+            choose(&mut rig, "Move the marked to the trash");
             rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("DupsTrash"));
             Some(rig)
         }),
+        ("DupsLinkKind", "Which kind of link", |root| {
+            let mut rig = dups_marked(root);
+            rig.run("dups.link");
+            rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("DupsLinkKind"));
+            Some(rig)
+        }),
+        // The question only: no scenario answers Yes to a link.
+        ("DupsLink", "Link 1 copy", |root| {
+            let mut rig = dups_marked(root);
+            answer(&mut rig, "hard");
+            rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("DupsLink"));
+            Some(rig)
+        }),
+        // The question only: no scenario answers Yes to it.
+        ("DupsForGood", "Delete 1 file for good", |root| {
+            let mut rig = dups_marked(root);
+            answer(&mut rig, "for-good");
+            rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("DupsForGood"));
+            Some(rig)
+        }),
+        // The field only: nothing is typed into it.
+        ("DupsForGoodCount", "Type 1 to delete", |root| {
+            Some(dups_for_good_count(root))
+        }),
     ]
+}
+
+/// The delete for good's typed-count field (lane FA), on the lead's
+/// ruling the one scenario that answers Yes to DupsForGood: that Yes
+/// only opens the field. Over the test's own folder, the trash a double
+/// that holds one made-up item, never the owner's. Nothing is typed.
+fn dups_for_good_count(root: &Path) -> Rig {
+    let work = root.join("work");
+    std::fs::create_dir_all(work.join("Photos")).unwrap();
+    std::fs::write(work.join("copy-one.txt"), b"the same words").unwrap();
+    std::fs::write(work.join("Photos").join("copy-two.txt"), b"the same words").unwrap();
+    let gone = diroxide_core::Place::parse(work.join("gone.txt").to_str().unwrap()).unwrap();
+    let mut rig = window_over(root, Doubles::default(), Some(OneItemBin::holding(gone)));
+    rig.run("dups.find");
+    rig.press("enter");
+    choose(&mut rig, "Find now");
+    rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("DupsGroups"));
+    rig.run("dups.keep");
+    rig.press("enter");
+    rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("DupsGroups"));
+    answer(&mut rig, "for-good");
+    rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("DupsForGood"));
+    let Some((dialog, _)) = rig.f.app().dialog() else {
+        return rig;
+    };
+    let now = rig.now;
+    rig.f.event(
+        &mut HostOf(&mut rig.h),
+        AppEvent::Answer {
+            dialog,
+            answer: Answer::Yes,
+        },
+        now,
+    );
+    // The window draws the field, as after any step.
+    rig.settle();
+    rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("DupsForGoodCount"));
+    rig
+}
+
+/// The typed-count field says what to type, takes nothing, and Escape
+/// leaves it with both copies still on the disk.
+#[test]
+fn the_delete_for_good_count_field_deletes_nothing_on_escape() {
+    let root = tempfile::Builder::new()
+        .prefix("gui-it-for-good-")
+        .tempdir()
+        .unwrap();
+    let mut rig = dups_for_good_count(root.path());
+    assert_eq!(rig.f.app().dialog_purpose(), Some("DupsForGoodCount"));
+    let (name, role, control) = checked(&rig).unwrap();
+    assert_eq!(name, "Type 1 to delete 1 file for good");
+    assert_eq!(control, name);
+    assert_eq!(control.chars().count(), 32);
+    assert_eq!(role, Role::TextInput);
+    rig.press("escape");
+    rig.settle();
+    let work = root.path().join("work");
+    assert!(work.join("copy-one.txt").exists());
+    assert!(work.join("Photos").join("copy-two.txt").exists());
+    assert!(
+        rig.spoken()
+            .iter()
+            .any(|s| s.contains("Nothing deleted for good.")),
+        "{:?}",
+        rig.spoken()
+    );
+}
+
+/// The duplicates' groups with the copies to go marked by the keep rule
+/// (lane FA): the action rows act on them.
+fn dups_marked(root: &Path) -> Rig {
+    let mut rig = dups_groups(root);
+    rig.run("dups.keep");
+    rig.press("enter");
+    rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("DupsGroups"));
+    rig
 }
 
 /// A collection, Trip, holding notes.txt (lane LA).
@@ -1996,7 +2432,9 @@ fn every_purpose_is_opened_or_said_why_not() {
 /// and file times fixed so the words are the same on every run.
 #[test]
 fn the_new_lists_dump_to_their_goldens() {
-    let goldens: [(&str, &str); 8] = [
+    let goldens: [(&str, &str); 9] = [
+        // Alpha 6's Tasks list: one task, no run yet.
+        ("TasksList", "tasks-list"),
         ("Details", "details-list"),
         ("ConvertRecipes", "convert-recipes"),
         ("VerifyReport", "verify-report"),
@@ -2378,7 +2816,7 @@ fn the_palette_opens_over_a_results_list_and_gives_the_focus_back() {
 }
 
 /// The parts the purposes are opened in, each its own test.
-const PARTS: usize = 6;
+const PARTS: usize = 9;
 
 #[test]
 fn every_dialog_purpose_opens_with_a_name_and_a_focus() {
@@ -2410,7 +2848,22 @@ fn every_dialog_purpose_opens_part_six() {
     open_part(5);
 }
 
-/// Opens the purposes of part `part` (every sixth, starting at it), each
+#[test]
+fn every_dialog_purpose_opens_part_seven() {
+    open_part(6);
+}
+
+#[test]
+fn every_dialog_purpose_opens_part_eight() {
+    open_part(7);
+}
+
+#[test]
+fn every_dialog_purpose_opens_part_nine() {
+    open_part(8);
+}
+
+/// Opens the purposes of part `part` (every ninth, starting at it), each
 /// in a window of its own: a named dialog, the focus on a named control
 /// inside it, the app's own purpose the one meant. A scenario may say
 /// "not made on this system" only for a purpose in [`MAY_BE_ABSENT`].

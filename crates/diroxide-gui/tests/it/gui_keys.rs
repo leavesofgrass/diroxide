@@ -36,6 +36,8 @@ fn no_default_in_the_gui_column_uses_a_key_the_window_cannot_get() {
         Layer::Dialog,
         Layer::Viewer,
         Layer::Preview,
+        // The folder tree's own layer (ruling R14).
+        Layer::Tree,
     ];
     for platform in [Platform::Windows, Platform::Other] {
         let keymap = Keymap::defaults_for(KeyColumn::Gui).for_platform(platform);

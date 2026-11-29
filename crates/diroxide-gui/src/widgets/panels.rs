@@ -4,6 +4,12 @@
 //! line and a 40-cell display), or single (the active panel alone; the
 //! other is stashed, out of the drawing and the tree, until Tab). Each
 //! panel is its sort buttons above its list box.
+//!
+//! The folder tree's list box (alpha 6, lane TW) sits at the panels'
+//! left in a column of `tree.width` cells while Folder tree is on, its
+//! node first. In single, or when the panels would keep fewer than 40
+//! cells beside it, it takes the active panel's place while it has the
+//! focus and is stashed otherwise; off, it is stashed.
 
 use diroxide_app::config::Layout;
 use diroxide_core::Side;
@@ -17,7 +23,8 @@ use masonry::kurbo::{Axis, Point, Rect, Size};
 use masonry::layout::{LenReq, Length};
 
 use super::buttons::ButtonRow;
-use super::panel::PanelBox;
+use super::panel::{PanelBox, TreeBox};
+use crate::model::{TREE_GAP_PX, tree_column_width};
 
 /// The gap between the panels, in logical pixels.
 const GAP: f64 = 6.0;
@@ -30,32 +37,50 @@ struct PanelPods {
     list: WidgetPod<PanelBox>,
 }
 
-/// The two panels.
+/// How the folder tree's list box is shown (alpha 6, lane TW).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct TreeShown {
+    /// Folder tree is on.
+    pub on: bool,
+    /// The tree has the focus (`App::in_tree`).
+    pub focused: bool,
+    /// Its column's width in cells (`App::tree_width`).
+    pub cells: u16,
+}
+
+/// The two panels, and the folder tree's list box at their left.
 pub struct Panels {
+    tree: WidgetPod<TreeBox>,
     left: PanelPods,
     right: PanelPods,
     layout: Layout,
     active: Side,
+    shown: TreeShown,
 }
 
 impl Panels {
     /// The panels, each its sort buttons and its list box, in `layout`,
-    /// `active` the one shown alone in single.
+    /// `active` the one shown alone in single; the folder tree's list box
+    /// `tree`, stashed while Folder tree is off.
     pub fn new(
+        tree: NewWidget<TreeBox>,
         left: (NewWidget<ButtonRow>, NewWidget<PanelBox>),
         right: (NewWidget<ButtonRow>, NewWidget<PanelBox>),
         layout: Layout,
         active: Side,
+        shown: TreeShown,
     ) -> Self {
         let side = |(sort, list): (NewWidget<ButtonRow>, NewWidget<PanelBox>)| PanelPods {
             sort: sort.to_pod(),
             list: list.to_pod(),
         };
         Self {
+            tree: tree.to_pod(),
             left: side(left),
             right: side(right),
             layout,
             active,
+            shown,
         }
     }
 
@@ -64,13 +89,18 @@ impl Panels {
         self.layout
     }
 
-    /// Arranges the panels in `layout`, with `active` shown in single.
-    pub fn arrange(this: &mut WidgetMut<'_, Self>, layout: Layout, active: Side) {
-        if this.widget.layout == layout && this.widget.active == active {
+    /// Arranges the panels in `layout`, with `active` shown in single,
+    /// and the tree as `shown` says.
+    pub fn arrange(this: &mut WidgetMut<'_, Self>, layout: Layout, active: Side, shown: TreeShown) {
+        if this.widget.layout == layout
+            && this.widget.active == active
+            && this.widget.shown == shown
+        {
             return;
         }
         this.widget.layout = layout;
         this.widget.active = active;
+        this.widget.shown = shown;
         this.ctx.request_layout();
     }
 }
@@ -86,6 +116,28 @@ fn place(ctx: &mut LayoutCtx<'_>, side: &mut PanelPods, area: Rect) {
     ctx.place_child(&mut side.list, Point::new(area.x0, area.y0 + sort_h));
 }
 
+/// A side's area in `size` in `layout`: half each way side by side,
+/// half each way stacked, the whole in single.
+fn active_area(layout: Layout, side: Side, size: Size) -> Rect {
+    match (layout, side) {
+        (Layout::SideBySide, _) => {
+            let w = ((size.width - GAP) / 2.0).max(0.0);
+            match side {
+                Side::Left => Rect::new(0.0, 0.0, w, size.height),
+                Side::Right => Rect::new(w + GAP, 0.0, w + GAP + w, size.height),
+            }
+        }
+        (Layout::Stacked, _) => {
+            let h = ((size.height - GAP) / 2.0).max(0.0);
+            match side {
+                Side::Left => Rect::new(0.0, 0.0, size.width, h),
+                Side::Right => Rect::new(0.0, h + GAP, size.width, h + GAP + h),
+            }
+        }
+        (Layout::Single, _) => size.to_rect(),
+    }
+}
+
 fn stash(ctx: &mut LayoutCtx<'_>, side: &mut PanelPods, stashed: bool) {
     ctx.set_stashed(&mut side.sort, stashed);
     ctx.set_stashed(&mut side.list, stashed);
@@ -95,6 +147,9 @@ impl Widget for Panels {
     type Action = NoAction;
 
     fn register_children(&mut self, ctx: &mut RegisterCtx<'_>) {
+        // The tree's node comes before the left panel's (the lead's
+        // ruling): a screen reader's browse order is tree, left, right.
+        ctx.register_child(&mut self.tree);
         for side in [&mut self.left, &mut self.right] {
             ctx.register_child(&mut side.sort);
             ctx.register_child(&mut side.list);
@@ -120,34 +175,56 @@ impl Widget for Panels {
         // In single the other panel is stashed: not drawn, not in the
         // tree, and not laid out.
         let single = self.layout == Layout::Single;
-        stash(ctx, &mut self.left, single && self.active != Side::Left);
-        stash(ctx, &mut self.right, single && self.active != Side::Right);
-        match self.layout {
-            Layout::SideBySide => {
-                let w = ((size.width - GAP) / 2.0).max(0.0);
-                place(ctx, &mut self.left, Rect::new(0.0, 0.0, w, size.height));
-                place(
-                    ctx,
-                    &mut self.right,
-                    Rect::new(w + GAP, 0.0, w + GAP + w, size.height),
-                );
-            }
-            Layout::Stacked => {
-                let h = ((size.height - GAP) / 2.0).max(0.0);
-                place(ctx, &mut self.left, Rect::new(0.0, 0.0, size.width, h));
-                place(
-                    ctx,
-                    &mut self.right,
-                    Rect::new(0.0, h + GAP, size.width, h + GAP + h),
-                );
-            }
-            Layout::Single => {
-                let shown = match self.active {
+        let shown = self.shown;
+        let column = if shown.on {
+            tree_column_width(size.width, shown.cells, single)
+        } else {
+            None
+        };
+        // With no room for its column (single, or a narrow window) the
+        // tree takes the active panel's place while it has the focus, and
+        // is out of the tree otherwise; off, it is stashed.
+        let in_place = shown.on && column.is_none() && shown.focused;
+        ctx.set_stashed(&mut self.tree, column.is_none() && !in_place);
+        let hide =
+            |side: Side| (single && self.active != side) || (in_place && self.active == side);
+        let (hide_left, hide_right) = (hide(Side::Left), hide(Side::Right));
+        stash(ctx, &mut self.left, hide_left);
+        stash(ctx, &mut self.right, hide_right);
+        let mut size = size;
+        let mut x0 = 0.0;
+        if let Some(width) = column {
+            ctx.run_layout(&mut self.tree, Size::new(width, size.height));
+            ctx.place_child(&mut self.tree, Point::new(0.0, 0.0));
+            x0 = width + TREE_GAP_PX;
+            size.width = (size.width - x0).max(0.0);
+        }
+        if in_place {
+            let area = active_area(self.layout, self.active, size);
+            ctx.run_layout(&mut self.tree, area.size());
+            ctx.place_child(&mut self.tree, area.origin());
+            for (side, hidden) in [(Side::Left, hide_left), (Side::Right, hide_right)] {
+                if hidden {
+                    continue;
+                }
+                let pods = match side {
                     Side::Left => &mut self.left,
                     Side::Right => &mut self.right,
                 };
-                place(ctx, shown, size.to_rect());
+                place(ctx, pods, active_area(self.layout, side, size));
             }
+            return;
+        }
+        let shift = masonry::kurbo::Vec2::new(x0, 0.0);
+        for (side, hidden) in [(Side::Left, hide_left), (Side::Right, hide_right)] {
+            if hidden {
+                continue;
+            }
+            let pods = match side {
+                Side::Left => &mut self.left,
+                Side::Right => &mut self.right,
+            };
+            place(ctx, pods, active_area(self.layout, side, size) + shift);
         }
     }
 
@@ -168,6 +245,7 @@ impl Widget for Panels {
 
     fn children_ids(&self) -> ChildrenIds {
         ChildrenIds::from_slice(&[
+            self.tree.id(),
             self.left.sort.id(),
             self.left.list.id(),
             self.right.sort.id(),

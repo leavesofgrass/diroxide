@@ -168,3 +168,19 @@ fn every_preset_keeps_the_tab_keys_in_the_window() {
         }
     }
 }
+
+/// A lone locked tab says its lock (lane VF): the list box's name and the
+/// other panel's header carry ", locked"; a lone free tab says nothing.
+#[test]
+fn a_lone_locked_tab_says_its_lock_in_the_window() {
+    let (_dir, mut rig) = window();
+    rig.run("tab.lock");
+    assert_eq!(rig.f.app().tab_count(Side::Left), 1);
+    let names = lists(&rig);
+    assert_eq!(names[0], "Left panel, work, locked", "{names:?}");
+    fits(&names[0]);
+    assert_eq!(names[1], "Right panel, work");
+    rig.press("tab");
+    let header = diroxide_gui::model::inactive_title(rig.f.app(), Side::Left);
+    assert!(header.starts_with("work, locked, left panel"), "{header}");
+}

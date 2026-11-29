@@ -56,8 +56,8 @@ use crate::widgets::announcer::Announcer;
 use crate::widgets::buttons::{ButtonPressed, ButtonRow};
 use crate::widgets::choice::ChoiceAction;
 use crate::widgets::paint;
-use crate::widgets::panel::{PanelAction, PanelBox};
-use crate::widgets::panels::Panels;
+use crate::widgets::panel::{PanelAction, PanelBox, TreeAction, TreeBox};
+use crate::widgets::panels::{Panels, TreeShown};
 use crate::widgets::picture::{PictureAction, PictureBox, PictureLines};
 use crate::widgets::progress::JobProgressBar;
 use crate::widgets::push::PushAction;
@@ -78,6 +78,9 @@ pub const PANELS: WidgetTag<Panels> = WidgetTag::named("diroxide-panels");
 pub const LEFT_PANEL: WidgetTag<PanelBox> = WidgetTag::named("diroxide-left-panel");
 /// The right panel's list box.
 pub const RIGHT_PANEL: WidgetTag<PanelBox> = WidgetTag::named("diroxide-right-panel");
+/// The folder tree's list box (alpha 6, lane TW), its node before the
+/// left panel's.
+pub const FOLDER_TREE: WidgetTag<TreeBox> = WidgetTag::named("diroxide-folder-tree");
 /// The live region.
 pub const ANNOUNCER: WidgetTag<Announcer> = WidgetTag::named("diroxide-announcer");
 /// The root.
@@ -244,7 +247,13 @@ impl Host for RenderRoot {
 struct Shown {
     lines: Lines,
     panels: [Option<PanelView>; 2],
-    arranged: Option<(diroxide_app::config::Layout, Side)>,
+    arranged: Option<(diroxide_app::config::Layout, Side, TreeShown)>,
+    /// The folder tree's list box as shown.
+    tree: Option<PanelView>,
+    /// Where the keyboard focus was in the folder tree after the last
+    /// step: its focused row's id ("" for its empty line), `None` while
+    /// the focus was not on the tree's list box.
+    tree_focus: Option<String>,
     /// Whether the viewer is shown in the panels' place.
     viewing: bool,
     /// What the body shows: the panels, the viewer, or the picture view.
@@ -274,6 +283,9 @@ pub struct Frontend {
     program: String,
     page: [usize; 2],
     top: [usize; 2],
+    /// The folder tree's page and first row drawn, as its list box told.
+    tree_page: usize,
+    tree_top: usize,
     shown: Shown,
     /// Messages for the live region, said on the next refresh.
     to_say: Vec<Said>,
@@ -394,6 +406,8 @@ impl Frontend {
             program: program.into(),
             page: [20, 20],
             top: [0, 0],
+            tree_page: 20,
+            tree_top: 0,
             shown: Shown::default(),
             to_say: Vec::new(),
             said: Vec::new(),
@@ -715,8 +729,17 @@ impl Frontend {
         let right = panel(self, Side::Right);
         let layout = self.app.settings().layout;
         let active = self.app.active_side();
-        self.shown.arranged = Some((layout, active));
-        let panels = NewWidget::new(Panels::new(left, right, layout, active)).with_tag(PANELS);
+        let tree_shown = self.tree_shown();
+        self.shown.arranged = Some((layout, active, tree_shown));
+        // The folder tree's list box, stashed while Folder tree is off.
+        let tree_view = self.tree_view();
+        self.shown.tree = tree_view.clone();
+        let tree = NewWidget::new(TreeBox::new(
+            tree_view.unwrap_or_else(|| model::blank_view(self.app.active_side())),
+        ))
+        .with_tag(FOLDER_TREE);
+        let panels = NewWidget::new(Panels::new(tree, left, right, layout, active, tree_shown))
+            .with_tag(PANELS);
         let percent = self.front_percent();
         self.shown.progress = percent;
         let status = Flex::column()
@@ -777,6 +800,29 @@ impl Frontend {
         let view = model::panel_view(&self.app, side, self.top[i], self.page[i]);
         self.top[i] = view.top;
         view
+    }
+
+    /// The folder tree's list box as the app has it; `None` while off.
+    fn tree_view(&mut self) -> Option<PanelView> {
+        let view = model::tree_view(&self.app, self.tree_top, self.tree_page)?;
+        self.tree_top = view.top;
+        Some(view)
+    }
+
+    /// How the panels show the folder tree now.
+    fn tree_shown(&self) -> TreeShown {
+        TreeShown {
+            on: self.app.tree_shown(),
+            focused: self.app.in_tree(),
+            cells: self.app.tree_width(),
+        }
+    }
+
+    /// Whether the keyboard focus belongs on the folder tree's list box:
+    /// the tree has the app's focus, no dialog is open, and the panels are
+    /// the body (a viewer or a picture takes the keys first).
+    fn focus_in_tree(&self) -> bool {
+        self.app.in_tree() && self.shown.dialog.is_none() && self.shown.body == Body::Panels
     }
 
     /// Whether a text field has the focus (an Edit or a Secret dialog),
@@ -1342,13 +1388,21 @@ impl Frontend {
         if !self.menu_bar || self.app.dialog().is_some() || self.app.key_test_active() {
             return None;
         }
-        let layers = [
+        // While the folder tree has the focus its own layer comes first,
+        // so a tree key is the tree's and never opens a menu.
+        let tree_layers = [
+            diroxide_core::Layer::Tree,
             diroxide_core::Layer::Global,
             diroxide_core::Layer::Panel,
             diroxide_core::Layer::List,
         ];
+        let layers: &[diroxide_core::Layer] = if self.app.in_tree() {
+            &tree_layers
+        } else {
+            &tree_layers[1..]
+        };
         let tree = crate::menus::tree(&self.app);
-        match self.app.keymap().lookup(&layers, key) {
+        match self.app.keymap().lookup(layers, key) {
             diroxide_app::Lookup::Command(id) if id == ids::MENU => Some(MenuEnter::Bar),
             diroxide_app::Lookup::Command(id) => {
                 let menu = diroxide_app::Menu::ALL.iter().find(|m| m.command() == id)?;
@@ -1443,6 +1497,13 @@ impl Frontend {
         let action = match action.downcast::<PanelAction>() {
             Ok(panel) => {
                 self.panel_action(host, *panel, now);
+                return;
+            }
+            Err(other) => other,
+        };
+        let action = match action.downcast::<TreeAction>() {
+            Ok(tree) => {
+                self.tree_action(host, *tree, now);
                 return;
             }
             Err(other) => other,
@@ -1598,15 +1659,89 @@ impl Frontend {
         }
     }
 
+    /// A click, a double click or a screen reader's action on a panel
+    /// while the folder tree has the focus: the tree is left first, in
+    /// silence (`leave_tree(false)`), so the panel's own action is heard
+    /// once and Enter never runs on a panel while the tree keeps the
+    /// focus. True when the tree was left.
+    fn leave_tree_quietly(&mut self) -> bool {
+        if !self.app.in_tree() || self.app.dialog().is_some() {
+            return false;
+        }
+        let effects = self.app.leave_tree(false);
+        self.carry(effects);
+        true
+    }
+
+    /// The folder tree's list box was acted on: a screen reader's Focus
+    /// or Click on an option, or a click on a row, moves the tree's focus
+    /// there through the app (`focus_tree_row`, which goes into the tree
+    /// by itself); a double click on the focused row shows it in the
+    /// panel, as Enter does in the tree; a click on the list's own node
+    /// goes into the tree.
+    fn tree_action(&mut self, host: &mut impl Host, action: TreeAction, now: Instant) {
+        match action {
+            TreeAction::Page(rows) => {
+                // The app has no door for the tree's page (a contract
+                // request): the window keeps it for its own window of
+                // nodes.
+                if self.tree_page != rows {
+                    self.tree_page = rows;
+                    self.refresh(host);
+                }
+            }
+            TreeAction::Scrolled(top) => {
+                self.tree_top = top;
+                self.refresh(host);
+            }
+            TreeAction::Focused => {
+                if self.app.dialog().is_none() && !self.app.in_tree() && self.app.tree_shown() {
+                    self.command(host, Command::new(ids::TREE_FOCUS), now);
+                } else {
+                    // Not followed by the app: the focus goes back where
+                    // the app has it.
+                    self.refresh(host);
+                }
+            }
+            TreeAction::FocusRow(id) => {
+                if self.app.dialog().is_none() {
+                    let effects = self.app.focus_tree_row(&id);
+                    self.carry(effects);
+                    self.after(now);
+                }
+                self.refresh(host);
+            }
+            TreeAction::Open(id) => {
+                if self.app.dialog().is_some() {
+                    return;
+                }
+                let effects = self.app.focus_tree_row(&id);
+                self.carry(effects);
+                if self.app.in_tree() {
+                    self.command(host, Command::new(ids::TREE_SHOW_IN_PANEL), now);
+                } else {
+                    self.after(now);
+                    self.refresh(host);
+                }
+            }
+        }
+    }
+
     fn panel_action(&mut self, host: &mut impl Host, action: PanelAction, now: Instant) {
         match action {
             PanelAction::Focused(side) => {
+                // A click or a screen reader put the focus on a panel while
+                // the tree had it: the tree is left first, in silence.
+                let left = self.leave_tree_quietly();
                 // A click or a screen reader put the focus on the other
                 // panel: it becomes the active one, as Tab makes it (into
                 // the preview while the quick view shows there, and out
                 // of it again).
                 if side != self.focus_side() && self.app.dialog().is_none() {
                     self.command(host, Command::new(ids::SWITCH_PANEL), now);
+                } else if left {
+                    self.after(now);
+                    self.refresh(host);
                 }
             }
             PanelAction::Page(side, rows) => {
@@ -1628,6 +1763,7 @@ impl Frontend {
                 if self.app.dialog().is_some() {
                     return;
                 }
+                self.leave_tree_quietly();
                 if side != self.focus_side() {
                     let effects = self.app.dispatch(&Command::new(ids::SWITCH_PANEL));
                     self.carry(effects);
@@ -1648,6 +1784,7 @@ impl Frontend {
                 if self.app.dialog().is_some() {
                     return;
                 }
+                self.leave_tree_quietly();
                 self.app.focus_shown_row(side, &id);
                 self.command(host, Command::new(ids::ENTER), now);
             }
@@ -1960,10 +2097,14 @@ impl Frontend {
             host.set_window_label(&label);
             self.shown.label = label;
         }
-        let arranged = (self.app.settings().layout, self.app.active_side());
+        let arranged = (
+            self.app.settings().layout,
+            self.app.active_side(),
+            self.tree_shown(),
+        );
         if self.shown.arranged != Some(arranged) {
             host.edit(PANELS, |mut p| {
-                Panels::arrange(&mut p, arranged.0, arranged.1)
+                Panels::arrange(&mut p, arranged.0, arranged.1, arranged.2)
             });
             self.shown.arranged = Some(arranged);
         }
@@ -1973,6 +2114,15 @@ impl Frontend {
                 self.shown.panels[side.index()] = Some(view.clone());
                 host.edit(panel_tag(side), |mut p| PanelBox::set_view(&mut p, view));
             }
+        }
+        // The folder tree's list box: its rows while Folder tree is on;
+        // off, the panels stash it and its last view stays unseen.
+        let tree = self.tree_view();
+        if let Some(view) = tree
+            && self.shown.tree.as_ref() != Some(&view)
+        {
+            self.shown.tree = Some(view.clone());
+            host.edit(FOLDER_TREE, |mut t| TreeBox::set_view(&mut t, view));
         }
         // The viewer in the panels' place while a file is viewed: the rows
         // on screen for the size its list box told, drawn with the theme.
@@ -2087,6 +2237,7 @@ impl Frontend {
             (Some(now), Some(before)) => now.renamed_from(before).map(str::to_owned),
             _ => None,
         };
+        self.tree_said_once(dialog.is_none(), body);
         let say = self.take_to_say(fresh.as_ref(), renamed.as_deref());
         if dialog != self.shown.dialog {
             self.shown.dialog = dialog.clone();
@@ -2109,9 +2260,52 @@ impl Frontend {
         self.place_focus(host);
     }
 
+    /// Every state change in the folder tree is said once (the rule the
+    /// settled double follows for a fresh dialog): when this step moved
+    /// the keyboard focus onto another of the tree's nodes (into the
+    /// tree, or to another row), the focus says that node's name, so a
+    /// line of the app's that is the same words is left out of the live
+    /// region, and a line that starts with them ("q3, level 6, collapsed.
+    /// 1 match") keeps only what follows. When the focused node did not
+    /// change (a row's words changed in place, "Top of the tree"), the
+    /// live region says the whole line.
+    fn tree_said_once(&mut self, no_dialog: bool, body: Body) {
+        let now = (self.app.in_tree() && no_dialog && body == Body::Panels)
+            .then(|| {
+                self.shown.tree.as_ref().map(|view| {
+                    view.focused()
+                        .map(|row| (row.id.clone(), row.name.clone()))
+                        .unwrap_or_else(|| (String::new(), view.empty.clone()))
+                })
+            })
+            .flatten();
+        let before = std::mem::replace(
+            &mut self.shown.tree_focus,
+            now.as_ref().map(|(id, _)| id.clone()),
+        );
+        let Some((id, name)) = now else {
+            return;
+        };
+        if before.as_deref() == Some(id.as_str()) || name.is_empty() {
+            return;
+        }
+        let rest = format!("{name}. ");
+        self.to_say.retain_mut(|said| {
+            let text = &said.message.text;
+            if *text == name {
+                return false;
+            }
+            if let Some(tail) = text.strip_prefix(rest.as_str()) {
+                said.message.text = tail.to_owned();
+            }
+            true
+        });
+    }
+
     /// The widget the keyboard focus belongs on: the open dialog's field
-    /// or list, or the active panel's list box, whose active descendant
-    /// is the focused row, so closing a dialog returns there.
+    /// or list, the folder tree's list box while the tree has the focus,
+    /// or the active panel's list box, whose active descendant is the
+    /// focused row, so closing a dialog returns there.
     fn focus_target(&self, host: &mut impl Host) -> Option<WidgetId> {
         if self.shown.dialog.is_some()
             && let Some(id) = host.edit(ROOT, |mut root| Root::dialog_focus(&mut root))
@@ -2122,6 +2316,9 @@ impl Frontend {
             Body::Picture => return host.id_of(PICTURE),
             Body::Viewer => return host.id_of(VIEWER),
             Body::Panels => {}
+        }
+        if self.focus_in_tree() {
+            return host.id_of(FOLDER_TREE);
         }
         host.id_of(panel_tag(self.focus_side()))
     }

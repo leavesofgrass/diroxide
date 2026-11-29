@@ -67,6 +67,77 @@ pub enum PanelAction {
     Open(Side, String),
 }
 
+/// What the folder tree's list box tells the driver (alpha 6, lane TW):
+/// a panel's actions with no side, since the tree is no panel. A panel's
+/// own actions are unchanged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TreeAction {
+    /// The tree's list took the keyboard focus by a click or a screen
+    /// reader, not by the driver.
+    Focused,
+    /// How many rows the tree shows now.
+    Page(usize),
+    /// The wheel scrolled the tree; the first row drawn is now this one.
+    Scrolled(usize),
+    /// A click, or a screen reader's Focus or Click, on the row with this
+    /// id (the folder's full place).
+    FocusRow(String),
+    /// A double click on the focused row with this id.
+    Open(String),
+}
+
+impl From<PanelAction> for TreeAction {
+    fn from(action: PanelAction) -> Self {
+        match action {
+            PanelAction::Focused(_) => Self::Focused,
+            PanelAction::Page(_, rows) => Self::Page(rows),
+            PanelAction::Scrolled(_, top) => Self::Scrolled(top),
+            PanelAction::FocusRow(_, id) => Self::FocusRow(id),
+            PanelAction::Open(_, id) => Self::Open(id),
+        }
+    }
+}
+
+/// What a list box is, for the actions it sends: a panel's
+/// ([`PanelKind`], [`PanelAction`]) or the folder tree's ([`TreeKind`],
+/// [`TreeAction`]). The drawing and the accessibility are the same.
+pub trait ListKind: 'static {
+    /// The action the list box sends.
+    type Action: std::fmt::Debug + Send + 'static;
+    /// A panel's action as this kind's.
+    fn action(action: PanelAction) -> Self::Action;
+}
+
+/// A panel's list box.
+#[derive(Debug)]
+pub struct PanelKind;
+
+impl ListKind for PanelKind {
+    type Action = PanelAction;
+    fn action(action: PanelAction) -> PanelAction {
+        action
+    }
+}
+
+/// The folder tree's list box.
+#[derive(Debug)]
+pub struct TreeKind;
+
+impl ListKind for TreeKind {
+    type Action = TreeAction;
+    fn action(action: PanelAction) -> TreeAction {
+        TreeAction::from(action)
+    }
+}
+
+/// The folder tree's list box: a panel's list box that sends
+/// [`TreeAction`]s, in a slot of its own.
+pub type TreeBox = PanelBox<TreeKind>;
+
+/// How far one step of a row's indent moves it, in logical pixels: two
+/// cells of the row font, as the terminal indents a tree's row.
+pub const INDENT_STEP: f64 = 2.0 * crate::model::TREE_CELL_PX;
+
 /// The pool of option node ids, keyed by the rows' ids.
 #[derive(Debug, Default)]
 struct NodePool {
@@ -103,8 +174,9 @@ pub const ROW_HEIGHT: f64 = 28.0;
 pub const HEADER_HEIGHT: f64 = 30.0;
 const PAD: f64 = 8.0;
 
-/// A panel's list box.
-pub struct PanelBox {
+/// A panel's list box, or with [`TreeKind`] the folder tree's.
+pub struct PanelBox<K: ListKind = PanelKind> {
+    kind: std::marker::PhantomData<fn() -> K>,
     view: PanelView,
     focused: bool,
     visible: usize,
@@ -123,10 +195,11 @@ pub struct PanelBox {
     told_page: usize,
 }
 
-impl PanelBox {
-    /// A panel showing `view`.
+impl<K: ListKind> PanelBox<K> {
+    /// A panel (or the tree) showing `view`.
     pub fn new(view: PanelView) -> Self {
         Self {
+            kind: std::marker::PhantomData,
             view,
             focused: false,
             visible: 0,
@@ -201,8 +274,8 @@ impl PanelBox {
     }
 }
 
-impl Widget for PanelBox {
-    type Action = PanelAction;
+impl<K: ListKind> Widget for PanelBox<K> {
+    type Action = K::Action;
 
     fn accepts_focus(&self) -> bool {
         true
@@ -223,7 +296,7 @@ impl Widget for PanelBox {
         if let Update::FocusChanged(focused) = event {
             self.focused = *focused;
             if *focused {
-                ctx.submit_action::<PanelAction>(PanelAction::Focused(self.view.side));
+                ctx.submit_action::<K::Action>(K::action(PanelAction::Focused(self.view.side)));
             }
             ctx.request_render();
         }
@@ -245,9 +318,9 @@ impl Widget for PanelBox {
                     let id = row.id.clone();
                     let side = self.view.side;
                     if state.count >= 2 && self.view.focus == Some(index) {
-                        ctx.submit_action::<PanelAction>(PanelAction::Open(side, id));
+                        ctx.submit_action::<K::Action>(K::action(PanelAction::Open(side, id)));
                     } else {
-                        ctx.submit_action::<PanelAction>(PanelAction::FocusRow(side, id));
+                        ctx.submit_action::<K::Action>(K::action(PanelAction::FocusRow(side, id)));
                     }
                 }
                 ctx.set_handled();
@@ -263,7 +336,10 @@ impl Widget for PanelBox {
                 let max_top = self.view.total.saturating_sub(self.visible.max(1));
                 let top = (self.view.top as isize + rows).clamp(0, max_top as isize) as usize;
                 if top != self.view.top {
-                    ctx.submit_action::<PanelAction>(PanelAction::Scrolled(self.view.side, top));
+                    ctx.submit_action::<K::Action>(K::action(PanelAction::Scrolled(
+                        self.view.side,
+                        top,
+                    )));
                 }
                 ctx.set_handled();
             }
@@ -298,7 +374,7 @@ impl Widget for PanelBox {
             .map(|(row, _)| row.clone());
         if let Some(row) = row {
             ctx.request_focus();
-            ctx.submit_action::<PanelAction>(PanelAction::FocusRow(self.view.side, row));
+            ctx.submit_action::<K::Action>(K::action(PanelAction::FocusRow(self.view.side, row)));
             ctx.set_handled();
         }
     }
@@ -324,7 +400,7 @@ impl Widget for PanelBox {
         self.visible = visible;
         if visible != self.told_page {
             self.told_page = visible;
-            ctx.submit_action::<PanelAction>(PanelAction::Page(self.view.side, visible));
+            ctx.submit_action::<K::Action>(K::action(PanelAction::Page(self.view.side, visible)));
         }
         if (size.width - self.width).abs() > 0.5 {
             self.width = size.width;
@@ -472,7 +548,12 @@ impl Widget for PanelBox {
                 let ty = y + (ROW_HEIGHT - f64::from(layout.height())) / 2.0;
                 render_text(
                     painter,
-                    Affine::translate(Vec2::new(PAD, ty)),
+                    // A tree's row indented by its level, for the eye
+                    // only, never more than half the list's width.
+                    Affine::translate(Vec2::new(
+                        PAD + (row.indent as f64 * INDENT_STEP).min(size.width / 2.0),
+                        ty,
+                    )),
                     layout,
                     &[paint::color(color).into()],
                     true,

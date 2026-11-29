@@ -1,0 +1,8 @@
+ListBox "Folder tree"
+  ListBoxOption "<top>, level 1, expanded, 1 folder" 1 of 7
+  ListBoxOption "set, level 2, expanded, 2 folders" 2 of 7
+  ListBoxOption "sync, level 3, collapsed" 3 of 7
+  ListBoxOption "tree, level 3, expanded, 1 folder" 4 of 7
+  ListBoxOption "work, level 4, expanded, 2 folders" 5 of 7 FOCUS
+  ListBoxOption "2026, level 5, collapsed" 6 of 7
+  ListBoxOption "archive, level 5, collapsed" 7 of 7
