@@ -809,6 +809,28 @@ fn a_task_filter_that_names_a_label_is_refused_unless_the_filter_reads_labels() 
     assert_eq!(bench.plan(&plain).changes, 2);
 }
 
+#[test]
+fn a_planning_refusal_is_said_meaning_first_whatever_the_title() {
+    let fake = two_sides();
+    fake.add_file(&p("/left/a.tmp"), b"a");
+    let bench = Bench::new(fake);
+    let task = checked(&format!(
+        "name = \"photos-from-the-old-camera-card\"\nkind = \"trash\"\nhere = {}\nfilter = \"not label keep\"\n",
+        lit("/left")
+    ));
+    let run = bench.run(&task, true, &Script::default());
+    assert_eq!(run.outcome, RunOutcome::Refused);
+    cells(&run.said, "Refused: the filter names a label", 33);
+    assert_eq!(run.stopped.as_deref(), Some(words::FILTER_NAMES_A_LABEL));
+    // Any other planning error keeps the task's name first.
+    let other = checked(&format!(
+        "name = \"tidy-names\"\nkind = \"rename\"\nhere = {}\npreset = \"gone\"\n",
+        lit("/left")
+    ));
+    let run = bench.run(&other, true, &Script::default());
+    assert!(run.said.starts_with("Task Tidy names: "), "{}", run.said);
+}
+
 /// A lookup that knows one details field for every file.
 struct Dates;
 

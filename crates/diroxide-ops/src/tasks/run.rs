@@ -379,6 +379,9 @@ pub fn run_saved_task(
                         run.stopped = None;
                         run
                     }
+                    // A refusal already says its meaning first: passed on
+                    // as it is, never pushed past 40 cells by the title.
+                    Err(OpsError::Refused(line)) if line.starts_with("Refused:") => refused(line),
                     Err(error) => refused(format!("Task {}: {error}", task.title())),
                 },
             },
