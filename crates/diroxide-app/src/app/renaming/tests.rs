@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use diroxide_config::Paths;
-use diroxide_core::{FixedClock, Timestamp};
+use diroxide_core::{FixedClock, Timestamp, UtcOffset};
 
 use super::*;
 use crate::app::{AppEvent, AppOptions};
@@ -62,6 +62,18 @@ fn place(path: &Path) -> Place {
 /// A folder of photos, its files made here, the app on it with every
 /// entry marked.
 fn fixture(names: &[&str], edit: impl Fn(&str) -> String + Send + Sync + 'static) -> Fixture {
+    let files: Vec<(&str, Vec<u8>)> = names
+        .iter()
+        .map(|name| (*name, name.as_bytes().to_vec()))
+        .collect();
+    fixture_with(&files, edit)
+}
+
+/// The same, each file with the bytes given.
+fn fixture_with(
+    files: &[(&str, Vec<u8>)],
+    edit: impl Fn(&str) -> String + Send + Sync + 'static,
+) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("photos");
     let state = dir.path().join("state");
@@ -69,8 +81,8 @@ fn fixture(names: &[&str], edit: impl Fn(&str) -> String + Send + Sync + 'static
     for made in [&folder, &state, &config] {
         std::fs::create_dir_all(made).unwrap();
     }
-    for name in names {
-        std::fs::write(folder.join(name), name.as_bytes()).unwrap();
+    for (name, data) in files {
+        std::fs::write(folder.join(name), data).unwrap();
     }
     let mut options = AppOptions::new(place(&folder), place(dir.path()));
     options.clock = Arc::new(FixedClock::new(
@@ -83,6 +95,8 @@ fn fixture(names: &[&str], edit: impl Fn(&str) -> String + Send + Sync + 'static
         seen: Mutex::new(Vec::new()),
     });
     let mut app = App::new(options);
+    // Every details read goes through a runner that starts nothing.
+    app.set_tool_runner(Arc::new(diroxide_vfs::NoTools));
     let mut runtime = Runtime::with_local()
         .with_paths(Paths::new(config.clone(), state.clone()))
         .with_launcher(editor.clone());
@@ -696,6 +710,406 @@ fn a_rename_that_reads_file_details_is_not_saved_as_a_task() {
         said[0].starts_with("Save as script: choose a form, "),
         "{said:?}"
     );
+}
+
+// ----- The plan on a worker (lane SF, commits 62 and 63) -----
+
+impl Fixture {
+    /// Enter on a row of the list on top, the runtime not run: the asks
+    /// it sends stay with the app.
+    fn enter_unsettled(&mut self, row: &str) -> Vec<String> {
+        match self.app.dialogs.last_mut() {
+            Some((_, Dialog::Choose { list, .. })) => assert!(list.focus_id(row), "no row {row}"),
+            other => panic!("not a list: {other:?}"),
+        }
+        let effects = self.app.dispatch(&Command::new(ids::ACCEPT));
+        announced(effects)
+    }
+
+    /// The asks the app sent and the runtime has not taken, held back.
+    fn hold(&mut self) -> Vec<Request> {
+        std::mem::take(&mut self.app.requests)
+    }
+
+    /// Lets held asks reach the runtime now, and their answers come back.
+    fn release(&mut self, held: Vec<Request>) -> Vec<String> {
+        self.app.requests.extend(held);
+        self.settle(Vec::new())
+    }
+
+    fn batch(&self) -> Batch {
+        self.app.open_batch().expect("a batch is open")
+    }
+}
+
+fn announced(effects: Vec<Effect>) -> Vec<String> {
+    effects
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::Announce(message) => Some(message.text),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_rule_change_sends_one_ask_and_plans_nothing_on_the_app_thread() {
+    let names: Vec<String> = (0..10_000).map(|n| format!("f{n:05}.txt")).collect();
+    let mut f = fixture(&["x.txt"], unchanged);
+    // Ten thousand sources made in the batch itself, from one file's
+    // entry: the plan's shape is what is checked, not a time.
+    f.run(ids::BATCH_RENAME);
+    let mut batch = f.batch();
+    let entry = diroxide_core::Entry::new("x.txt", diroxide_core::EntryKind::File);
+    let folder = place(&f.folder);
+    batch.sources = Arc::new(
+        names
+            .iter()
+            .map(|name| {
+                let mut entry = entry.clone();
+                entry.name.clone_from(name);
+                RenameSource::new(folder.join(name).unwrap(), entry)
+            })
+            .collect(),
+    );
+    let round = batch.round;
+    let effects = f.app.back_to_rules(batch, "count", None);
+    let asks: Vec<&Request> = f.app.requests.iter().collect();
+    assert_eq!(asks.len(), 1, "one ask");
+    assert!(matches!(
+        asks[0],
+        Request::RenameBatch(ask) if matches!(ask.as_ref(), RenameAsk::Plan(_))
+    ));
+    let batch = f.batch();
+    assert_eq!(batch.round, round + 1);
+    assert_eq!(batch.state, PlanState::Planning);
+    assert!(batch.ready_plan().is_none(), "no plan in the handler");
+    assert!(batch.count_line().starts_with("Planning names: 10"));
+    assert!(
+        announced(effects).is_empty(),
+        "nothing said before the plan"
+    );
+    // The plan arrives as a note.
+    let said = f.settle(Vec::new());
+    assert_eq!(said, ["No file would change."]);
+    assert!(f.batch().ready_plan().is_some());
+    fits(&planning_line(120));
+    assert_eq!(planning_line(120).chars().count(), 25);
+}
+
+#[test]
+fn a_late_plan_after_a_rule_change_is_never_stored_or_said() {
+    let mut f = fixture(&PHOTOS, unchanged);
+    f.run(ids::BATCH_RENAME);
+    f.add_replace("IMG_", "trip-");
+    f.enter("rule-0");
+    // Remove the rule: its plan is held back.
+    f.enter_unsettled("remove");
+    let held = f.hold();
+    assert_eq!(f.batch().state, PlanState::Planning);
+    // A newer change, its plan let through.
+    let said = f.add_replace("IMG_", "pic-");
+    assert_eq!(said, ["3 of 3 files will change. No problems."]);
+    let plan = f.app.open_rename_plan().unwrap();
+    // The old answer arrives: dropped, unsaid.
+    let said = f.release(held);
+    assert!(said.is_empty(), "{said:?}");
+    assert_eq!(f.app.open_rename_plan(), Some(plan));
+    f.enter("count");
+    assert_eq!(f.rows()[0], "IMG_0001.jpg becomes pic-0001.jpg");
+}
+
+#[test]
+fn a_plan_for_a_closed_batch_is_dropped() {
+    let mut f = fixture(&PHOTOS, unchanged);
+    f.run(ids::BATCH_RENAME);
+    f.enter("add");
+    f.enter("replace");
+    f.answer("IMG_");
+    match f.app.dialogs.last_mut() {
+        Some((_, Dialog::Edit { field, .. })) => field.set_text("trip-"),
+        _ => panic!("no field"),
+    }
+    let _ = f.app.dispatch(&Command::new(ids::ACCEPT));
+    let held = f.hold();
+    let said = f.escape();
+    assert_eq!(said, ["Nothing renamed."]);
+    let said = f.release(held);
+    assert!(said.is_empty(), "{said:?}");
+    assert!(f.app.dialogs.is_empty());
+    assert_eq!(f.names(), PHOTOS);
+}
+
+#[test]
+fn while_a_plan_is_out_every_row_handler_waits_in_words() {
+    let mut f = fixture(&PHOTOS, unchanged);
+    f.run(ids::BATCH_RENAME);
+    f.add_replace("IMG_", "trip-");
+    f.enter("count");
+    // Space skips the first row; its plan is held back.
+    let effects = f.app.handle(AppEvent::Key(Key::parse("space").unwrap()));
+    assert!(announced(effects).is_empty());
+    let held = f.hold();
+    assert_eq!(f.rows()[0], "Planning: IMG_0001.jpg");
+    fits("Waiting for details: scan.jpg");
+    assert_eq!("Waiting for details: scan.jpg".chars().count(), 29);
+    // Every handler that indexes a plan's row says the waiting line.
+    assert_eq!(f.key("space"), [STILL_PLANNING]);
+    assert_eq!(f.key("f2"), [STILL_PLANNING]);
+    assert_eq!(f.enter("0"), [STILL_PLANNING]);
+    assert_eq!(f.top_rename(), Some("RenamePreview"));
+    assert_eq!(f.run(ids::RENAME_SAY_BOTH), [STILL_PLANNING]);
+    assert_eq!(f.run(ids::RENAME_NEXT_PROBLEM), [STILL_PLANNING]);
+    assert_eq!(f.run(ids::RENAME_PREVIOUS_PROBLEM), [STILL_PLANNING]);
+    assert_eq!(f.run(ids::RENAME_MAKE_UNIQUE), [STILL_PLANNING]);
+    // The plan comes: the list filled in place, the row's line once.
+    let said = f.release(held);
+    assert_eq!(said, ["Skipped by you: IMG_0001.jpg"]);
+    assert_eq!(f.focused().as_deref(), Some("0"));
+    // Apply from the rules list while a plan is out waits too.
+    let effects = f.app.handle(AppEvent::Key(Key::parse("space").unwrap()));
+    let _ = effects;
+    let held = f.hold();
+    f.escape();
+    assert_eq!(f.enter("apply"), [STILL_PLANNING]);
+    assert_eq!(f.enter(SAVE_TASK), [STILL_PLANNING]);
+    f.release(held);
+    for line in [STILL_PLANNING, DETAILS_NOT_READ] {
+        fits(line);
+    }
+    assert_eq!(STILL_PLANNING.chars().count(), 36);
+    assert_eq!(DETAILS_NOT_READ.chars().count(), 32);
+}
+
+/// A JPEG of a few bytes whose Exif block says when it was taken: no
+/// real photo, no picture data.
+fn taken_jpeg(taken: &str) -> Vec<u8> {
+    let mut tiff = b"II*\0\x08\0\0\0".to_vec();
+    // IFD0: one entry, the Exif block's place, then no next IFD.
+    tiff.extend_from_slice(&1u16.to_le_bytes());
+    tiff.extend_from_slice(&0x8769u16.to_le_bytes());
+    tiff.extend_from_slice(&4u16.to_le_bytes());
+    tiff.extend_from_slice(&1u32.to_le_bytes());
+    tiff.extend_from_slice(&26u32.to_le_bytes());
+    tiff.extend_from_slice(&0u32.to_le_bytes());
+    // The Exif IFD: DateTimeOriginal, its text after the IFD.
+    let text = format!("{taken}\0");
+    tiff.extend_from_slice(&1u16.to_le_bytes());
+    tiff.extend_from_slice(&0x9003u16.to_le_bytes());
+    tiff.extend_from_slice(&2u16.to_le_bytes());
+    tiff.extend_from_slice(&(text.len() as u32).to_le_bytes());
+    tiff.extend_from_slice(&44u32.to_le_bytes());
+    tiff.extend_from_slice(&0u32.to_le_bytes());
+    tiff.extend_from_slice(text.as_bytes());
+    let mut body = b"Exif\0\0".to_vec();
+    body.extend_from_slice(&tiff);
+    let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE1];
+    jpeg.extend_from_slice(&((body.len() + 2) as u16).to_be_bytes());
+    jpeg.extend_from_slice(&body);
+    jpeg.extend_from_slice(&[0xFF, 0xD9]);
+    jpeg
+}
+
+/// A fixture whose photos say when they were taken.
+fn taken_fixture() -> Fixture {
+    fixture_with(
+        &[
+            ("IMG_0001.jpg", taken_jpeg("2026:03:05 14:30:22")),
+            ("IMG_0002.jpg", taken_jpeg("2026:03:05 14:30:23")),
+        ],
+        unchanged,
+    )
+}
+
+/// Adds a template rule through the prompts.
+fn add_template(f: &mut Fixture, template: &str) -> Vec<String> {
+    f.enter("add");
+    f.enter("template");
+    f.enter("type");
+    f.answer(template)
+}
+
+#[test]
+fn the_date_taken_to_the_second_names_a_file_with_periods_in_the_time() {
+    let mut f = taken_fixture();
+    f.run(ids::BATCH_RENAME);
+    let said = add_template(&mut f, "{meta:image.taken_second}");
+    assert!(
+        said.contains(&"2 of 2 files will change. No problems.".to_owned()),
+        "{said:?}"
+    );
+    // The read was a job on the Jobs line, and it has left it.
+    assert!(f.app.jobs.ids().is_empty());
+    f.enter("count");
+    let rows = f.rows();
+    assert!(
+        rows.contains(&"IMG_0001.jpg becomes 2026-03-05 14.30.22.jpg".to_owned()),
+        "{rows:?}"
+    );
+    assert_eq!("2026-03-05 14.30.22.jpg".chars().count(), 23);
+    // Yes reads the details again, then renames in one job.
+    f.escape();
+    f.enter("apply");
+    f.yes();
+    assert_eq!(
+        f.names(),
+        ["2026-03-05 14.30.22.jpg", "2026-03-05 14.30.23.jpg"]
+    );
+}
+
+#[test]
+fn a_value_that_changes_before_the_yes_renames_nothing() {
+    let mut f = taken_fixture();
+    f.run(ids::BATCH_RENAME);
+    add_template(&mut f, "{meta:image.taken_second}");
+    f.enter("apply");
+    std::fs::write(
+        f.folder.join("IMG_0001.jpg"),
+        taken_jpeg("2026:04:01 09:00:00"),
+    )
+    .unwrap();
+    let said = f.yes();
+    assert!(
+        said.contains(&"The names changed since the preview. Preview again.".to_owned()),
+        "{said:?}"
+    );
+    assert_eq!(f.names(), ["IMG_0001.jpg", "IMG_0002.jpg"]);
+}
+
+#[test]
+fn the_made_up_field_plans_a_problem_row_never_a_rename() {
+    let mut f = fixture(&PHOTOS, unchanged);
+    f.run(ids::BATCH_RENAME);
+    let said = add_template(&mut f, "{meta:FIELD}");
+    assert!(
+        said.contains(&"3 problems. 0 of 3 files will change.".to_owned()),
+        "{said:?}"
+    );
+    let said = f.enter("apply");
+    assert!(
+        said[0].starts_with("Cannot rename: 3 problems."),
+        "{said:?}"
+    );
+    assert_eq!(f.names(), PHOTOS);
+}
+
+#[test]
+fn a_cancelled_read_makes_no_plan_and_enter_on_the_count_row_asks_again() {
+    let mut f = taken_fixture();
+    f.run(ids::BATCH_RENAME);
+    f.enter("add");
+    f.enter("template");
+    f.enter("type");
+    match f.app.dialogs.last_mut() {
+        Some((_, Dialog::Edit { field, .. })) => field.set_text("{meta:image.taken_second}"),
+        _ => panic!("no field"),
+    }
+    let effects = f.app.dispatch(&Command::new(ids::ACCEPT));
+    assert_eq!(
+        announced(effects),
+        ["Reading details: 0 of 2 files"],
+        "the read says it started"
+    );
+    let held = f.hold();
+    let batch = f.batch();
+    let job = batch.details_job.expect("the read is a job");
+    assert!(f.app.jobs.ids().contains(&job), "on the Jobs line");
+    // The worker's answer to a cancel: no plan at all.
+    let effects = f.app.rename_note(RenameNote::Planned {
+        batch: batch.id,
+        round: batch.round,
+        job: Some(job),
+        recheck: false,
+        outcome: RenamePlanOutcome::Cancelled,
+    });
+    assert_eq!(announced(effects), [READ_CANCELLED]);
+    assert!(f.app.jobs.ids().is_empty(), "off the Jobs line");
+    assert_eq!(f.rows()[0], READ_CANCELLED);
+    assert!(f.app.open_rename_plan().is_none());
+    assert_eq!(f.enter("apply"), [READ_CANCELLED]);
+    drop(held);
+    // Enter on the count row asks again, and this time it is read.
+    let said = f.enter("count");
+    assert!(
+        said.contains(&"2 of 2 files will change. No problems.".to_owned()),
+        "{said:?}"
+    );
+    assert_eq!(f.names(), ["IMG_0001.jpg", "IMG_0002.jpg"]);
+    assert_eq!(READ_CANCELLED.chars().count(), 38);
+    assert_eq!(DETAILS_FAILED.chars().count(), 37);
+    assert_eq!(details_line(40, 120), "Reading details: 40 of 120 files");
+    assert_eq!(details_line(40, 120).chars().count(), 32);
+}
+
+#[test]
+fn escape_on_the_rules_list_cancels_a_read_still_running() {
+    let mut f = taken_fixture();
+    f.run(ids::BATCH_RENAME);
+    f.enter("add");
+    f.enter("template");
+    f.enter("type");
+    match f.app.dialogs.last_mut() {
+        Some((_, Dialog::Edit { field, .. })) => field.set_text("{meta:image.taken_second}"),
+        _ => panic!("no field"),
+    }
+    let _ = f.app.dispatch(&Command::new(ids::ACCEPT));
+    let held = f.hold();
+    let job = f.batch().details_job.expect("the read is a job");
+    let effects = f.app.dialog_escape();
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::CancelJob(j) if *j == job)),
+        "the read's control is tripped"
+    );
+    assert!(f.app.jobs.ids().is_empty(), "the Jobs line is empty");
+    assert!(announced(effects).contains(&"Nothing renamed.".to_owned()));
+    let said = f.release(held);
+    assert!(said.is_empty(), "{said:?}");
+    assert!(f.app.jobs.ids().is_empty());
+}
+
+#[test]
+fn a_late_answer_to_the_yes_clears_the_wait_and_says_so() {
+    let mut f = fixture(&PHOTOS, unchanged);
+    f.run(ids::BATCH_RENAME);
+    f.add_replace("IMG_", "trip-");
+    f.enter("apply");
+    let effects = f.app.handle(AppEvent::Key(Key::parse("y").unwrap()));
+    assert!(announced(effects).contains(&"Checking the folder again.".to_owned()));
+    let held = f.hold();
+    assert!(f.batch().rechecking);
+    // The owner changes a rule after the Yes.
+    f.add_replace("trip-", "pic-");
+    let said = f.release(held);
+    assert_eq!(said, [RULES_CHANGED]);
+    assert_eq!(RULES_CHANGED.chars().count(), 39);
+    assert!(!f.batch().rechecking);
+    assert_eq!(f.names(), PHOTOS);
+}
+
+#[test]
+fn a_cancelled_read_at_the_yes_renames_nothing_and_shows_the_preview() {
+    let mut f = fixture(&PHOTOS, unchanged);
+    f.run(ids::BATCH_RENAME);
+    f.add_replace("IMG_", "trip-");
+    f.enter("apply");
+    let _ = f.app.handle(AppEvent::Key(Key::parse("y").unwrap()));
+    let held = f.hold();
+    let batch = f.batch();
+    let effects = f.app.rename_note(RenameNote::Planned {
+        batch: batch.id,
+        round: batch.round,
+        job: None,
+        recheck: true,
+        outcome: RenamePlanOutcome::Cancelled,
+    });
+    let said = f.settle(effects);
+    assert!(said.contains(&READ_CANCELLED.to_owned()), "{said:?}");
+    assert!(!f.batch().rechecking);
+    assert_eq!(f.top_rename(), Some("RenamePreview"));
+    drop(held);
+    assert_eq!(f.names(), PHOTOS);
 }
 
 #[test]

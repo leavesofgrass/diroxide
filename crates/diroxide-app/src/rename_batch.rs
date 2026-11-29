@@ -15,8 +15,67 @@
 //! folder; the last rules used are `rename-last.toml` in the state
 //! folder. Every file is written whole, through a temporary file.
 
-use diroxide_core::Place;
-use diroxide_ops::rename_rules::{FolderFacts, Presets, Recipe, RenameSource};
+use std::sync::Arc;
+
+use diroxide_core::{JobId, Place, UtcOffset};
+use diroxide_ops::rename_rules::{
+    Choices, FolderFacts, Presets, Recipe, RecipeError, RenamePlan, RenameSource,
+};
+
+use crate::request::SharedTools;
+
+/// Each folder's facts, as a batch holds them.
+pub type FolderFactsList = Vec<(Place, FolderFacts)>;
+
+/// Everything a rename plan is made from, sent to a worker (lane SF):
+/// the plan is never made on the app's thread. The round is the batch's
+/// at the moment of the ask; an answer of an older round is dropped.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RenamePlanAsk {
+    /// The batch.
+    pub batch: u64,
+    /// The batch's round when asked.
+    pub round: u64,
+    /// The entries, in the panel's order.
+    pub sources: Arc<Vec<RenameSource>>,
+    /// Each folder's facts; `None` reads them (and the sources) again
+    /// first, as the Yes does.
+    pub facts: Option<Arc<FolderFactsList>>,
+    /// The rules.
+    pub recipe: Recipe,
+    /// The owner's own names and skips.
+    pub choices: Choices,
+    /// The offset of the app's clock, for the dates in names.
+    pub offset: UtcOffset,
+    /// Whether names must be portable.
+    pub portable: bool,
+    /// The runner the details' readers go through, when the rules name a
+    /// `{meta:...}` field.
+    pub tools: Option<SharedTools>,
+    /// The job of the details read, when the rules name a `{meta:...}`
+    /// field: on the Jobs line, and Cancel reaches it.
+    pub job: Option<JobId>,
+}
+
+/// What came of a plan's ask.
+#[derive(Debug)]
+pub enum RenamePlanOutcome {
+    /// Every detail was read and the plan made: the sources and facts it
+    /// was made from (read again, for a Yes), and the plan or the rule
+    /// that cannot run.
+    Ready {
+        /// The sources the plan was made from.
+        sources: Arc<Vec<RenameSource>>,
+        /// The folders' facts it was made from.
+        facts: Arc<FolderFactsList>,
+        /// The plan, or the rule that cannot run.
+        plan: Arc<Result<RenamePlan, RecipeError>>,
+    },
+    /// The details read was cancelled: no plan was made at all.
+    Cancelled,
+    /// The details could not be read: the cause in words.
+    Failed(String),
+}
 
 /// The presets file's name, in the config folder.
 pub const PRESETS_FILE: &str = "rename-presets.toml";
@@ -41,14 +100,12 @@ pub enum RenameAsk {
         /// The entries to rename.
         sources: Vec<RenameSource>,
     },
-    /// The sources and their folders read again, at the owner's yes, so
-    /// the plan is made again against the folders as they are.
-    Recheck {
-        /// The batch.
-        batch: u64,
-        /// The entries as the preview had them.
-        sources: Vec<RenameSource>,
-    },
+    /// A plan made on a worker, the details read first when the rules
+    /// name any (lane SF).
+    Plan(Box<RenamePlanAsk>),
+    /// The sources, their folders and their details read again, at the
+    /// owner's yes, and the plan made again against them on the worker.
+    Recheck(Box<RenamePlanAsk>),
     /// The editor buffer written, before the editor opens on it.
     WriteBuffer {
         /// The batch, which names the file.
@@ -88,14 +145,29 @@ pub enum RenameNote {
         /// The last rules used, when there are any.
         last: Option<Recipe>,
     },
-    /// The sources and folders as they are now.
-    Rechecked {
+    /// A plan's ask answered (lane SF).
+    Planned {
         /// The batch.
         batch: u64,
-        /// The sources read again; one that is gone is marked so.
-        sources: Vec<RenameSource>,
-        /// Each folder's facts.
-        facts: Vec<(Place, FolderFacts)>,
+        /// The round of the ask.
+        round: u64,
+        /// The job of the details read, when there was one.
+        job: Option<JobId>,
+        /// Whether it answers the Yes's read again.
+        recheck: bool,
+        /// What came of it.
+        outcome: RenamePlanOutcome,
+    },
+    /// How far a details read is.
+    DetailsRead {
+        /// The batch.
+        batch: u64,
+        /// The round of the ask.
+        round: u64,
+        /// Files read so far.
+        done: usize,
+        /// Files in all.
+        total: usize,
     },
     /// The editor buffer is written, or why not.
     BufferWritten {
