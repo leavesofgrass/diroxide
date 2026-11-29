@@ -267,6 +267,7 @@ fn save_script(
     }
     let source = match from {
         ScriptFrom::Sync(plan) => ScriptSource::Sync(plan),
+        ScriptFrom::Rename(plan) => ScriptSource::Rename(plan),
         ScriptFrom::Task(name) => ScriptSource::Task(name),
     };
     let header = ScriptHeader { file_name, clock };

@@ -775,3 +775,33 @@ fn a_rename_task_that_reads_file_details_is_refused_before_any_rename() {
     }
     assert!(bench.fake.exists(&local("/photos/a.jpg")));
 }
+
+#[test]
+fn save_as_script_works_from_a_batch_rename_plan() {
+    let fake = folders();
+    let mut bench = started(&fake);
+    bench.run(ids::BATCH_RENAME);
+    bench.enter("add");
+    bench.enter("replace");
+    // The batch opens on the focused file, a.jpg.
+    bench.type_in("a");
+    bench.type_in("b");
+    assert!(bench.app.open_rename_plan().is_some(), "the plan is ready");
+    bench.run(ids::SCRIPT_SAVE);
+    assert_eq!(bench.top(), Some("ScriptForms"));
+    bench.enter("diro");
+    let said = bench.type_in("rename.txt");
+    assert!(
+        said[0].starts_with("Script saved: rename.txt, "),
+        "{said:?}"
+    );
+    let text = bench.fake.contents(&local("/photos/rename.txt")).unwrap();
+    assert!(
+        String::from_utf8_lossy(&text).contains("diro rename"),
+        "the script names the rename"
+    );
+    assert!(
+        bench.fake.exists(&local("/photos/a.jpg")),
+        "a script renames nothing"
+    );
+}

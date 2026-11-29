@@ -71,6 +71,8 @@ pub struct TaskListRow {
 pub enum ScriptFrom {
     /// The open synchronize plan.
     Sync(Box<SyncPlan>),
+    /// The open batch rename's plan.
+    Rename(Box<diroxide_ops::rename_rules::RenamePlan>),
     /// A saved task, by name.
     Task(String),
 }

@@ -645,6 +645,13 @@ impl App {
         Some((folder, batch.recipe.clone()))
     }
 
+    /// For Save as script (lane KA, the lead's follow-up 5); changes
+    /// nothing: the open batch's plan, when it is ready.
+    pub(super) fn open_rename_plan(&self) -> Option<RenamePlan> {
+        let (_, wants) = self.top_rename()?;
+        wants.batch().ready_plan().cloned()
+    }
+
     /// A command of the rules or preview list: Edit names in editor, Make
     /// names unique, Skip problems, Next and Previous problem, Say both
     /// names, Next pass, Rename presets.
