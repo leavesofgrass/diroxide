@@ -146,6 +146,7 @@ jobs:
           cp plugins/diro-disk/Cargo.lock plugins/diro-disk/fuzz/Cargo.lock
           cp plugins/diro-git/Cargo.lock plugins/diro-git/fuzz/Cargo.lock
           cp plugins/diro-crypt/Cargo.lock plugins/diro-crypt/fuzz/Cargo.lock
+          cp plugins/diro-mtp/Cargo.lock plugins/diro-mtp/fuzz/Cargo.lock
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
@@ -154,6 +155,7 @@ jobs:
             plugins/diro-disk/fuzz
             plugins/diro-git/fuzz
             plugins/diro-crypt/fuzz
+            plugins/diro-mtp/fuzz
       - name: Check every fuzz target
         run: |
           cargo check --manifest-path fuzz/Cargo.toml --bins
@@ -161,3 +163,4 @@ jobs:
           cargo check --manifest-path plugins/diro-disk/fuzz/Cargo.toml --bins
           cargo check --manifest-path plugins/diro-git/fuzz/Cargo.toml --bins
           cargo check --manifest-path plugins/diro-crypt/fuzz/Cargo.toml --bins
+          cargo check --manifest-path plugins/diro-mtp/fuzz/Cargo.toml --bins

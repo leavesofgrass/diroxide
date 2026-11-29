@@ -49,7 +49,7 @@ jobs:
       CARGO_TARGET_DIR: ${{ github.workspace }}/fuzz-target
       # The plugins' fuzz folders, each a workspace of its own beside the
       # main one's fuzz/.
-      PLUGIN_FUZZ: plugins/diro-sftp/fuzz plugins/diro-disk/fuzz plugins/diro-git/fuzz plugins/diro-crypt/fuzz
+      PLUGIN_FUZZ: plugins/diro-sftp/fuzz plugins/diro-disk/fuzz plugins/diro-git/fuzz plugins/diro-crypt/fuzz plugins/diro-mtp/fuzz
     outputs:
       matrix: ${{ steps.gather.outputs.matrix }}
       rustc: ${{ steps.gather.outputs.rustc }}
