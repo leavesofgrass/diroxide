@@ -1545,8 +1545,9 @@ impl App {
             let focus = self.restored_focus(side);
             effects.extend(self.open(side, place, focus));
         }
-        // `diro -`: its list of places opens over the panels.
-        effects.extend(self.start_place_list());
+        // `diro -`: its list of places opens over the panels once the
+        // active panel has listed (`listed` in `app/nav.rs`), so its start
+        // line follows the panel's arrival line.
         effects
     }
 
