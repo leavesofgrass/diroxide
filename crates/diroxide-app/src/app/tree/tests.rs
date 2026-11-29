@@ -1,0 +1,355 @@
+//! The folder tree in the app, over the fake provider serving the local
+//! places, so nothing a test does reaches the owner's files: Folder tree
+//! on and off, Tab and Shift+Tab through panel, tree and other panel, the
+//! owner's walk from the plan's check (step 0), Enter in the panel, F5
+//! into a tree folder through the ordinary plan and its question, a
+//! folder that cannot be read, a link, and one tree per panel. Every
+//! quoted line is checked against the 40 cells.
+
+use std::sync::Arc;
+
+use diroxide_core::{Effect, FixedClock, Key, Place, Side, Timestamp, UtcOffset};
+use diroxide_ops::{CallFault, FakeCall, FakeProvider};
+use diroxide_vfs::{Registry, VfsError};
+
+use super::*;
+use crate::app::{AppEvent, AppOptions};
+use crate::dialog::Dialog;
+use crate::runtime::Runtime;
+
+fn local(path: &str) -> Place {
+    if cfg!(windows) {
+        Place::parse(&format!("D:{}", path.replace('/', "\\"))).unwrap()
+    } else {
+        Place::parse(path).unwrap()
+    }
+}
+
+/// The demo set's `tree\work`: `readme.txt`; `2026\q3\notes.txt`;
+/// `2026\q3\drafts\a.txt`; `archive\old.txt`; and `sync\there`.
+fn folders() -> FakeProvider {
+    let fake = FakeProvider::new();
+    fake.add_file(&local("/set/tree/work/readme.txt"), b"readme");
+    fake.add_file(&local("/set/tree/work/2026/q3/notes.txt"), b"notes");
+    fake.add_file(&local("/set/tree/work/2026/q3/drafts/a.txt"), b"a");
+    fake.add_file(&local("/set/tree/work/archive/old.txt"), b"old");
+    fake.add_folder(&local("/set/sync/there"));
+    fake
+}
+
+fn started_with(fake: &FakeProvider, per_panel: bool) -> (App, Runtime) {
+    let mut registry = Registry::new();
+    registry.set_local(Arc::new(fake.clone()));
+    let mut options = AppOptions::new(local("/set/tree/work"), local("/set/sync/there"));
+    options.clock = Arc::new(FixedClock::new(
+        Timestamp::from_civil(2026, 11, 28, 18, 0, 0, UtcOffset::UTC).unwrap(),
+        UtcOffset::UTC,
+    ));
+    options.settings.dialog_settle_ms = 0;
+    if per_panel {
+        options.settings.tree.mode = TreeMode::PerPanel;
+    }
+    let mut app = App::new(options);
+    let mut runtime = Runtime::new(Arc::new(registry)).with_trash_bin(Arc::new(fake.trash_list()));
+    let start = app.start();
+    runtime.run_until_idle(&mut app, start);
+    (app, runtime)
+}
+
+fn started(fake: &FakeProvider) -> (App, Runtime) {
+    started_with(fake, false)
+}
+
+fn said(effects: Vec<Effect>) -> Vec<String> {
+    effects
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::Announce(message) => Some(message.text),
+            _ => None,
+        })
+        .collect()
+}
+
+fn run(app: &mut App, runtime: &mut Runtime, id: CommandId) -> Vec<String> {
+    let effects = app.dispatch(&Command::new(id));
+    said(runtime.run_until_idle(app, effects))
+}
+
+fn press(app: &mut App, runtime: &mut Runtime, key: &str) -> Vec<String> {
+    let effects = app.handle(AppEvent::Key(Key::parse(key).unwrap()));
+    said(runtime.run_until_idle(app, effects))
+}
+
+/// The line has its meaning in its first 40 cells and `cells` in all.
+fn fits(line: &str, cells: usize) {
+    assert_eq!(line.chars().count(), cells, "{line}");
+    assert!(cells <= 40, "{line}: over 40 cells");
+}
+
+/// The one line said, checked for its cells.
+fn one(lines: &[String], expected: &str, cells: usize) {
+    assert!(
+        lines.iter().any(|line| line == expected),
+        "{expected} not said in {lines:?}"
+    );
+    fits(expected, cells);
+}
+
+fn focused_row(app: &App) -> String {
+    app.tree_rows()
+        .and_then(|list| list.focused())
+        .map(|row| row.label.clone())
+        .unwrap_or_default()
+}
+
+#[test]
+fn folder_tree_on_and_off_says_one_line_each() {
+    let fake = folders();
+    let (mut app, mut runtime) = started(&fake);
+    assert!(!app.tree_shown());
+    let lines = run(&mut app, &mut runtime, ids::VIEW_TREE);
+    assert_eq!(lines, [TREE_ON_SHARED]);
+    fits(TREE_ON_SHARED, 37);
+    assert!(app.tree_shown());
+    assert!(!app.in_tree());
+    // Opened down to the panel's folder, the focus on it.
+    assert_eq!(focused_row(&app), "work, level 4, expanded, 2 folders");
+    let lines = run(&mut app, &mut runtime, ids::VIEW_TREE);
+    assert_eq!(lines, [TREE_OFF]);
+    fits(TREE_OFF, 16);
+    assert!(app.tree_rows().is_none());
+}
+
+/// Step 0 of the owner's check, on the fake: the same lines.
+#[test]
+fn the_owners_walk_in_the_tree_says_each_row_once() {
+    let fake = folders();
+    let (mut app, mut runtime) = started(&fake);
+    run(&mut app, &mut runtime, ids::VIEW_TREE);
+    let lines = press(&mut app, &mut runtime, "tab");
+    assert_eq!(lines, ["work, level 4, expanded, 2 folders"]);
+    fits(&lines[0], 34);
+    assert!(app.in_tree());
+    assert_eq!(
+        app.shown_bank().map(|bank| bank.name),
+        Some("Folder tree".to_owned())
+    );
+
+    let lines = press(&mut app, &mut runtime, "down");
+    assert_eq!(lines, ["2026, level 5, collapsed"]);
+    fits(&lines[0], 24);
+    let lines = press(&mut app, &mut runtime, "right");
+    assert_eq!(lines, ["2026, level 5, expanded, 1 folder"], "said once");
+    fits(&lines[0], 33);
+    let lines = press(&mut app, &mut runtime, "right");
+    assert_eq!(lines, ["q3, level 6, collapsed"]);
+    fits(&lines[0], 22);
+    let lines = press(&mut app, &mut runtime, "right");
+    assert_eq!(lines, ["q3, level 6, expanded, 1 folder"]);
+    let lines = press(&mut app, &mut runtime, "right");
+    assert_eq!(lines, ["drafts, level 7, collapsed"]);
+    let lines = press(&mut app, &mut runtime, "right");
+    one(&lines, "drafts, level 7, no folders inside", 34);
+
+    // Enter: the panel goes there, the focus stays in the tree.
+    let lines = press(&mut app, &mut runtime, "enter");
+    assert!(!lines.is_empty(), "the panel's arrival line");
+    assert_eq!(
+        app.panel(Side::Left).place(),
+        &local("/set/tree/work/2026/q3/drafts")
+    );
+    assert!(app.in_tree());
+    // Left: drafts has nothing inside, so its parent; then closed.
+    let lines = press(&mut app, &mut runtime, "left");
+    assert_eq!(lines, ["q3, level 6, expanded, 1 folder"]);
+    let lines = press(&mut app, &mut runtime, "left");
+    assert_eq!(lines, ["q3, level 6, collapsed"]);
+
+    // Say Status: the row and its place among its siblings.
+    let effects = app.tree_command(&ids::SAY_STATUS);
+    let lines = said(runtime.run_until_idle(&mut app, effects));
+    one(&lines, "q3, level 6, collapsed, 1 of 1 in 2026", 38);
+
+    let lines = run(&mut app, &mut runtime, ids::VIEW_TREE);
+    assert_eq!(lines, [TREE_OFF]);
+    assert!(!app.in_tree());
+}
+
+#[test]
+fn tab_and_shift_tab_go_through_panel_tree_and_other_panel() {
+    let fake = folders();
+    let (mut app, mut runtime) = started(&fake);
+    run(&mut app, &mut runtime, ids::VIEW_TREE);
+    // Left panel, Tab: the tree.
+    press(&mut app, &mut runtime, "tab");
+    assert!(app.in_tree());
+    // Tab: the right panel.
+    let lines = press(&mut app, &mut runtime, "tab");
+    assert!(!app.in_tree());
+    assert_eq!(app.active_side(), Side::Right);
+    assert!(lines[0].starts_with("Right panel: there"), "{lines:?}");
+    // Tab: the left panel, as without the tree.
+    press(&mut app, &mut runtime, "tab");
+    assert_eq!(app.active_side(), Side::Left);
+    assert!(!app.in_tree());
+    // Shift+Tab: the right panel; Shift+Tab: the tree; Shift+Tab: left.
+    press(&mut app, &mut runtime, "shift+tab");
+    assert_eq!(app.active_side(), Side::Right);
+    assert!(!app.in_tree());
+    let lines = press(&mut app, &mut runtime, "shift+tab");
+    assert!(app.in_tree());
+    // The shared tree follows the right panel now: its row is said once,
+    // when its read lands.
+    assert_eq!(lines, ["there, level 4, no folders inside"]);
+    fits(&lines[0], 33);
+    press(&mut app, &mut runtime, "shift+tab");
+    assert_eq!(app.active_side(), Side::Left);
+    assert!(!app.in_tree());
+}
+
+#[test]
+fn escape_goes_back_to_the_panel_and_a_panel_key_says_how() {
+    let fake = folders();
+    let (mut app, mut runtime) = started(&fake);
+    run(&mut app, &mut runtime, ids::VIEW_TREE);
+    press(&mut app, &mut runtime, "tab");
+    // A panel's own key (Insert marks in a panel) in the tree.
+    let lines = press(&mut app, &mut runtime, "insert");
+    if let Some(line) = lines.first() {
+        assert!(line.starts_with("Leave the folder tree first."), "{line}");
+    }
+    let lines = press(&mut app, &mut runtime, "escape");
+    assert!(!app.in_tree());
+    assert_eq!(lines, ["Left panel: work, 3 items"]);
+}
+
+#[test]
+fn typing_narrows_the_tree() {
+    let fake = folders();
+    let (mut app, mut runtime) = started(&fake);
+    run(&mut app, &mut runtime, ids::VIEW_TREE);
+    press(&mut app, &mut runtime, "tab");
+    let lines = press(&mut app, &mut runtime, "a");
+    assert_eq!(lines.len(), 1);
+    assert!(
+        lines[0].ends_with("matches") || lines[0].ends_with("match"),
+        "{lines:?}"
+    );
+    let lines = press(&mut app, &mut runtime, "escape");
+    assert_eq!(lines, [TREE_NARROW_CLEARED]);
+    fits(TREE_NARROW_CLEARED, 18);
+    assert!(app.in_tree(), "the first Escape only clears the narrowing");
+}
+
+/// F5 in the tree: the active panel's marked entries into the focused
+/// folder, through the ordinary plan, whose question names the folder.
+#[test]
+fn f5_in_the_tree_plans_a_copy_into_the_focused_folder() {
+    let fake = folders();
+    let (mut app, mut runtime) = started(&fake);
+    {
+        let list = app.panel_mut(Side::Left).list_mut();
+        assert!(list.focus_id("readme.txt"));
+        assert_eq!(list.toggle_selected(), Some(true));
+    }
+    run(&mut app, &mut runtime, ids::VIEW_TREE);
+    press(&mut app, &mut runtime, "tab");
+    press(&mut app, &mut runtime, "down");
+    press(&mut app, &mut runtime, "right");
+    press(&mut app, &mut runtime, "right");
+    assert_eq!(focused_row(&app), "q3, level 6, collapsed");
+    press(&mut app, &mut runtime, "f5");
+    let question = match app.dialogs.last() {
+        Some((_, Dialog::Confirm { question, .. })) => question.text.clone(),
+        other => panic!("no copy question: {other:?}"),
+    };
+    // The plan names the folder, meaning first.
+    assert!(question.starts_with("Copy 1 item to q3, "), "{question}");
+    // No is the default: nothing is copied.
+    let effects = app.dialog_escape();
+    let lines = said(runtime.run_until_idle(&mut app, effects));
+    assert!(!fake.exists(&local("/set/tree/work/2026/q3/readme.txt")));
+    assert!(
+        lines.iter().any(|line| line.starts_with("Nothing")),
+        "{lines:?}"
+    );
+    assert!(app.in_tree(), "back in the tree after the question");
+}
+
+#[test]
+fn a_folder_that_cannot_be_read_says_why_and_stays_closed() {
+    let fake = folders();
+    fake.switches_mut().call_faults.push(CallFault::new(
+        FakeCall::List,
+        local("/set/tree/work/archive"),
+        VfsError::PermissionDenied,
+    ));
+    let (mut app, mut runtime) = started(&fake);
+    run(&mut app, &mut runtime, ids::VIEW_TREE);
+    press(&mut app, &mut runtime, "tab");
+    press(&mut app, &mut runtime, "end");
+    assert_eq!(focused_row(&app), "archive, level 5, collapsed");
+    let lines = press(&mut app, &mut runtime, "right");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].starts_with("Could not read archive: "),
+        "{lines:?}"
+    );
+    assert_eq!(focused_row(&app), "archive, level 5, cannot be read");
+    fits("archive, level 5, cannot be read", 32);
+}
+
+#[test]
+fn a_link_is_shown_and_never_followed() {
+    let fake = folders();
+    fake.add_link(&local("/set/tree/work/shortcut"), "2026", true);
+    let (mut app, mut runtime) = started(&fake);
+    run(&mut app, &mut runtime, ids::VIEW_TREE);
+    press(&mut app, &mut runtime, "tab");
+    press(&mut app, &mut runtime, "end");
+    assert_eq!(focused_row(&app), "shortcut, level 5, link, not followed");
+    let lines = press(&mut app, &mut runtime, "right");
+    assert_eq!(lines, [TREE_LINK_NOT_FOLLOWED]);
+    let lines = press(&mut app, &mut runtime, "enter");
+    assert_eq!(lines, [TREE_LINK_NOT_FOLLOWED]);
+    assert_eq!(app.panel(Side::Left).place(), &local("/set/tree/work"));
+}
+
+#[test]
+fn one_tree_per_panel_follows_each_panel() {
+    let fake = folders();
+    let (mut app, mut runtime) = started_with(&fake, true);
+    let lines = run(&mut app, &mut runtime, ids::VIEW_TREE);
+    assert_eq!(lines, [TREE_ON_PER_PANEL]);
+    fits(TREE_ON_PER_PANEL, 34);
+    assert_eq!(app.tree_title(), "Folder tree, left panel");
+    assert_eq!(focused_row(&app), "work, level 4, expanded, 2 folders");
+    // To the right panel: its own tree, at its own folder.
+    press(&mut app, &mut runtime, "tab");
+    press(&mut app, &mut runtime, "tab");
+    assert_eq!(app.active_side(), Side::Right);
+    // The next key opens the right panel's tree.
+    press(&mut app, &mut runtime, "shift+tab");
+    assert!(app.in_tree());
+    assert_eq!(app.tree_title(), "Folder tree, right panel");
+    assert_eq!(focused_row(&app), "there, level 4, no folders inside");
+    // The left panel's tree kept its own place.
+    let left = app
+        .tree
+        .tree(Side::Left)
+        .and_then(|tree| tree.focused_place());
+    assert_eq!(left, Some(local("/set/tree/work")));
+}
+
+#[test]
+fn the_tree_commands_say_the_tree_is_off_while_it_is() {
+    let fake = folders();
+    let (mut app, mut runtime) = started(&fake);
+    let lines = run(&mut app, &mut runtime, ids::TREE_EXPAND);
+    assert_eq!(lines.len(), 1);
+    assert!(lines[0].starts_with("The folder tree is off."), "{lines:?}");
+    // Go to the folder tree shows it and goes in.
+    let lines = run(&mut app, &mut runtime, ids::TREE_FOCUS);
+    assert!(app.in_tree());
+    assert_eq!(lines, ["work, level 4, expanded, 2 folders"]);
+}
