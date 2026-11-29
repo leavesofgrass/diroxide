@@ -24,6 +24,7 @@ mod create;
 mod diff;
 mod gist;
 mod history;
+mod publish;
 mod remote;
 mod tree;
 
@@ -78,6 +79,7 @@ pub const IDS: &[&str] = &[
     "gh_gists",
     "gh_gist_view",
     "gh_gist_delete",
+    "gh_repo_new",
 ];
 
 /// The lists this build opens.
@@ -504,6 +506,7 @@ fn dispatch(ctx: &Ctx<'_>, command: &str) -> Result<Value, GitError> {
         "gh_gists" => gist::gists(ctx),
         "gh_gist_view" => gist::view(ctx),
         "gh_gist_delete" => gist::delete(ctx),
+        "gh_repo_new" => publish::from_folder(ctx),
         other => Err(GitError::Host(diroxide_plugins::protocol::RpcError::new(
             diroxide_plugins::protocol::ErrorKind::MethodNotFound,
             format!("no command {other}"),

@@ -318,6 +318,14 @@ description = "Deletes the gist on the row from GitHub, after a question that st
 selection = "one"
 needs = ["gh"]
 
+[[command]]
+id = "gh_repo_new"
+name = "GitHub: new repository from this folder"
+description = "Makes a GitHub repository of this folder, private unless you choose public, after a question that starts on No."
+selection = "none"
+places = "local"
+needs = ["git", "gh"]
+
 # ---- Lists ----
 
 [[lister]]

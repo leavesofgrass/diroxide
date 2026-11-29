@@ -13,6 +13,7 @@ mod fuzz;
 mod gists;
 mod github;
 mod history;
+mod publish;
 mod remote;
 mod status;
 mod support;

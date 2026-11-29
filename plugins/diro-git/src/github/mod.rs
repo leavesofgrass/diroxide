@@ -20,6 +20,7 @@
 pub mod auth;
 pub mod gh;
 pub mod lines;
+pub mod secrets;
 
 use crate::commands::Ctx;
 use crate::error::GitError;
