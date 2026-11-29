@@ -33,8 +33,10 @@
 //! named "Photos to nas".
 
 mod check;
+mod plan;
 pub mod words;
 
 pub use check::{CheckedTask, Places, RECIPE_KEYS, SavedShape, TaskAction, TaskPlaces, recipe_of};
+pub use plan::{TaskBody, TaskFilter, TaskInputs, TaskPlan, plan_task, task_places};
 
 pub use crate::hot::{Surroundings, TaskProblem};
