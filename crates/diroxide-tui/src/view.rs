@@ -652,12 +652,17 @@ fn tree_region(
 /// The folder tree's column beside the panels: its width when the tree
 /// is shown and the screen keeps 40 columns for the panels; `None` keeps
 /// the panels whole (the tree then takes the active panel's place while
-/// the focus is in it).
-fn tree_column(app: &App, width: u16) -> Option<u16> {
+/// the focus is in it). In screen-reader mode the column is at least 40
+/// cells, so no row's words are cut.
+fn tree_column(app: &App, look: &Look, width: u16) -> Option<u16> {
     if !app.tree_shown() || app.settings().layout == Layout::Single {
         return None;
     }
-    let tree = app.tree_width();
+    let tree = if look.screen_reader {
+        app.tree_width().max(40)
+    } else {
+        app.tree_width()
+    };
     (width >= tree + 41).then_some(tree)
 }
 
@@ -696,7 +701,7 @@ fn side_region(
     }
     // The folder tree in the active panel's place while the focus is in
     // it, when the screen has no room for its own column (lane TA).
-    if app.in_tree() && side == active && tree_column(app, look.width.max(20)).is_none() {
+    if app.in_tree() && side == active && tree_column(app, look, look.width.max(20)).is_none() {
         return tree_region(app, x, width, height, true, true, look, memory);
     }
     panel_region(
@@ -721,7 +726,7 @@ fn panels_body(
     width: u16,
     height: usize,
 ) -> (Region, [usize; 2]) {
-    let Some(tree_w) = tree_column(app, width) else {
+    let Some(tree_w) = tree_column(app, look, width) else {
         return panels_at(app, look, memory, 0, width, height);
     };
     let x0 = tree_w + 1;

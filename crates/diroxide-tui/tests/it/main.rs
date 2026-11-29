@@ -24,6 +24,7 @@ mod plugins;
 // A theme file's group colors (the fold lane, TA's request 2).
 mod group_colors;
 mod support;
+mod tree;
 
 use std::ffi::OsString;
 use std::path::Path;
