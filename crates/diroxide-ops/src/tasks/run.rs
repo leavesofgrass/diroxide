@@ -270,8 +270,7 @@ fn run_locked(
                 control: inputs.control,
                 sink,
                 hooks_asked: false,
-                // Lane P6B adds the origin here, one line, at the merge:
-                // origin: plan.request.origin.clone(),
+                origin: plan.request.origin.clone(),
             };
             match run_sync(sync, &env) {
                 Ok(report) => from_report(plan, report, unattended),
@@ -286,8 +285,7 @@ fn run_locked(
                 sink,
                 lookup: inputs.lookup,
                 offset: inputs.offset(),
-                // Lane RT adds the origin here, one line, at the merge:
-                // origin: plan.request.origin.clone(),
+                origin: plan.request.origin.clone(),
             };
             match run_rename(rename, &env) {
                 Ok(report) => from_report(plan, report, unattended),

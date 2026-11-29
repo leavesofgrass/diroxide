@@ -108,7 +108,7 @@ impl Drop for LocalBox {
 
 /// The SID of the account this process runs as, in its text form
 /// (`S-1-5-21-...`), from the process token.
-fn own_sid() -> io::Result<String> {
+pub(crate) fn own_sid() -> io::Result<String> {
     let mut token: HANDLE = null_mut();
     // SAFETY: GetCurrentProcess returns a pseudo handle that needs no
     // closing; `token` is a valid place for the opened handle.

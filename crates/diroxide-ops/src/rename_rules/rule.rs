@@ -157,6 +157,50 @@ impl CharacterClass {
     }
 }
 
+/// A Unicode normalization form: how an accented letter is stored, as one
+/// character or as a letter and its marks. Two names in different forms
+/// look and read the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum UnicodeForm {
+    /// Composed (NFC): `é` as one character, what Windows and Linux
+    /// programs mostly write.
+    Composed,
+    /// Decomposed (NFD): `e` followed by its accent, what older Mac file
+    /// systems wrote.
+    Decomposed,
+}
+
+impl UnicodeForm {
+    /// Both forms, in the list's order.
+    pub const ALL: [UnicodeForm; 2] = [UnicodeForm::Composed, UnicodeForm::Decomposed];
+
+    /// The form in words: "composed (NFC)".
+    pub const fn words(self) -> &'static str {
+        match self {
+            UnicodeForm::Composed => "composed (NFC)",
+            UnicodeForm::Decomposed => "decomposed (NFD)",
+        }
+    }
+
+    /// The rule's label in a list of rules: "Unicode form: composed
+    /// (NFC)" (28 cells).
+    pub fn label(self) -> String {
+        format!("Unicode form: {}", self.words())
+    }
+
+    /// The short name: "NFC".
+    pub const fn short(self) -> &'static str {
+        match self {
+            UnicodeForm::Composed => "NFC",
+            UnicodeForm::Decomposed => "NFD",
+        }
+    }
+}
+
+/// The label of the plain-letters rule in a list of rules (31 cells).
+pub const PLAIN_LETTERS_LABEL: &str = "Plain letters for accented ones";
+
 /// A tidying rule.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "tidy", rename_all = "kebab-case")]
@@ -180,6 +224,16 @@ pub enum Tidy {
     Remove {
         /// The class.
         class: CharacterClass,
+    },
+    /// Accented Latin letters made plain: `é` becomes `e`, `ß` becomes
+    /// `ss`, `Ø` becomes `O`. Letters of other scripts, digits, symbols
+    /// and emoji stay as they are, so no new punctuation can appear.
+    PlainLetters,
+    /// The part written in one Unicode form. The name looks the same;
+    /// its bytes change, so the row needs care.
+    UnicodeForm {
+        /// The form.
+        form: UnicodeForm,
     },
 }
 
@@ -399,6 +453,8 @@ impl Rule {
                 Tidy::SpacesTo { with } => format!("Turn spaces into {with}, in {part}"),
                 Tidy::ToSpaces { from } => format!("Turn {from} into spaces, in {part}"),
                 Tidy::Remove { class } => format!("Remove {}, in {part}", class.words()),
+                Tidy::PlainLetters => format!("{PLAIN_LETTERS_LABEL}, in {part}"),
+                Tidy::UnicodeForm { form } => format!("{}, in {part}", form.label()),
             },
             Rule::Case { form, .. } => format!("Change case to {}, in {part}", form.words()),
             Rule::Template { text, .. } => format!("Make {part} from {text}"),

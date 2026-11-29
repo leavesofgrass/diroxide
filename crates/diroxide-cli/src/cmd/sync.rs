@@ -302,6 +302,7 @@ pub fn run_with(
         control,
         sink: relay.as_ref(),
         hooks_asked: false,
+        origin: diroxide_core::JobOrigin::User,
     };
     let result = session.drive(&relay, &mut unanswered, || run_sync(&plan, &env));
     unanswered.write(out)?;

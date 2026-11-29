@@ -55,7 +55,7 @@ pub use plan::{
     RenameRow, RenameSource, RowState, plan_pairs, plan_rename, plan_rename_with,
 };
 pub use rule::{
-    CaseForm, CharacterClass, Counter, End, FindMode, MAX_COUNTER_WIDTH, Part, Pass, Position,
-    Preset, PresetError, Presets, Recipe, Rule, Tidy,
+    CaseForm, CharacterClass, Counter, End, FindMode, MAX_COUNTER_WIDTH, PLAIN_LETTERS_LABEL, Part,
+    Pass, Position, Preset, PresetError, Presets, Recipe, Rule, Tidy, UnicodeForm,
 };
 pub use run::{RenameEnv, read_context, run_rename};

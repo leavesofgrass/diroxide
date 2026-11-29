@@ -13,10 +13,19 @@
 //! One file per job, `journal/job-00000000000000000042.jsonl`, plain names
 //! only. The folder is the app's state folder, injected; tests give a
 //! temporary folder and never touch the real one.
+//!
+//! A journal file is only ever made new, never opened over (ruling R8):
+//! the app, a `diro task run` from a schedule line and a watched folder
+//! can share one state folder, each numbering its own jobs, so a start
+//! whose name is taken moves on to the next free one rather than truncate
+//! another process's journal.
 
+use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, SystemTime};
 
 use diroxide_core::format::count;
 use diroxide_core::{JobId, JobKind, JobOrigin, Timestamp};
@@ -26,6 +35,31 @@ use crate::undo::{LeftAs, UndoRecord};
 
 /// How many finished journals are kept.
 pub const KEEP_FINISHED: usize = 20;
+
+/// How long an empty journal (a claimed id whose job never wrote its
+/// header) is kept before a start removes it.
+const KEEP_EMPTY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Names tried past the highest seen before giving up in words.
+const TRIES: u64 = 10_000;
+
+/// The journal files this process claimed with [`Journal::claim_next_id`]
+/// and has not started yet: the one case in which a start opens a file
+/// that exists, and only while it is still empty. Another process's claim
+/// is not here, so a start passes over it.
+static CLAIMED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+fn claimed() -> std::sync::MutexGuard<'static, BTreeSet<PathBuf>> {
+    CLAIMED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The job id in a journal's file name, `job-NNN.jsonl`.
+fn id_in_name(name: &str) -> Option<u64> {
+    name.strip_prefix("job-")?
+        .strip_suffix(".jsonl")?
+        .parse::<u64>()
+        .ok()
+}
 
 /// The journal folder inside a state folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -200,50 +234,88 @@ impl Journal {
         self.folder.join(format!("job-{:020}.jsonl", job.get()))
     }
 
-    /// Claims the next free job id for a process that numbers its jobs
-    /// on its own, such as the command line, so two processes can never
-    /// share a journal file (alpha 6, ruling R8). The id is above `after`
-    /// and above every journal in the folder; its file is made with
-    /// `create_new`, so a name another process took first is passed over,
-    /// never opened. The claimed file is empty until the engine, running
-    /// the job on that id, writes its header into it; an empty journal is
-    /// read as nothing, and never pruned.
-    ///
-    /// Lane CL calls it for every command-line job. The app keeps naming
-    /// its journals by its own job ids.
-    pub fn claim_next_id(&self, after: JobId) -> io::Result<JobId> {
-        /// Names tried past the highest seen before giving up in words.
-        const TRIES: u64 = 10_000;
-        fs::create_dir_all(&self.folder)?;
-        let highest = fs::read_dir(&self.folder)?
+    /// The highest job id among the journal files in the folder, 0 when
+    /// there is none.
+    fn highest_id(&self) -> io::Result<u64> {
+        Ok(fs::read_dir(&self.folder)?
             .filter_map(|item| item.ok())
-            .filter_map(|item| {
-                let name = item.file_name();
-                let name = name.to_str()?;
-                name.strip_prefix("job-")?
-                    .strip_suffix(".jsonl")?
-                    .parse::<u64>()
-                    .ok()
-            })
+            .filter_map(|item| id_in_name(item.file_name().to_str()?))
             .max()
-            .unwrap_or(0);
-        let first = highest.max(after.get()).saturating_add(1);
-        for raw in first..first.saturating_add(TRIES) {
+            .unwrap_or(0))
+    }
+
+    /// Makes a new, empty journal file at the first free id above `after`
+    /// and above every journal in the folder, by `create_new`: a name
+    /// another process took first is passed over, never opened.
+    fn create_free(&self, after: u64) -> io::Result<(JobId, File)> {
+        let first = self.highest_id()?.max(after).saturating_add(1);
+        let last = first.saturating_add(TRIES);
+        for raw in first..last {
             let job = JobId::new(raw);
             match OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(self.path_of(job))
             {
-                Ok(_) => return Ok(job),
+                Ok(file) => return Ok((job, file)),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(error) => return Err(error),
             }
         }
-        Err(io::Error::other("No free journal name: 10,000 were taken."))
+        if last - first < TRIES {
+            // The ids ran out at the top, not because names were taken.
+            Err(io::Error::other("No free journal id."))
+        } else {
+            Err(io::Error::other("No free journal name: 10,000 were taken."))
+        }
+    }
+
+    /// Claims the next free job id for a process that numbers its jobs
+    /// on its own, such as the command line (alpha 6, ruling R8). The id
+    /// is above `after` and above every journal in the folder; its file is
+    /// made with `create_new`, so a name another process took first is
+    /// passed over, never opened. The claimed file is empty until the
+    /// engine, running the job on that id in this process, writes its
+    /// header into it; an empty journal is read as nothing, and a start
+    /// removes one left empty for over a day.
+    ///
+    /// Lane CL calls it for every command-line job. The app need not: every
+    /// start makes its file new (see [`Journal`]'s module documentation),
+    /// so its own ids can never open another process's journal either.
+    pub fn claim_next_id(&self, after: JobId) -> io::Result<JobId> {
+        fs::create_dir_all(&self.folder)?;
+        let (job, _file) = self.create_free(after.get())?;
+        claimed().insert(self.path_of(job));
+        Ok(job)
+    }
+
+    /// The file a job's journal goes to, new: the job's own name when it
+    /// is free, or when this process claimed it and it is still empty;
+    /// otherwise the next free name above it. Never an existing journal.
+    fn open_new(&self, job: JobId) -> io::Result<(JobId, File)> {
+        let path = self.path_of(job);
+        if claimed().remove(&path) {
+            let file = OpenOptions::new().write(true).open(&path)?;
+            if file.metadata()?.len() == 0 {
+                return Ok((job, file));
+            }
+        } else {
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(file) => return Ok((job, file)),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+        }
+        self.create_free(job.get())
     }
 
     /// Starts a job's journal: the header, durable before the first step.
+    ///
+    /// The file is always made new (ruling R8). When the job's own name is
+    /// taken, by another process's job or claim, the journal goes to the
+    /// next free name and its header names that id, so a later
+    /// [`Journal::settle`] finds it; nothing is said, since the job runs
+    /// the same either way.
     pub(crate) fn start(
         &self,
         job: JobId,
@@ -253,11 +325,7 @@ impl Journal {
     ) -> io::Result<JournalWriter> {
         fs::create_dir_all(&self.folder)?;
         self.prune();
-        let file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(self.path_of(job))?;
+        let (job, file) = self.open_new(job)?;
         let mut writer = JournalWriter { file };
         writer.line(&Header {
             journal: 1,
@@ -265,7 +333,7 @@ impl Journal {
             kind,
             origin: origin.clone(),
             steps,
-            started: Some(Timestamp::from_system_time(std::time::SystemTime::now())),
+            started: Some(Timestamp::from_system_time(SystemTime::now())),
         })?;
         writer.file.sync_data()?;
         Ok(writer)
@@ -383,9 +451,43 @@ impl Journal {
         JournalWriter { file }.end("settled", &[])
     }
 
-    /// Removes the oldest finished journals beyond [`KEEP_FINISHED`].
-    /// Interrupted ones stay until settled.
+    /// Removes the oldest finished journals beyond [`KEEP_FINISHED`], and
+    /// empty ones left for over a day. Interrupted ones stay until settled.
     fn prune(&self) {
+        self.prune_empty(SystemTime::now());
+        self.prune_finished();
+    }
+
+    /// Removes the empty journals older than [`KEEP_EMPTY`] at `now`: a
+    /// claimed id whose run ended, or whose disk filled, before its header
+    /// was written. One this process claimed and has not started stays.
+    fn prune_empty(&self, now: SystemTime) {
+        let Ok(items) = fs::read_dir(&self.folder) else {
+            return;
+        };
+        for item in items.filter_map(|item| item.ok()) {
+            let path = item.path();
+            let named = item.file_name().to_str().and_then(id_in_name).is_some();
+            let Ok(meta) = item.metadata() else { continue };
+            let old = meta
+                .modified()
+                .ok()
+                .and_then(|at| now.duration_since(at).ok())
+                .is_some_and(|age| age >= KEEP_EMPTY);
+            if named
+                && meta.is_file()
+                && meta.len() == 0
+                && old
+                && path.starts_with(&self.folder)
+                && !claimed().contains(&path)
+            {
+                let _ = fs::remove_file(&path);
+            }
+        }
+    }
+
+    /// Removes the oldest finished journals beyond [`KEEP_FINISHED`].
+    fn prune_finished(&self) {
         let finished: Vec<PathBuf> = self
             .read_all()
             .into_iter()
@@ -453,5 +555,154 @@ mod claim_tests {
             records[1].origin,
             JobOrigin::Task("photos-to-nas".to_owned())
         );
+    }
+
+    fn lines_of(journal: &Journal, job: u64) -> Vec<String> {
+        fs::read_to_string(journal.path_of(JobId::new(job)))
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Ruling R8, the whole of it: the app's job whose id a command-line
+    /// run took first never truncates that run's journal; it moves to the
+    /// next free name, and its header names that id, so settling finds it.
+    #[test]
+    fn a_start_on_a_taken_name_moves_on_and_never_truncates() {
+        let root = tempfile::tempdir().unwrap();
+        let journal = Journal::new(root.path());
+        fs::create_dir_all(journal.folder()).unwrap();
+        // A command-line run's journal at id 5, still running.
+        let running = concat!(
+            r#"{"journal":1,"job":5,"kind":"copy","origin":{"task":"photos-to-nas"},"steps":2}"#,
+            "\n",
+            r#"{"step":0,"outcome":"done","moves":[],"trashed":[],"created":[]}"#,
+            "\n",
+        );
+        fs::write(journal.path_of(JobId::new(5)), running).unwrap();
+        // Another process's claim at id 6, its header not yet written.
+        fs::write(journal.path_of(JobId::new(6)), b"").unwrap();
+
+        let writer = journal
+            .start(JobId::new(5), JobKind::Trash, &JobOrigin::User, 1)
+            .unwrap();
+        drop(writer);
+        assert_eq!(
+            fs::read_to_string(journal.path_of(JobId::new(5))).unwrap(),
+            running,
+            "the running journal is whole"
+        );
+        assert!(
+            fs::read(journal.path_of(JobId::new(6))).unwrap().is_empty(),
+            "another process's claim is passed over"
+        );
+        let moved = lines_of(&journal, 7);
+        assert_eq!(moved.len(), 1);
+        assert!(moved[0].contains(r#""job":7"#), "{}", moved[0]);
+        assert!(moved[0].contains(r#""kind":"trash""#), "{}", moved[0]);
+        let interrupted = journal.interrupted();
+        assert_eq!(interrupted.len(), 2);
+        journal.settle(JobId::new(7)).unwrap();
+        assert_eq!(journal.interrupted()[0].job, JobId::new(5));
+        // A start on this process's own claim writes into that file.
+        let claim = journal.claim_next_id(JobId::new(1)).unwrap();
+        assert_eq!(claim, JobId::new(8));
+        drop(
+            journal
+                .start(claim, JobKind::Copy, &JobOrigin::User, 0)
+                .unwrap(),
+        );
+        assert_eq!(lines_of(&journal, 8).len(), 1);
+        // The claim is used once: a second start on it moves on.
+        drop(
+            journal
+                .start(claim, JobKind::Copy, &JobOrigin::User, 0)
+                .unwrap(),
+        );
+        assert_eq!(lines_of(&journal, 8).len(), 1, "not opened twice");
+        assert_eq!(lines_of(&journal, 9).len(), 1);
+    }
+
+    /// Two journals started at once on one id, as two processes or two
+    /// runs would: each gets a file of its own, one header each.
+    #[test]
+    fn two_journals_started_at_once_never_share_a_file() {
+        const RUNS: usize = 8;
+        let root = tempfile::tempdir().unwrap();
+        let journal = Journal::new(root.path());
+        let gate = std::sync::Barrier::new(RUNS);
+        let writers: Vec<JournalWriter> = std::thread::scope(|scope| {
+            let started: Vec<_> = (0..RUNS)
+                .map(|_| {
+                    scope.spawn(|| {
+                        gate.wait();
+                        journal
+                            .start(JobId::new(3), JobKind::Copy, &JobOrigin::User, 0)
+                            .unwrap()
+                    })
+                })
+                .collect();
+            started.into_iter().map(|run| run.join().unwrap()).collect()
+        });
+        drop(writers);
+        let mut ids: Vec<u64> = fs::read_dir(journal.folder())
+            .unwrap()
+            .map(|item| id_in_name(item.unwrap().file_name().to_str().unwrap()).unwrap())
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), RUNS, "a file each: {ids:?}");
+        assert_eq!(ids[0], 3, "one has the job's own name");
+        for id in ids {
+            let lines = lines_of(&journal, id);
+            assert_eq!(lines.len(), 1, "job {id}: one header");
+            assert!(
+                lines[0].contains(&format!(r#""job":{id},"#)),
+                "{}",
+                lines[0]
+            );
+        }
+        assert_eq!(journal.interrupted().len(), RUNS);
+    }
+
+    /// An empty journal (a claim whose run ended before its header) is
+    /// removed once it is over a day old; a younger one, one with a
+    /// header, and this process's own unstarted claim stay.
+    #[test]
+    fn empty_journals_older_than_a_day_are_pruned() {
+        let root = tempfile::tempdir().unwrap();
+        let journal = Journal::new(root.path());
+        fs::create_dir_all(journal.folder()).unwrap();
+        fs::write(journal.path_of(JobId::new(2)), b"").unwrap();
+        fs::write(
+            journal.path_of(JobId::new(3)),
+            concat!(r#"{"journal":1,"job":3,"kind":"copy","steps":1}"#, "\n"),
+        )
+        .unwrap();
+        let own = journal.claim_next_id(JobId::new(1)).unwrap();
+        assert_eq!(own, JobId::new(4));
+        let now = SystemTime::now();
+        journal.prune_empty(now);
+        assert!(
+            journal.path_of(JobId::new(2)).exists(),
+            "younger than a day"
+        );
+        journal.prune_empty(now + KEEP_EMPTY + Duration::from_secs(60));
+        assert!(!journal.path_of(JobId::new(2)).exists(), "removed");
+        assert!(journal.path_of(JobId::new(3)).exists(), "has a header");
+        assert!(journal.path_of(own).exists(), "this process's claim");
+    }
+
+    /// At the highest id there is no free name, and the words say so,
+    /// not that 10,000 were taken.
+    #[test]
+    fn no_free_id_at_the_top_is_said_plainly() {
+        let root = tempfile::tempdir().unwrap();
+        let journal = Journal::new(root.path());
+        fs::create_dir_all(journal.folder()).unwrap();
+        fs::write(journal.path_of(JobId::new(u64::MAX)), b"").unwrap();
+        let error = journal.claim_next_id(JobId::new(1)).unwrap_err();
+        assert_eq!(error.to_string(), "No free journal id.");
     }
 }

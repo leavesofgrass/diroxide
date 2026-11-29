@@ -15,7 +15,7 @@
 //! [`JobKind::Synchronize`](diroxide_core::JobKind::Synchronize) plan
 //! ([`crate::hooks::HookCall::all`], [`split_report`]).
 
-use diroxide_core::{Entry, EntryKind, JobId, Place};
+use diroxide_core::{Entry, EntryKind, JobId, JobOrigin, Place};
 use diroxide_vfs::{OpContext, VfsError};
 
 pub use crate::hooks::split_report;
@@ -48,6 +48,9 @@ pub struct SyncEnv<'a> {
     /// ([`SyncPlan::before_hooks`]) before its confirmation. When not,
     /// the run asks them first.
     pub hooks_asked: bool,
+    /// Who started the job, as its journal and undo record say: the user,
+    /// or a saved task by its name (alpha 6).
+    pub origin: JobOrigin,
 }
 
 impl std::fmt::Debug for SyncEnv<'_> {
@@ -55,6 +58,7 @@ impl std::fmt::Debug for SyncEnv<'_> {
         f.debug_struct("SyncEnv")
             .field("job", &self.job)
             .field("hooks_asked", &self.hooks_asked)
+            .field("origin", &self.origin)
             .finish_non_exhaustive()
     }
 }
@@ -114,7 +118,8 @@ pub fn run_sync(plan: &SyncPlan, env: &SyncEnv<'_>) -> Result<JobReport, OpsErro
             Err(why) => skipped.push((step.subject().clone(), why)),
         }
     }
-    let job_plan = plan.plan_of(&kept, env.job);
+    let mut job_plan = plan.plan_of(&kept, env.job);
+    job_plan.facts.origin = env.origin.clone();
     // A synchronize never replaces without the trash where there is one.
     let engine = if env.engine.options().replace_keeps_old_in_trash {
         env.engine.clone()

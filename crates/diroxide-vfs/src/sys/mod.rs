@@ -32,10 +32,12 @@ mod xattr;
 #[cfg(windows)]
 pub(crate) use streams::{
     extended_list, extended_on, extended_read, extended_remove, extended_write,
+    managed as extended_name_managed,
 };
 #[cfg(unix)]
 pub(crate) use xattr::{
     extended_list, extended_on, extended_read, extended_remove, extended_write,
+    managed as extended_name_managed,
 };
 
 // Access facts (R30's commits 74 to 77): who may do what with one entry,
@@ -72,6 +74,9 @@ mod xdg_apps;
 
 #[cfg(windows)]
 pub use owner_pipe::{OwnerPipe, PipeStream, plain_pipe_name};
+// The running account's security id, for the trust door (lane P6B).
+#[cfg(windows)]
+pub(crate) use owner_pipe::own_sid;
 #[cfg(unix)]
 pub(crate) use unix::*;
 #[cfg(windows)]

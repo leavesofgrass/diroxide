@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 
-use diroxide_core::{JobId, Place, UtcOffset};
+use diroxide_core::{JobId, JobOrigin, Place, UtcOffset};
 
 use super::plan::{
     FieldLookup, FolderFacts, RenameContext, RenamePlan, RenameRefused, RenameSource,
@@ -29,6 +29,10 @@ pub struct RenameEnv<'a> {
     pub lookup: Option<&'a dyn FieldLookup>,
     /// The offset dates are written at, as at the preview.
     pub offset: UtcOffset,
+    /// Who started the rename: the owner, the command line, a saved task
+    /// (alpha 6). It goes on the job's request, so the journal and the undo
+    /// record say it.
+    pub origin: JobOrigin,
 }
 
 impl std::fmt::Debug for RenameEnv<'_> {
@@ -36,6 +40,7 @@ impl std::fmt::Debug for RenameEnv<'_> {
         f.debug_struct("RenameEnv")
             .field("job", &self.job)
             .field("offset", &self.offset)
+            .field("origin", &self.origin)
             .finish_non_exhaustive()
     }
 }
@@ -136,7 +141,8 @@ pub fn run_rename(plan: &RenamePlan, env: &RenameEnv<'_>) -> Result<JobReport, R
             "The names changed since the preview. Preview again.".to_owned(),
         ));
     }
-    let request = fresh.request(env.job)?;
+    let mut request = fresh.request(env.job)?;
+    request.origin = env.origin.clone();
     let engine_plan = env
         .engine
         .plan_with(&request, env.control, env.sink)

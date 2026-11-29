@@ -22,7 +22,10 @@ mod branch;
 mod commit;
 mod create;
 mod diff;
+mod gist;
 mod history;
+mod marked;
+mod publish;
 mod remote;
 mod tree;
 
@@ -72,10 +75,18 @@ pub const IDS: &[&str] = &[
     "clone",
     "init",
     "trust",
+    "gh_check",
+    "gh_gist",
+    "gh_gists",
+    "gh_gist_view",
+    "gh_gist_delete",
+    "gh_repo_new",
+    "gh_repo_marked",
+    "gh_repos",
 ];
 
 /// The lists this build opens.
-pub const LISTERS: &[&str] = &["status", "log", "commit", "branches", "stashes"];
+pub const LISTERS: &[&str] = &["status", "log", "commit", "branches", "stashes", "gists"];
 
 /// How many opened lists keep their rows: a list shown in both panels,
 /// and the ones before, still answer.
@@ -96,6 +107,8 @@ pub struct RowData {
     pub stash: Option<(u32, String)>,
     /// A branch's name.
     pub branch: Option<String>,
+    /// A gist's id and description.
+    pub gist: Option<(String, String)>,
     /// The state in words.
     pub word: String,
 }
@@ -145,6 +158,8 @@ pub enum View {
         /// The repository's top.
         root: PathBuf,
     },
+    /// The owner's gists, through the GitHub CLI.
+    Gists,
 }
 
 struct Opened {
@@ -266,6 +281,15 @@ impl Ctx<'_> {
             .and_then(Value::as_str)
             .and_then(local_path)
             .ok_or_else(|| GitError::Bad("the folder is not on this computer".to_owned()))
+    }
+
+    /// The other panel's folder, when it is on this computer.
+    pub fn other_folder(&self) -> Option<PathBuf> {
+        self.context()
+            .and_then(|c| c.get("other"))
+            .and_then(|o| o.get("place"))
+            .and_then(Value::as_str)
+            .and_then(local_path)
     }
 
     /// The repository of the active panel's folder, with git checked and
@@ -489,6 +513,14 @@ fn dispatch(ctx: &Ctx<'_>, command: &str) -> Result<Value, GitError> {
         "clone" => create::clone(ctx),
         "init" => create::init(ctx),
         "trust" => create::trust(ctx),
+        "gh_check" => crate::github::check(ctx),
+        "gh_gist" => gist::post(ctx),
+        "gh_gists" => gist::gists(ctx),
+        "gh_gist_view" => gist::view(ctx),
+        "gh_gist_delete" => gist::delete(ctx),
+        "gh_repo_new" => publish::from_folder(ctx),
+        "gh_repo_marked" => marked::from_marked(ctx),
+        "gh_repos" => crate::github::repositories(ctx),
         other => Err(GitError::Host(diroxide_plugins::protocol::RpcError::new(
             diroxide_plugins::protocol::ErrorKind::MethodNotFound,
             format!("no command {other}"),
@@ -516,7 +548,11 @@ pub fn rows(plugin: &Plugin, host: Host<'_>, params: &Params) -> Result<Value, G
     let Some(view) = plugin.listers.latest(lister) else {
         return Ok(json!({"rows": []}));
     };
-    folder::git_ready(plugin, host)?;
+    if view == View::Gists {
+        crate::github::ready(plugin, host).map_err(|e| e.for_command())?;
+    } else {
+        folder::git_ready(plugin, host)?;
+    }
     let rows = build(plugin, host, &view)?;
     let wire = plugin.listers.register(lister, view, rows);
     let page: Vec<Value> = wire.into_iter().skip(offset).take(limit).collect();
@@ -536,6 +572,7 @@ fn build(plugin: &Plugin, host: Host<'_>, view: &View) -> Result<Vec<Row>, GitEr
         View::Commit { root, hash } => history::commit_rows(host, &repo(root)?, hash),
         View::Branches { root } => branch::branch_rows(host, &repo(root)?),
         View::Stashes { root } => branch::stash_rows(host, &repo(root)?),
+        View::Gists => Ok(gist::gist_rows(&gist::list_gists(host)?)),
     }
 }
 

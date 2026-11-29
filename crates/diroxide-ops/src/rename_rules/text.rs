@@ -1,10 +1,11 @@
 //! Text helpers for the rules: characters as a reader perceives them,
-//! case forms, the date format, the character classes, and the escape
-//! that makes text literal in a pattern.
+//! case forms, the date format, the character classes, the escape that
+//! makes text literal in a pattern, and the two rules that need Unicode's
+//! tables: plain letters and the Unicode form.
 
 use diroxide_core::CivilTime;
 
-use super::rule::{CaseForm, CharacterClass, End, Position};
+use super::rule::{CaseForm, CharacterClass, End, Position, UnicodeForm};
 
 /// Whether a character joins the one before it into one perceived
 /// character: combining marks, variation selectors, skin-tone modifiers,
@@ -171,6 +172,90 @@ pub(crate) fn in_class(c: char, class: CharacterClass) -> bool {
     }
 }
 
+/// Whether a character is a letter of the Latin script outside ASCII: the
+/// Latin-1 letters, Latin Extended A to D, Latin Extended Additional and
+/// the Latin ligatures.
+fn latin_letter(c: char) -> bool {
+    c.is_alphabetic()
+        && matches!(u32::from(c),
+            0x00C0..=0x024F | 0x1E00..=0x1EFF | 0x2C60..=0x2C7F | 0xA720..=0xA7FF | 0xFB00..=0xFB06)
+}
+
+/// Accented Latin letters made plain (`é` to `e`, `ß` to `ss`, `Ø` to
+/// `O`), through the letter and its marks apart and `deunicode` for the
+/// letters that have no marks to drop. Everything else stays as it was:
+/// other scripts, digits, symbols, emoji, and marks over them. A letter is
+/// only ever replaced by ASCII letters, so no punctuation (a slash, a
+/// colon) can appear in a name. The text keeps its Unicode form.
+pub(crate) fn plain_letters(text: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    use unicode_normalization::char::is_combining_mark;
+    let mut out = String::with_capacity(text.len());
+    // Whether the last base character written was a Latin letter, so the
+    // marks that follow it are dropped.
+    let mut after_latin = false;
+    for c in text.nfd() {
+        if c.is_ascii() {
+            out.push(c);
+            after_latin = c.is_ascii_alphabetic();
+        } else if is_combining_mark(c) {
+            if !after_latin {
+                out.push(c);
+            }
+        } else if latin_letter(c) {
+            match deunicode::deunicode_char(c) {
+                Some(plain)
+                    if !plain.is_empty() && plain.bytes().all(|b| b.is_ascii_alphabetic()) =>
+                {
+                    out.push_str(plain);
+                    after_latin = true;
+                }
+                _ => {
+                    out.push(c);
+                    after_latin = false;
+                }
+            }
+        } else {
+            out.push(c);
+            after_latin = false;
+        }
+    }
+    if unicode_normalization::is_nfc(text) {
+        out.nfc().collect()
+    } else {
+        out
+    }
+}
+
+/// The text in one Unicode form.
+pub(crate) fn unicode_form(text: &str, form: UnicodeForm) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    match form {
+        UnicodeForm::Composed => text.nfc().collect(),
+        UnicodeForm::Decomposed => text.nfd().collect(),
+    }
+}
+
+/// Whether two names differ only in their Unicode form: the same text
+/// composed, different bytes.
+pub(crate) fn form_only_change(old: &str, new: &str) -> bool {
+    use unicode_normalization::UnicodeNormalization;
+    old != new && old.nfc().eq(new.nfc())
+}
+
+/// The form a name is in, when it is in exactly one: an ASCII name is in
+/// both, so `None`.
+pub(crate) fn form_of(text: &str) -> Option<UnicodeForm> {
+    match (
+        unicode_normalization::is_nfc(text),
+        unicode_normalization::is_nfd(text),
+    ) {
+        (true, false) => Some(UnicodeForm::Composed),
+        (false, true) => Some(UnicodeForm::Decomposed),
+        _ => None,
+    }
+}
+
 /// The text with every character the regex crate reads as syntax made
 /// literal, so plain-text finding runs through the same engine (and the
 /// same case folding) as patterns.
@@ -303,6 +388,35 @@ mod tests {
         assert_eq!(format_date(&time, "YY.MM.DD HH-mm-ss"), "26.05.28 20-26-40");
         assert!(date_format_is_valid("YYYY"));
         assert!(!date_format_is_valid("yyyy"));
+    }
+
+    #[test]
+    fn plain_letters_touch_only_accented_latin_letters() {
+        assert_eq!(plain_letters("Café Müller"), "Cafe Muller");
+        assert_eq!(plain_letters("cafe\u{301}"), "cafe");
+        assert_eq!(plain_letters("Straße Øre Łódź"), "Strasse Ore Lodz");
+        assert_eq!(plain_letters("Æsir ﬁnal"), "AEsir final");
+        // Other scripts, symbols and emoji stay; nothing new appears.
+        assert_eq!(plain_letters("Ελλάδα 東京"), "Ελλάδα 東京");
+        assert_eq!(plain_letters("½ × 3 \u{1F600}"), "½ × 3 \u{1F600}");
+        assert_eq!(plain_letters("plain"), "plain");
+        // A decomposed Greek name keeps its form.
+        let greek = unicode_form("ά", UnicodeForm::Decomposed);
+        assert_eq!(plain_letters(&greek), greek);
+    }
+
+    #[test]
+    fn forms_compose_and_decompose_and_say_which() {
+        let nfd = "cafe\u{301}";
+        let nfc = unicode_form(nfd, UnicodeForm::Composed);
+        assert_eq!(nfc, "caf\u{e9}");
+        assert_eq!(unicode_form(&nfc, UnicodeForm::Decomposed), nfd);
+        assert!(form_only_change(nfd, &nfc));
+        assert!(!form_only_change(&nfc, &nfc));
+        assert!(!form_only_change("cafe", "cafe\u{301}"));
+        assert_eq!(form_of(&nfc), Some(UnicodeForm::Composed));
+        assert_eq!(form_of(nfd), Some(UnicodeForm::Decomposed));
+        assert_eq!(form_of("ascii"), None);
     }
 
     #[test]

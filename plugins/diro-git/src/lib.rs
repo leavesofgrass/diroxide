@@ -21,6 +21,9 @@
 //!   the lease push waits behind two questions that name the branch.
 //! - **Words first.** Every line it says carries its meaning in the first
 //!   40 cells ([`lines`]); the host adds the plugin's name last.
+//! - **GitHub through gh** ([`github`], alpha 6): the GitHub CLI's own
+//!   sign-in, no token ever seen, and every change on GitHub behind a
+//!   question that starts on No.
 
 pub mod cache;
 pub mod commands;
@@ -28,6 +31,7 @@ pub mod error;
 pub mod folder;
 pub mod fuzzing;
 pub mod git;
+pub mod github;
 pub mod host;
 pub mod lines;
 pub mod plugin;

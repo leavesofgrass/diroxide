@@ -276,6 +276,16 @@ pub struct Seen {
     pub deletes: Vec<Value>,
     /// The arguments of each `tools/run`.
     pub tools: Vec<Vec<String>>,
+    /// The program each `tools/run` named, in the same order.
+    pub programs: Vec<String>,
+    /// Each `fs/mkdir`'s place.
+    pub mkdirs: Vec<String>,
+    /// Each `fs/copy`'s parameters.
+    pub copies: Vec<Value>,
+    /// Each `panel/set`'s parameters.
+    pub panel_sets: Vec<Value>,
+    /// Each `tools/run` of gh: its parameters, whole.
+    pub gh_calls: Vec<Value>,
 }
 
 impl Seen {
@@ -302,6 +312,42 @@ impl Seen {
 /// An answer the fake host gives for `tools/run` in place of git.
 pub type Fake = Box<dyn Fn(&[String]) -> Option<Value> + Send>;
 
+/// The fake GitHub CLI: recorded answers the test writes, by gh's
+/// arguments and the run's parameters. No real gh ever runs in a test:
+/// without one of these, gh is "not found".
+pub type FakeGh = Box<dyn FnMut(&[String], &Value) -> Value + Send>;
+
+/// A `tools/run` answer as the host gives it: the code and both streams.
+pub fn ran(code: i32, stdout: &str, stderr: &str) -> Value {
+    json!({
+        "exit_code": code,
+        "stdout": base64::encode(stdout.as_bytes()),
+        "stderr": base64::encode(stderr.as_bytes()),
+        "encoding": "base64",
+        "truncated": false,
+    })
+}
+
+/// The answer the host gives when it finds no such program.
+pub fn not_found() -> Value {
+    json!({"error": {"code": -32010, "message": "gh was not found",
+        "data": {"kind": "not_found"}}})
+}
+
+/// `gh auth status` for a signed-in placeholder account on a placeholder
+/// host, in gh 2.40's words, token masked as gh masks it.
+pub const SIGNED_IN: &str = "example.invalid\n  \u{2713} Logged in to example.invalid account ada-example (keyring)\n  - Active account: true\n  - Git operations protocol: https\n  - Token: gho_************************************\n  - Token scopes: 'gist', 'read:org', 'repo'\n";
+
+/// A fake gh that is found, new enough and signed in, and answers the
+/// rest with `rest`.
+pub fn signed_in_gh(mut rest: impl FnMut(&[String], &Value) -> Value + Send + 'static) -> FakeGh {
+    Box::new(move |args: &[String], params: &Value| match args {
+        [one] if one == "--version" => ran(0, "gh version 2.63.2 (2024-12-05)\n", ""),
+        [a, b] if a == "auth" && b == "status" => ran(0, SIGNED_IN, ""),
+        _ => rest(args, params),
+    })
+}
+
 /// A host that drives the plugin over the protocol, in this process.
 pub struct FakeHost {
     to_plugin: Option<Sender<Vec<u8>>>,
@@ -318,6 +364,11 @@ pub struct FakeHost {
     pub write_answer: bool,
     /// Answers for `tools/run` in place of git, by its arguments.
     pub fake: Option<Fake>,
+    /// The fake GitHub CLI; `None` is a gh the host does not find.
+    pub gh: Option<FakeGh>,
+    /// The other panel's folder for a command; the active one's when
+    /// `None`.
+    pub other: Option<PathBuf>,
     /// What it saw.
     pub seen: Seen,
 }
@@ -358,6 +409,8 @@ impl FakeHost {
             answers: VecDeque::new(),
             write_answer: true,
             fake: None,
+            gh: None,
+            other: None,
             seen: Seen::default(),
         };
         let state = host.git.path().join("state");
@@ -435,6 +488,25 @@ impl FakeHost {
                     .map(|a| a.as_str().unwrap().to_owned())
                     .collect();
                 self.seen.tools.push(args.clone());
+                let program = params["tool"].as_str().unwrap_or("").to_owned();
+                self.seen.programs.push(program.clone());
+                if program == "gh" {
+                    // Never the real gh: the test's recorded answers, or
+                    // a gh the host does not find.
+                    self.seen.gh_calls.push(params.clone());
+                    let answer = match self.gh.as_mut() {
+                        Some(gh) => gh(&args, &params),
+                        None => not_found(),
+                    };
+                    match answer.get("error") {
+                        Some(error) => {
+                            self.send(&json!({"jsonrpc": "2.0", "id": id, "error": error}))
+                        }
+                        None => self.answer(&id, answer),
+                    }
+                    return;
+                }
+                assert_eq!(program, "git", "the plugin ran a program it may not");
                 if let Some(answer) = self.fake.as_ref().and_then(|f| f(&args)) {
                     // A fake answer holding "error" is sent as the error.
                     match answer.get("error") {
@@ -496,6 +568,32 @@ impl FakeHost {
                 self.seen.writes.push((place, bytes));
                 self.answer(&id, json!({"written": self.write_answer}));
             }
+            "fs/mkdir" => {
+                let place = params["place"].as_str().unwrap().to_owned();
+                std::fs::create_dir(&place).unwrap();
+                self.seen.mkdirs.push(place);
+                self.answer(
+                    &id,
+                    json!({"done": 1, "skipped": 0, "failed": [], "cancelled": false}),
+                );
+            }
+            "fs/copy" => {
+                let to = PathBuf::from(params["to"].as_str().unwrap());
+                let items = params["items"].as_array().unwrap().clone();
+                for item in &items {
+                    let from = PathBuf::from(item.as_str().unwrap());
+                    copy_tree(&from, &to.join(from.file_name().unwrap()));
+                }
+                self.seen.copies.push(params);
+                self.answer(
+                    &id,
+                    json!({"done": items.len(), "skipped": 0, "failed": [], "cancelled": false}),
+                );
+            }
+            "panel/set" => {
+                self.seen.panel_sets.push(params);
+                self.answer(&id, json!({"applied": true}));
+            }
             "fs/delete" => {
                 self.seen.deletes.push(params);
                 self.answer(
@@ -556,10 +654,11 @@ impl FakeHost {
                     "place": folder.join(name).display().to_string()})
             })
             .collect();
+        let other = self.other.clone().unwrap_or_else(|| folder.to_path_buf());
         let context = json!({
             "protocol": 1, "command": format!("git.{command}"), "locale": "en-US",
             "active": {"place": folder.display().to_string(), "provider": "local", "list": null},
-            "other": {"place": folder.display().to_string(), "provider": "local", "list": null},
+            "other": {"place": other.display().to_string(), "provider": "local", "list": null},
             "cursor": selection.first().cloned().unwrap_or(Value::Null),
             "selection": selection,
             "selection_count": marked.len(), "selection_from_cursor": false, "selection_truncated": false,
@@ -629,6 +728,20 @@ impl Drop for FakeHost {
         if let Some(server) = self.server.take() {
             let _ = server.join();
         }
+    }
+}
+
+/// Copies a file or a folder and everything in it, as the host's copy
+/// job does for `fs/copy`.
+pub fn copy_tree(from: &Path, to: &Path) {
+    if from.is_dir() {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            copy_tree(&entry.path(), &to.join(entry.file_name()));
+        }
+    } else {
+        std::fs::copy(from, to).unwrap();
     }
 }
 

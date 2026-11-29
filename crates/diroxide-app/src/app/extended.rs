@@ -81,6 +81,19 @@ impl App {
         self.not_built(&command.id)
     }
 
+    /// The result lines of a job of this lane's that just ended, said in
+    /// place of the report's summary (called from the shared
+    /// `job_finished`, ruling R29); `None` for any other job, and until
+    /// lane XA fills it. A job that failed or was cancelled says so here
+    /// or returns `None` for the report's own words.
+    pub(super) fn extended_job_lines(
+        &mut self,
+        report: &diroxide_ops::JobReport,
+    ) -> Option<Vec<String>> {
+        let _ = report;
+        None
+    }
+
     /// The purpose's name of one of these dialogs, for the window's test
     /// of every purpose; lane XA replaces this with its purpose function.
     pub(super) fn extended_purpose(wants: &ExtendedWants) -> &'static str {

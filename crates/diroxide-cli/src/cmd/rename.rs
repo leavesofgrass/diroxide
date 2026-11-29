@@ -469,6 +469,7 @@ pub fn run_with(
         sink: relay.as_ref(),
         lookup: None,
         offset: session.clock.offset(),
+        origin: diroxide_core::JobOrigin::User,
     };
     let result = session.drive(&relay, &mut unanswered, || run_rename(&plan, &env));
     unanswered.write(out)?;

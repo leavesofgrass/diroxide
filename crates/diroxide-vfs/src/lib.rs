@@ -39,16 +39,16 @@ pub mod trash;
 pub mod volume;
 pub mod walk;
 
-// The trust door (alpha 6, lane P6): whether others can change a file or
-// a folder, on every system.
-pub use access::others_can_change;
+// The trust door (alpha 6, lanes P6 and P6B): who else can change a file
+// or a folder, on every system, by the kind of principal.
+pub use access::{Changer, others_can_change};
 pub use cancel::{
     CancelToken, NoProgress, NoSecrets, OpContext, ProgressSink, ProgressUpdate, SecretSource,
 };
 pub use capabilities::{AccessCapabilities, Can, Capabilities};
 pub use equal::{EqualStop, Equality, Stream, equal_with};
 pub use error::{ErrorClass, ErrorScope, VfsError};
-pub use extended::{ExtendedAttributes, ExtendedItem, ExtendedKind};
+pub use extended::{ExtendedAttributes, ExtendedItem, ExtendedKind, extended_name_is_managed};
 pub use local::{
     LocalEntryBuilder, LocalProvider, PurgeCheck, SystemTrash, TRASH_NOT_LISTED, TrashBin, TrashId,
     TrashedItem,

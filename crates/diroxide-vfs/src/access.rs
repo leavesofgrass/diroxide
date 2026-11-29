@@ -683,62 +683,164 @@ const WINDOWS_CHANGE_RIGHTS: u32 = 0x0000_0002 // write data, add a file
     | 0x4000_0000; // generic write
 
 /// The accounts a Windows list may grant change rights to without making
-/// an entry "changeable by others": the system itself, the
-/// administrators, the installer service, and the creator-owner
-/// placeholder, beside the entry's own owner.
+/// an entry "changeable by others", beside the running account itself:
+/// the system, the administrators group, and the creator-owner
+/// placeholder (which stands for whoever makes an item inside).
 const WINDOWS_TRUSTED: [&str; 3] = ["S-1-5-18", "S-1-5-32-544", "S-1-3-0"];
 
-/// The installer service's security id starts so.
+/// The installer service's security id starts so: the system's own
+/// files, trusted as the system is.
 const WINDOWS_INSTALLER: &str = "S-1-5-80-956008885-";
 
-/// Whether a Windows list, as read, lets anyone but `owner` and the
-/// trusted accounts change the entry. A missing list lets everyone; a
-/// list that cannot be read counts as others can, since nothing shows
-/// they cannot. An entry that applies only inside a folder is not this
-/// entry's, and a deny entry is not weighed: the answer errs towards
-/// "others can".
-pub fn windows_others_can_change(access: &WindowsAccess) -> bool {
-    let owner = access.owner.as_ref().map(|account| account.sid.as_str());
-    match &access.list {
-        WindowsList::Missing | WindowsList::Unreadable => true,
-        WindowsList::Entries(entries) => entries.iter().any(|entry| {
-            let sid = entry.who.sid.as_str();
-            entry.effect == EntryEffect::Allow
-                && entry.flags & inherit::INSIDE_ONLY == 0
-                && entry.mask & WINDOWS_CHANGE_RIGHTS != 0
-                && Some(sid) != owner
-                && !WINDOWS_TRUSTED.contains(&sid)
-                && !sid.starts_with(WINDOWS_INSTALLER)
-        }),
+/// Someone besides the running account, the system and the
+/// administrators who can change a file or folder, by the kind of
+/// principal: the trust door's answer ([`others_can_change`]). It is said
+/// by a plain word ([`Changer::words`]), never by an account name of the
+/// computer, so a caller can decide and say why.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[non_exhaustive]
+pub enum Changer {
+    /// Everyone: Windows' Everyone, or the mode's write for others.
+    Everyone,
+    /// Every signed-in account: Windows' Authenticated Users. A drive
+    /// Windows formats gives them the modify right, inherited by every
+    /// folder on it, so this is what a folder on a second drive says.
+    SignedIn,
+    /// The computer's users group: Windows' Users.
+    Users,
+    /// A group of accounts: the file's group on Linux and macOS, or
+    /// another group on Windows.
+    Group,
+    /// Another single account, the owner included when it is not the
+    /// running account.
+    Account,
+    /// No access list at all, so anyone can (Windows).
+    NoList,
+    /// The access list could not be read, so nobody can be ruled out
+    /// (Windows).
+    Unknown,
+}
+
+impl Changer {
+    /// The plain words for it, at most 18 cells, so a line such as
+    /// "Others can change it: signed-in accounts" fits 40 cells.
+    pub const fn words(self) -> &'static str {
+        match self {
+            Changer::Everyone => "everyone",
+            Changer::SignedIn => "signed-in accounts",
+            Changer::Users => "local users",
+            Changer::Group => "a group",
+            Changer::Account => "another account",
+            Changer::NoList => "anyone, no list",
+            Changer::Unknown => "maybe anyone",
+        }
+    }
+
+    /// The kind of a Windows account, by its security id and whether it
+    /// is a group.
+    fn of_windows(account: &Account) -> Self {
+        match account.sid.as_str() {
+            "S-1-1-0" => Changer::Everyone,
+            "S-1-5-11" => Changer::SignedIn,
+            "S-1-5-32-545" => Changer::Users,
+            _ if account.group => Changer::Group,
+            _ => Changer::Account,
+        }
     }
 }
 
-/// Whether anyone but the owner (and, on Windows, the system and the
-/// administrators) can change the file or folder at `path`, following a
-/// final link to what it names (alpha 6, the trust door the plan's commit
-/// 8 makes public; lane HK's script check calls it on every system).
+/// Who besides `me` (the running account's security id, where known),
+/// the system and the administrators can change the entry, by a Windows
+/// list as read, each kind once, in [`Changer`]'s order; empty when no
+/// one else can. A missing list says [`Changer::NoList`], one that cannot
+/// be read [`Changer::Unknown`]. An owner other than those can always
+/// change the list, so it counts. An entry that applies only inside a
+/// folder is not this entry's, and a deny entry is not weighed: the answer
+/// errs towards "others can".
+pub fn windows_changers(access: &WindowsAccess, me: Option<&str>) -> Vec<Changer> {
+    let trusted = |sid: &str| {
+        Some(sid) == me || WINDOWS_TRUSTED.contains(&sid) || sid.starts_with(WINDOWS_INSTALLER)
+    };
+    let mut changers: Vec<Changer> = match &access.list {
+        WindowsList::Missing => vec![Changer::NoList],
+        WindowsList::Unreadable => vec![Changer::Unknown],
+        WindowsList::Entries(entries) => entries
+            .iter()
+            .filter(|entry| {
+                entry.effect == EntryEffect::Allow
+                    && entry.flags & inherit::INSIDE_ONLY == 0
+                    && entry.mask & WINDOWS_CHANGE_RIGHTS != 0
+                    && !trusted(&entry.who.sid)
+            })
+            .map(|entry| Changer::of_windows(&entry.who))
+            .collect(),
+    };
+    if let Some(owner) = &access.owner
+        && !trusted(&owner.sid)
+    {
+        changers.push(Changer::of_windows(owner));
+    }
+    changers.sort_unstable();
+    changers.dedup();
+    changers
+}
+
+/// Who besides the owner of a Unix file can change it, by its mode bits,
+/// its owner's number and the running account's (`me`): the group's write,
+/// everyone's write, and an owner who is neither the running account nor
+/// root.
+pub fn unix_changers(mode: u32, owner: u32, me: Option<u32>) -> Vec<Changer> {
+    let mut changers = Vec::new();
+    if mode & 0o002 != 0 {
+        changers.push(Changer::Everyone);
+    }
+    if mode & 0o020 != 0 {
+        changers.push(Changer::Group);
+    }
+    if owner != 0 && Some(owner) != me {
+        changers.push(Changer::Account);
+    }
+    changers.sort_unstable();
+    changers
+}
+
+/// Who besides the running account, the system and the administrators
+/// (root, on Linux and macOS) can change the file or folder at `path`,
+/// following a final link to what it names: empty when no one else can
+/// (alpha 6, the trust door; lane HK decides what a script that others
+/// can change does, and says why with [`Changer::words`]).
 ///
-/// On Linux and macOS: the mode bits give write to the group or to
-/// everyone (`0o022`). On Windows: the access list, read by the platform
-/// module, grants a change right to another account
-/// ([`windows_others_can_change`]). Elsewhere: never.
-pub fn others_can_change(path: &std::path::Path) -> Result<bool, crate::VfsError> {
+/// These are facts, not a policy: a folder on a second Windows drive says
+/// [`Changer::SignedIn`], since Windows gives signed-in accounts the
+/// modify right there by default. On Linux and macOS: the mode bits and
+/// the owner ([`unix_changers`]). On Windows: the access list and the
+/// owner, read by the platform module ([`windows_changers`]), the running
+/// account read from the process. Elsewhere: no one.
+pub fn others_can_change(path: &std::path::Path) -> Result<Vec<Changer>, crate::VfsError> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::MetadataExt;
         let metadata = std::fs::metadata(path)?;
-        Ok(metadata.permissions().mode() & 0o022 != 0)
+        Ok(unix_changers(
+            metadata.mode(),
+            metadata.uid(),
+            Caller::current().user,
+        ))
     }
     #[cfg(windows)]
     {
         let target = std::fs::canonicalize(path)?;
         let facts = crate::sys::access_facts(&target)?;
-        Ok(facts.windows.as_ref().is_none_or(windows_others_can_change))
+        let me = crate::sys::own_sid().ok();
+        Ok(match facts.windows.as_ref() {
+            Some(access) => windows_changers(access, me.as_deref()),
+            None => vec![Changer::Unknown],
+        })
     }
     #[cfg(not(any(unix, windows)))]
     {
         let _ = path;
-        Ok(false)
+        Ok(Vec::new())
     }
 }
 
@@ -746,68 +848,166 @@ pub fn others_can_change(path: &std::path::Path) -> Result<bool, crate::VfsError
 mod tests {
     use super::*;
 
-    /// The trust door's Windows rule over lists as read: the owner, the
-    /// system and the administrators may change; anyone else with a change
-    /// right, a missing list or an unreadable one makes "others can".
+    /// The trust door's Windows facts over lists as read: the running
+    /// account, the system and the administrators are never others; anyone
+    /// else with a change right, an owner who is someone else, a missing
+    /// list or an unreadable one is said by its kind.
     #[test]
-    fn others_can_change_follows_the_owner_and_the_trusted_accounts() {
-        let account = |sid: &str| Account {
+    fn windows_changers_name_the_kind_and_trust_the_running_account() {
+        let account = |sid: &str, group: bool| Account {
             name: None,
             sid: sid.to_owned(),
-            group: false,
+            group,
         };
         let entry = |sid: &str, mask: u32, flags: u8| AccessEntry {
             effect: EntryEffect::Allow,
-            who: account(sid),
+            who: account(sid, sid.starts_with("S-1-5-32-") || sid == "S-1-5-11"),
             mask,
             flags,
             inherited_from: None,
         };
-        let owner = "S-1-5-21-1-2-3-1001";
-        let list = |entries: Vec<AccessEntry>| {
-            WindowsAccess::new(Some(account(owner)), WindowsList::Entries(entries), false)
+        let me = "S-1-5-21-1-2-3-1001";
+        let with = |owner: &str, entries: Vec<AccessEntry>| {
+            WindowsAccess::new(
+                Some(account(owner, false)),
+                WindowsList::Entries(entries),
+                false,
+            )
         };
         let full = 0x001F_01FF;
         let read = 0x0012_0089;
-        let kept = list(vec![
-            entry(owner, full, 0),
-            entry("S-1-5-18", full, 0),
-            entry("S-1-5-32-544", full, 0),
-            entry("S-1-5-32-545", read, 0),
-            // Others' rights on what is inside only, not here.
-            entry("S-1-5-11", full, inherit::INSIDE_ONLY),
-        ]);
-        assert!(!windows_others_can_change(&kept));
-        let users_modify = list(vec![
-            entry(owner, full, 0),
-            entry("S-1-5-11", 0x0013_01BF, 0),
-        ]);
-        assert!(windows_others_can_change(&users_modify));
-        let everyone_write = list(vec![entry("S-1-1-0", 0x4000_0000, 0)]);
-        assert!(windows_others_can_change(&everyone_write));
+        let modify = 0x0013_01BF;
+        let kept = with(
+            me,
+            vec![
+                entry(me, full, 0),
+                entry("S-1-5-18", full, 0),
+                entry("S-1-5-32-544", full, 0),
+                entry("S-1-5-32-545", read, 0),
+                // Others' rights on what is inside only, not here.
+                entry("S-1-5-11", full, inherit::INSIDE_ONLY),
+                entry("S-1-3-0", full, 0),
+            ],
+        );
+        assert_eq!(windows_changers(&kept, Some(me)), []);
+        // A second drive as Windows formats it: signed-in accounts may
+        // modify, the users read.
+        let second_drive = with(
+            me,
+            vec![
+                entry("S-1-5-32-544", full, inherit::INHERITED),
+                entry("S-1-5-18", full, inherit::INHERITED),
+                entry("S-1-5-11", modify, inherit::INHERITED),
+                entry("S-1-5-32-545", read, inherit::INHERITED),
+            ],
+        );
+        assert_eq!(
+            windows_changers(&second_drive, Some(me)),
+            [Changer::SignedIn]
+        );
+        // Made from an elevated program: the administrators own it and the
+        // running account has full control. Nobody else.
+        let elevated = with("S-1-5-32-544", vec![entry(me, full, 0)]);
+        assert_eq!(windows_changers(&elevated, Some(me)), []);
+        // Not knowing the running account, its own entry counts.
+        assert_eq!(
+            windows_changers(&elevated, None),
+            [Changer::Account],
+            "unknown running account"
+        );
+        // An owner who is someone else can change the list.
+        let theirs = with("S-1-5-21-1-2-3-1002", vec![entry(me, full, 0)]);
+        assert_eq!(windows_changers(&theirs, Some(me)), [Changer::Account]);
+        let many = with(
+            me,
+            vec![
+                entry("S-1-1-0", 0x4000_0000, 0),
+                entry("S-1-5-32-545", modify, 0),
+                entry("S-1-5-32-555", modify, 0),
+                entry("S-1-1-0", full, 0),
+            ],
+        );
+        assert_eq!(
+            windows_changers(&many, Some(me)),
+            [Changer::Everyone, Changer::Users, Changer::Group],
+            "each kind once"
+        );
         let mut denied = entry("S-1-5-11", full, 0);
         denied.effect = EntryEffect::Deny;
-        assert!(!windows_others_can_change(&list(vec![denied])));
-        assert!(windows_others_can_change(&WindowsAccess::new(
-            None,
-            WindowsList::Missing,
-            false
-        )));
-        assert!(windows_others_can_change(&WindowsAccess::new(
-            None,
-            WindowsList::Unreadable,
-            false
-        )));
+        assert_eq!(windows_changers(&with(me, vec![denied]), Some(me)), []);
+        let bare = |list| WindowsAccess::new(None, list, false);
+        assert_eq!(
+            windows_changers(&bare(WindowsList::Missing), Some(me)),
+            [Changer::NoList]
+        );
+        assert_eq!(
+            windows_changers(&bare(WindowsList::Unreadable), Some(me)),
+            [Changer::Unknown]
+        );
     }
 
-    /// The door reads a real file without changing it; what it says
-    /// depends on this computer's lists, so only that it answers is held,
-    /// and a missing file is an error.
+    /// The Unix facts: the group's write, everyone's write, and an owner
+    /// who is neither the running account nor root.
+    #[test]
+    fn unix_changers_read_the_mode_and_the_owner() {
+        assert_eq!(unix_changers(0o100_755, 1000, Some(1000)), []);
+        assert_eq!(unix_changers(0o755, 0, Some(1000)), [], "root's");
+        assert_eq!(unix_changers(0o775, 1000, Some(1000)), [Changer::Group]);
+        assert_eq!(
+            unix_changers(0o777, 1001, Some(1000)),
+            [Changer::Everyone, Changer::Group, Changer::Account]
+        );
+        assert_eq!(unix_changers(0o644, 1000, None), [Changer::Account]);
+    }
+
+    /// Every word fits a 40-cell line after "Others can change it: ".
+    #[test]
+    fn the_changers_words_fit_one_line() {
+        for changer in [
+            Changer::Everyone,
+            Changer::SignedIn,
+            Changer::Users,
+            Changer::Group,
+            Changer::Account,
+            Changer::NoList,
+            Changer::Unknown,
+        ] {
+            let line = format!("Others can change it: {}", changer.words());
+            assert!(line.chars().count() <= 40, "{line}");
+            assert!(changer.words().chars().count() <= 18, "{line}");
+        }
+        assert_eq!(
+            format!("Others can change it: {}", Changer::SignedIn.words())
+                .chars()
+                .count(),
+            40
+        );
+    }
+
+    /// The door reads a file this test made, without changing it, and a
+    /// missing file is an error. On Linux and macOS the test sets the mode
+    /// of its own file and the answer follows it; Windows lists set by a
+    /// test are in the platform module's tests.
     #[test]
     fn others_can_change_answers_for_a_file_and_refuses_a_missing_one() {
-        let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let dir = crate::test_support::scratch();
+        let here = dir.path().join("mine.toml");
+        std::fs::write(&here, b"x").unwrap();
         assert!(others_can_change(&here).is_ok());
-        assert!(others_can_change(&here.with_file_name("no-such-file.toml")).is_err());
+        assert!(others_can_change(&dir.path().join("no-such-file.toml")).is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let set = |mode| {
+                std::fs::set_permissions(&here, std::fs::Permissions::from_mode(mode)).unwrap();
+            };
+            set(0o600);
+            assert_eq!(others_can_change(&here).unwrap(), []);
+            set(0o620);
+            assert_eq!(others_can_change(&here).unwrap(), [Changer::Group]);
+            set(0o602);
+            assert_eq!(others_can_change(&here).unwrap(), [Changer::Everyone]);
+        }
     }
 
     fn acl(entries: &[(AclTag, u32, Option<u32>)]) -> PosixAcl {
