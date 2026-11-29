@@ -172,7 +172,12 @@ pub const ALLOWED: [(&str, &[&str]); 20] = [
 /// Workspace crates a member may use in its tests alone, each with the
 /// reason: a `[dev-dependencies]` entry, never a normal or a build one.
 /// Keep in step with docs/dev/architecture.md.
-pub const ALLOWED_DEV: [(&str, &str, &str); 2] = [
+pub const ALLOWED_DEV: [(&str, &str, &str); 3] = [
+    (
+        "diroxide-gui",
+        "diroxide-ops",
+        "the GUI's tests of the folder tree and the extended-attribute editor run over the engine's own fake provider, so no window test ever lists a real folder of the owner's (alpha 6, the window lane's first pass)",
+    ),
     (
         "diroxide-gui",
         "diroxide-vfs",

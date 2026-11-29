@@ -75,6 +75,10 @@ accesskit_consumer.workspace = true
 # for the privilege or a file's reading, and a trash of one item (lane
 # A5's xtask deps allowance: the GUI's dev-dependencies alone).
 diroxide-vfs.workspace = true
+# The engine's own fake provider, for the tests of the folder tree and the
+# extended-attribute editor: no window test lists a real folder (alpha 6,
+# ruling on the window lane's first pass; the same allowance, tests alone).
+diroxide-ops.workspace = true
 masonry_testing.workspace = true
 serde.workspace = true
 tempfile.workspace = true
