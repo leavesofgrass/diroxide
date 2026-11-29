@@ -223,6 +223,12 @@ pub struct Run<'a> {
 /// Runs a tool through the host's `tools/run`, its output in base64 so
 /// bytes come back as they are.
 pub fn run(peer: &Peer, run: &Run<'_>) -> Result<Ran, DiskError> {
+    run_waiting(peer, run, HOST_WAIT)
+}
+
+/// [`run`], waiting up to `wait` for the tool's answer: a convert of a
+/// large image takes longer than any other call.
+pub fn run_waiting(peer: &Peer, run: &Run<'_>, wait: Duration) -> Result<Ran, DiskError> {
     let mut params = json!({
         "tool": run.tool,
         "args": run.args,
@@ -238,7 +244,13 @@ pub fn run(peer: &Peer, run: &Run<'_>) -> Result<Ran, DiskError> {
     if let Some(max) = run.max_output {
         params["max_output_bytes"] = json!(max);
     }
-    let answer = call(peer, methods::TOOLS_RUN, params)?;
+    let Value::Object(params) = params else {
+        return Err(DiskError::Io("a call had no parameters".to_owned()));
+    };
+    let cancel = serving();
+    let answer = peer
+        .call(methods::TOOLS_RUN, params, cancel.as_ref(), wait)
+        .map_err(DiskError::from)?;
     let bytes = |key: &str| {
         answer
             .get(key)

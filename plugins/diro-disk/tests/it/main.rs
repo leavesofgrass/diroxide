@@ -8,11 +8,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod containers;
+mod create;
 mod ext;
 mod fat;
 mod fixture;
 mod fixtures;
 mod fuzz;
+mod host;
 mod images;
 mod iso;
 mod make;
