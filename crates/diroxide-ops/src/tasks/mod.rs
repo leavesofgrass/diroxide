@@ -34,9 +34,16 @@
 
 mod check;
 mod plan;
+mod record;
+mod run;
 pub mod words;
 
 pub use check::{CheckedTask, Places, RECIPE_KEYS, SavedShape, TaskAction, TaskPlaces, recipe_of};
 pub use plan::{TaskBody, TaskFilter, TaskInputs, TaskPlan, plan_task, task_places};
+pub use record::{
+    ApprovedRemovals, REMOVALS_FILE, RUNS_FILE, RUNS_KEPT, RunLedger, RunLine, RunOutcome,
+    TaskRecord,
+};
+pub use run::{TaskRun, run_saved_task, run_task};
 
 pub use crate::hot::{Surroundings, TaskProblem};
