@@ -48,7 +48,7 @@ What is not protected:
 
 ## Edit tags
 
-Edit tags is in the File menu and in the palette. It has no key of its own, and it is offered only in a folder you can write to. It acts on the marked files, or on the focused file when nothing is marked. You can give it a key in `keymap.toml` ([Customizing keys](customizing-keys.md)).
+Edit tags is in the File menu and in the palette. It has no key of its own, and the menu offers it only in a folder you can write to. It acts on the marked files, or on the focused file when nothing is marked. You can give it a key in `keymap.toml` ([Customizing keys](customizing-keys.md)).
 
 1. Choose Edit tags. You hear "Reading tags of song.mp3", or the count of files when several are marked. Cancel in the Jobs list stops the reading.
 2. If an earlier write left something beside a file, that is said first, and that file is not offered. See [A leftover from a broken write](#a-leftover-from-a-broken-write).
