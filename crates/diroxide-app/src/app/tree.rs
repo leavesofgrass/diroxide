@@ -555,6 +555,39 @@ impl App {
     }
 
     /// A command found on a key while the tree has the focus.
+    /// A command from the palette or a menu while the tree has the focus
+    /// and no dialog is open: Say Status, a move and Escape act on the
+    /// tree, as their keys do; every other command, and the tree's own
+    /// ids, pass on (`None`). Only these three, because `tree_command`
+    /// dispatches the rest again, and would come back here.
+    pub(super) fn tree_palette_dispatch(
+        &mut self,
+        action: Option<Action>,
+        id: &CommandId,
+    ) -> Option<Vec<Effect>> {
+        if !self.dialogs.is_empty() || !self.in_tree() || route(id).is_some() {
+            return None;
+        }
+        match action? {
+            Action::SayStatus => Some(self.tree_say_status()),
+            Action::Focus(movement) => Some(self.tree_move(movement)),
+            Action::Cancel => Some(self.tree_escape()),
+            _ => None,
+        }
+    }
+
+    /// Say Status in the tree: the row and its place among its siblings
+    /// ("q3, level 6, collapsed, 1 of 1 in 2026", 38).
+    fn tree_say_status(&mut self) -> Vec<Effect> {
+        let side = self.active;
+        let words = self
+            .tree
+            .tree(side)
+            .and_then(FolderTree::status)
+            .unwrap_or_else(|| self.tree_focused_words());
+        vec![self.say(Message::info(words))]
+    }
+
     fn tree_command(&mut self, id: &CommandId) -> Vec<Effect> {
         if route(id).is_some() {
             self.status.clear();
@@ -562,15 +595,7 @@ impl App {
         }
         match super::route(id) {
             Some(Action::Focus(movement)) => self.tree_move(movement),
-            Some(Action::SayStatus) => {
-                let side = self.active;
-                let words = self
-                    .tree
-                    .tree(side)
-                    .and_then(FolderTree::status)
-                    .unwrap_or_else(|| self.tree_focused_words());
-                vec![self.say(Message::info(words))]
-            }
+            Some(Action::SayStatus) => self.tree_say_status(),
             Some(Action::Cancel) => self.tree_escape(),
             Some(
                 Action::SayOther

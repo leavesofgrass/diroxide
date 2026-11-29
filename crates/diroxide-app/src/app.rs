@@ -2203,6 +2203,10 @@ impl App {
         {
             return effects;
         }
+        // From the palette or a menu while the tree has the focus.
+        if let Some(effects) = self.tree_palette_dispatch(action, &command.id) {
+            return effects;
+        }
         // Full screen and focus mode, everywhere: the viewer, the quick
         // view and a plugin's list keep them (lane A6).
         if let Some(effects) = self.look_dispatch(command) {

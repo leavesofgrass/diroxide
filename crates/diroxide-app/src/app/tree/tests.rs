@@ -365,6 +365,48 @@ fn the_tree_commands_say_the_tree_is_off_while_it_is() {
     assert_eq!(lines, ["work, level 4, expanded, 2 folders"]);
 }
 
+/// From the palette or a menu (the dispatch, not a key) with the focus in
+/// the tree: Say Status says the tree's row, a move moves in the tree;
+/// with the tree hidden, or a dialog open, the tree takes nothing; a panel
+/// command still reaches the panel.
+#[test]
+fn palette_commands_act_on_the_tree_while_it_has_the_focus() {
+    let fake = folders();
+    let (mut app, mut runtime) = started(&fake);
+    run(&mut app, &mut runtime, ids::VIEW_TREE);
+    press(&mut app, &mut runtime, "tab");
+    assert!(app.in_tree());
+    let lines = run(&mut app, &mut runtime, ids::LIST_DOWN);
+    assert_eq!(lines, ["2026, level 5, collapsed"]);
+    press(&mut app, &mut runtime, "right");
+    press(&mut app, &mut runtime, "right");
+    let lines = run(&mut app, &mut runtime, ids::SAY_STATUS);
+    assert_eq!(lines, ["q3, level 6, collapsed, 1 of 1 in 2026"]);
+    fits(&lines[0], 38);
+
+    // A panel command is not swallowed: Select all marks the panel.
+    run(&mut app, &mut runtime, ids::SELECT_ALL);
+    assert!(!app.panel(Side::Left).selected_entries().is_empty());
+    assert!(app.in_tree());
+
+    // A dialog open: the tree takes nothing.
+    run(&mut app, &mut runtime, ids::PALETTE);
+    assert!(!app.dialogs.is_empty());
+    let lines = run(&mut app, &mut runtime, ids::SAY_STATUS);
+    let q3 = |lines: &[String]| lines.iter().any(|line| line.starts_with("q3"));
+    assert!(!q3(&lines), "{lines:?}");
+    while !app.dialogs.is_empty() {
+        let effects = app.dialog_escape();
+        runtime.run_until_idle(&mut app, effects);
+    }
+
+    // Hidden: Say Status is the panel's again.
+    run(&mut app, &mut runtime, ids::VIEW_TREE);
+    assert!(!app.tree_shown());
+    let lines = run(&mut app, &mut runtime, ids::SAY_STATUS);
+    assert!(!q3(&lines), "{lines:?}");
+}
+
 /// `tree.show` on: the shared start turns the tree on, quietly, and its
 /// first reads are taken, so the rows are there before any key.
 #[test]
