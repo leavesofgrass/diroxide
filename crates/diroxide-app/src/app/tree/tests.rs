@@ -263,11 +263,8 @@ fn f5_in_the_tree_plans_a_copy_into_the_focused_folder() {
         Some((_, Dialog::Confirm { question, .. })) => question.text.clone(),
         other => panic!("no copy question: {other:?}"),
     };
-    assert!(question.starts_with("Copy readme.txt"), "{question}");
-    assert!(
-        question.contains("q3"),
-        "the plan names the folder: {question}"
-    );
+    // The plan names the folder, meaning first.
+    assert!(question.starts_with("Copy 1 item to q3, "), "{question}");
     // No is the default: nothing is copied.
     let effects = app.dialog_escape();
     let lines = said(runtime.run_until_idle(&mut app, effects));

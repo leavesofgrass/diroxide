@@ -130,6 +130,9 @@ struct Node {
     /// Whether it is open (expanded).
     open: bool,
     kids: Kids,
+    /// Its folders as last read, kept while it is read again, so its
+    /// rows stay where they are.
+    known: Vec<String>,
     /// The key of the folder it is in; `None` at the top.
     parent: Option<String>,
 }
@@ -154,7 +157,11 @@ impl Node {
                         count(kids.len() as u64, "folder", "folders")
                     )
                 }
-                (Kids::Reading(_), true) => "expanded, reading".to_owned(),
+                (Kids::Reading(_), true) if self.known.is_empty() => "expanded, reading".to_owned(),
+                (Kids::Reading(_), true) => format!(
+                    "expanded, {}",
+                    count(self.known.len() as u64, "folder", "folders")
+                ),
                 _ => "collapsed".to_owned(),
             }
         };
@@ -347,6 +354,7 @@ impl FolderTree {
                     link: false,
                     open: false,
                     kids: Kids::Unread,
+                    known: Vec::new(),
                     parent: None,
                 },
             );
@@ -399,8 +407,13 @@ impl FolderTree {
         }
         for node in self.nodes.values_mut() {
             if matches!(node.kids, Kids::Reading(_)) {
-                node.kids = Kids::Unread;
-                node.open = false;
+                // A folder read before keeps what it showed.
+                if node.known.is_empty() {
+                    node.kids = Kids::Unread;
+                    node.open = false;
+                } else {
+                    node.kids = Kids::Read(node.known.clone());
+                }
             }
         }
         self.opening.clear();
@@ -423,7 +436,9 @@ impl FolderTree {
             return Arrived::Nothing;
         }
         let level = node.level;
-        let focused = self.focused_key().as_deref() == Some(key.as_str());
+        // A row the focus only rests on while it waits for the panel's
+        // folder is not said: the panel's folder is, when it lands.
+        let focused = self.wanted.is_none() && self.focused_key().as_deref() == Some(key.as_str());
         let outcome = match result {
             Ok(children) => {
                 let mut keys = Vec::new();
@@ -440,6 +455,7 @@ impl FolderTree {
                         link: child.link,
                         open: false,
                         kids: Kids::Unread,
+                        known: Vec::new(),
                         parent: Some(key.clone()),
                     });
                     entry.link = child.link;
@@ -468,11 +484,13 @@ impl FolderTree {
                         link: false,
                         open: true,
                         kids: Kids::Reading(read),
+                        known: Vec::new(),
                         parent: Some(key.clone()),
                     });
                     keys.push(wanted);
                 }
                 if let Some(node) = self.nodes.get_mut(&key) {
+                    node.known = keys.clone();
                     node.kids = Kids::Read(keys);
                 }
                 Arrived::Read { focused }
@@ -550,6 +568,13 @@ impl FolderTree {
         })
     }
 
+    /// Whether the focused folder is being read: its row is said when the
+    /// read lands.
+    pub fn focused_is_reading(&self) -> bool {
+        self.focused_node()
+            .is_some_and(|node| matches!(node.kids, Kids::Reading(_)))
+    }
+
     /// What Right does to the focused row.
     pub fn expand(&mut self) -> Expand {
         let Some(key) = self.focused_key() else {
@@ -573,7 +598,16 @@ impl FolderTree {
                     }
                     None => Expand::NoFolders,
                 },
-                Kids::Reading(_) => Expand::StillReading,
+                Kids::Reading(_) => match node.known.first() {
+                    Some(first) => {
+                        let first = first.clone();
+                        self.narrow.clear();
+                        self.rebuild();
+                        self.list.focus_id(&first);
+                        Expand::Moved
+                    }
+                    None => Expand::StillReading,
+                },
                 _ => Expand::Nothing,
             };
         }
@@ -635,9 +669,7 @@ impl FolderTree {
         let Some(parent) = node.parent.as_ref().and_then(|p| self.nodes.get(p)) else {
             return Some(format!("{words}, top of the tree"));
         };
-        let Kids::Read(kids) = &parent.kids else {
-            return Some(words);
-        };
+        let kids = &parent.known;
         let key = tree_key(&node.place);
         let at = kids.iter().position(|k| *k == key).map_or(0, |i| i + 1);
         Some(format!(
@@ -694,10 +726,9 @@ impl FolderTree {
                 if needle.is_empty() || node.name.to_lowercase().contains(&needle) {
                     rows.push(ListRow::new(key.clone(), node.words()));
                 }
-                if node.open
-                    && let Kids::Read(kids) = &node.kids
-                {
-                    stack.extend(kids.iter().rev().cloned());
+                // Read, or read again with its last folders kept.
+                if node.open && matches!(node.kids, Kids::Read(_) | Kids::Reading(_)) {
+                    stack.extend(node.known.iter().rev().cloned());
                 }
             }
         }

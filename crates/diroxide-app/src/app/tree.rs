@@ -199,7 +199,7 @@ impl App {
         if self
             .tree
             .tree(self.active)
-            .is_some_and(FolderTree::waits_for_focus)
+            .is_some_and(|tree| tree.waits_for_focus() || tree.focused_is_reading())
         {
             return vec![Effect::Redraw(Redraw::All)];
         }
