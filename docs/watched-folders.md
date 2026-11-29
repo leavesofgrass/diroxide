@@ -168,6 +168,18 @@ Each task has a folder under `hot` in the state folder, with `state.toml`, a led
 
 A folder that cannot be watched, such as a network share, is checked every 30 seconds: "Scans: checking every 30 seconds".
 
+## The task form, and saved tasks
+
+You do not have to write the file by hand. New task, in the palette, opens the task form, and Edit in a task's actions in the Tasks list opens the same form for a task you have. Its Kind list offers the watched kinds beside the others, and its rows are the keys of the file. A watched folder you save from the form is off: turn it on from the Watched folders list, which asks the approval question as above. [Tasks](tasks.md) describes the form.
+
+Every task file is in the Tasks list, a watched folder among them. A watched folder's row ends "watched folder, on", or off. Its actions there are Edit, Edit file and Remove. You turn it on and off, pause it, preview it and put failed files back from the Watched folders list.
+
+A watched folder and a saved task are different:
+
+- A watched folder acts on each file as it arrives in a folder, by itself, once you turn it on. It converts, moves, copies or notes a file, and never replaces or removes one.
+- A saved task does one plan, a synchronize, a rename or a trash, when you or a scheduler start it. It has its own approval, which for a mirror lists every removal by name, and it can replace or remove files, which go to the trash. It is run from the Tasks list, or by `diro task run`.
+- A watched folder's state, ledger and log are in its folder under `hot`. A saved task keeps its runs there too, in a list of its own.
+
 ## Scripts and plugins in a task
 
 A script task runs with nobody to ask. diroxide sets `DIRO_UNATTENDED` to `1`, and also `DIRO_TRIGGER` to `hot-folder` and `DIRO_HOT_RULE` to the task's name, so a script can tell a file that arrived from a file you picked. A script's `ui/ask` answers "no user present".
@@ -197,13 +209,14 @@ The exit codes are the family's: 0 when everything was done, 1 when the task cou
 - `online-only = "fetch"` downloads a placeholder to run on it.
 - The Watched folders list's "done today" counts come from each task's log, while Say Status counts this session's notes.
 - `diro watch --task` answers the first start's catch-up question No when nobody is at the terminal.
-- A form for making a task without writing the file is planned for the final alpha. The file and `--list` serve until then.
+- The task form's rows for a watched folder are its folder, its names, its filter and what it does. The settle time, the catch-up answer and the `[run]` and `[say]` keys are in the file.
 - A hot folder has been run for seconds in tests, never for hours. APFS, a network share, macOS and Linux natively have not been tried.
 - Nothing about how the Watched folders list or its questions read on a Braille display has been heard yet.
 
 ## See also
 
 - [Watching a folder](watching.md)
+- [Tasks](tasks.md)
 - [Conversions](conversions.md)
 - [Search and the filter language](search.md)
 - [Script commands](script-commands.md)
