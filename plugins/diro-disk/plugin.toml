@@ -1,9 +1,12 @@
 # The disk-image places plugin, reading half (R29 part 1; alpha 4). It
 # claims the disk images that open by name and the raw ones "Open as disk
 # image" makes places of, so the host sends a place such as
-# `fedora.iso!EFI/` here (the claim route). Read only: no write, no
-# trash, no watch. 7-Zip and qemu-img are used when they are there and
-# never needed.
+# `fedora.iso!EFI/` here (the claim route). The places are read only: no
+# write, no trash, no watch. 7-Zip and qemu-img are used when they are
+# there and never needed. Since alpha 6 (lane DI) two commands make new
+# images: "Create disk image", an ISO or a FAT image of the marked
+# entries or the folder, and "Convert disk image" through qemu-img; each
+# writes to diroxide's stage and is placed whole, never over a file.
 #
 # The contract step (P4) made this skeleton: it lists nothing yet. The
 # disk lane (commits 86 to 97) serves the readers.
@@ -27,15 +30,37 @@ idle_timeout = "5m"
 [run.windows]
 command = ["./diro-disk.exe"]
 
+# Making a large image takes as long as it takes; Cancel stops it, and
+# the unfinished image is removed.
+[timeouts]
+command = "none"
+
 [permissions]
-# The host's ranged reads, for an image inside an archive or on SFTP.
-fs = "read"
+# The host's ranged reads, for an image inside an archive or on SFTP;
+# "write" is for the stage and commit of a new image only (fs/stage and
+# fs/commit), so diroxide places it, never over a file, in the
+# command's Undo.
+fs = "write"
 tools = ["7z", "qemu-img"]
 
 [permissions.declared]
 network = "no network"
-files = "reads the image you open; a spool for 7-Zip"
+files = "reads the image you open; makes new images in the other panel"
 programs = "7-Zip and qemu-img, when present"
+
+[[command]]
+id = "create_image"
+name = "Create disk image"
+description = "Makes an ISO or a FAT image of the marked entries or this folder, in the other panel."
+selection = "any"
+places = "local"
+
+[[command]]
+id = "convert_image"
+name = "Convert disk image"
+description = "Converts a disk image to or from QCOW2, VHDX, VHD, VDI or VMDK with qemu-img."
+selection = "one"
+places = "local"
 
 [[provider]]
 scheme = "disk"

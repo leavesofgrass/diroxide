@@ -178,6 +178,297 @@ pub fn link_to(target: &str) -> String {
     format!("Link to: {}", diroxide_core::names::display_name(target))
 }
 
+/// The lines of "Create disk image" and "Convert disk image" (alpha 6,
+/// lane DI): the plan first, each problem with what it is first and the
+/// name after, the result last. A count and a size are in the app's
+/// decimal units, but a preset size keeps its own words ("1.44 MB
+/// floppy", "64 MB").
+pub mod make {
+    use diroxide_core::format::{count, grouped, human_size};
+
+    /// The form's and the question's title.
+    pub const TITLE: &str = "Create disk image";
+
+    /// The convert form's title.
+    pub const CONVERT_TITLE: &str = "Convert disk image";
+
+    /// The kind field's label.
+    pub const KIND_LABEL: &str = "Kind of image";
+
+    /// The size field's label.
+    pub const SIZE_LABEL: &str = "Size, for a typed size";
+
+    /// The name field's label.
+    pub const NAME_LABEL: &str = "Image name";
+
+    /// The label field's label.
+    pub const VOLUME_LABEL: &str = "Volume label";
+
+    /// The convert form's format field.
+    pub const FORMAT_LABEL: &str = "Convert to";
+
+    /// The button that makes the image.
+    pub const MAKE_BUTTON: &str = "Make image";
+
+    /// The button that converts.
+    pub const CONVERT_BUTTON: &str = "Convert";
+
+    /// The form's summary: where the image goes.
+    pub fn summary(into: &str) -> String {
+        format!("Into {into}. Nothing is overwritten.")
+    }
+
+    /// The ISO plan: "Make ISO image: 120 files, 1.2 GB".
+    pub fn iso_plan(files: u64, bytes: u64) -> String {
+        format!(
+            "Make ISO image: {}, {}",
+            count(files, "file", "files"),
+            human_size(bytes)
+        )
+    }
+
+    /// The FAT plan: "Make FAT image: 64 MB, 12 files".
+    pub fn fat_plan(size: &str, files: u64) -> String {
+        format!("Make FAT image: {size}, {}", count(files, "file", "files"))
+    }
+
+    /// The FAT plan's second line: "FAT16, 2 KB clusters, 61.1 MB free".
+    pub fn fat_layout(fat: &str, cluster: u64, free: u64) -> String {
+        format!(
+            "{fat}, {} clusters, {} free",
+            cluster_words(cluster),
+            human_size(free)
+        )
+    }
+
+    fn cluster_words(bytes: u64) -> String {
+        if bytes >= 1024 && bytes.is_multiple_of(1024) {
+            format!("{} KB", bytes / 1024)
+        } else {
+            format!("{bytes}-byte")
+        }
+    }
+
+    /// What the image is made of, in the question: "From 3 folders and
+    /// 120 files".
+    pub fn contents(folders: u64, files: u64) -> String {
+        format!(
+            "From {} and {}",
+            count(folders, "folder", "folders"),
+            count(files, "file", "files")
+        )
+    }
+
+    /// Where it goes and its name: "Named disk.iso, in backups".
+    pub fn named(name: &str, folder: &str) -> String {
+        format!("Named {name}, in {folder}")
+    }
+
+    /// Said when the image is whole, checked and in place: "Image
+    /// written and read back, 1.2 GB".
+    pub fn written(bytes: u64) -> String {
+        format!("Image written and read back, {}", human_size(bytes))
+    }
+
+    /// Said after [`written`]: its name and folder.
+    pub fn made_as(name: &str) -> String {
+        format!("Made {name}")
+    }
+
+    /// The progress while writing: "Writing 40 percent of disk.iso".
+    pub fn writing(percent: u64, name: &str) -> String {
+        format!("Writing {percent} percent of {name}")
+    }
+
+    /// The progress while reading back: "Checking 40 percent of disk.iso".
+    pub fn checking(percent: u64, name: &str) -> String {
+        format!("Checking {percent} percent of {name}")
+    }
+
+    /// Escape, a No, or a cancel: nothing was made.
+    pub const CANCELLED: &str = "Cancelled: no image made";
+
+    /// Nothing to put in the image.
+    pub const NOTHING: &str = "Nothing to put in the image";
+
+    /// The other panel is not a folder on this computer.
+    pub const NEEDS_LOCAL: &str = "Needs a folder here in the other panel";
+
+    /// The next step after [`NEEDS_LOCAL`].
+    pub const NEEDS_LOCAL_HINT: &str = "Open a folder on this computer there.";
+
+    /// The source is not on this computer.
+    pub const SOURCE_NOT_LOCAL: &str = "Only files on this computer go in";
+
+    /// The image's name is taken: "Exists already: disk.iso".
+    pub fn exists(name: &str) -> String {
+        format!("Exists already: {name}")
+    }
+
+    /// The next step after [`exists`].
+    pub const CHOOSE_ANOTHER: &str = "Choose another name; none is replaced.";
+
+    /// The image's own name is not one a folder holds: "Name not
+    /// allowed: a:b.iso".
+    pub fn image_name_refused(name: &str) -> String {
+        format!("Name not allowed: {name}")
+    }
+
+    /// A typed size that is not read: the line, then the example.
+    pub const SIZE_NOT_READ: &str = "Size not read: type 64 MB or 2 GB";
+
+    /// A size under the least: "Size too small: 64 KB is the least".
+    pub fn size_too_small(least: u64) -> String {
+        format!("Size too small: {} is the least", human_size(least))
+    }
+
+    /// A size over the most: "Size too large: 2.0 TB is the most".
+    pub fn size_too_large(most: u64) -> String {
+        format!("Size too large: {} is the most", human_size(most))
+    }
+
+    /// A volume label the kind cannot hold: "Label not allowed: 11
+    /// letters at most".
+    pub fn label_refused(most: usize) -> String {
+        format!("Label not allowed: {most} letters at most")
+    }
+
+    /// The next step after [`LABEL_REFUSED`].
+    pub const LABEL_HINT: &str = "Use letters, digits, spaces, - and _.";
+
+    /// A name the kind's rules cannot hold: "Name not allowed in FAT:
+    /// a:b.txt".
+    pub fn name_not_allowed(kind: &str, name: &str) -> String {
+        format!("Name not allowed in {kind}: {name}")
+    }
+
+    /// A name longer than the kind holds: "Name too long for ISO: NAME".
+    pub fn name_too_long(kind: &str, name: &str) -> String {
+        format!("Name too long for {kind}: {name}")
+    }
+
+    /// Two names in one folder that FAT counts as one: "Names differ
+    /// only by case: Notes.txt".
+    pub fn names_clash(name: &str) -> String {
+        format!("Names differ only by case: {name}")
+    }
+
+    /// A file over what the kind holds: "Too large for FAT, 4.3 GB most:
+    /// NAME".
+    pub fn file_too_large(kind: &str, most: u64, name: &str) -> String {
+        format!("Too large for {kind}, {} most: {name}", human_size(most))
+    }
+
+    /// Too many names in FAT's fixed top folder: "Too many at the top:
+    /// 224 most".
+    pub fn top_too_full(most: u64) -> String {
+        format!("Too many at the top: {} most", grouped(most))
+    }
+
+    /// Too many entries to make an image of: "Too many entries: 200,000
+    /// most".
+    pub fn too_many(most: u64) -> String {
+        format!("Too many entries: {} most", grouped(most))
+    }
+
+    /// Folders nested past the cap: "Too deep: 64 folders most".
+    pub fn too_deep(most: u64) -> String {
+        format!("Too deep: {} folders most", grouped(most))
+    }
+
+    /// The files are more than the image holds: "Will not fit: needs
+    /// 70.0 MB, holds 64.0 MB".
+    pub fn will_not_fit(needs: u64, holds: u64) -> String {
+        format!(
+            "Will not fit: needs {}, holds {}",
+            human_size(needs),
+            human_size(holds)
+        )
+    }
+
+    /// The first file past the room: "First that will not fit: NAME".
+    pub fn first_not_fitting(name: &str) -> String {
+        format!("First that will not fit: {name}")
+    }
+
+    /// Joliet's names, which Windows reads, shortened to 64 letters or
+    /// with a letter past its range: "3 names shortened for Windows".
+    pub fn shortened_for_windows(n: u64) -> String {
+        format!("{} shortened for Windows", count(n, "name", "names"))
+    }
+
+    /// Links are not put in an image: "2 links left out".
+    pub fn links_left_out(n: u64) -> String {
+        format!("{} left out", count(n, "link", "links"))
+    }
+
+    /// Entries that are neither files nor folders: "1 special file left
+    /// out".
+    pub fn specials_left_out(n: u64) -> String {
+        format!("{} left out", count(n, "special file", "special files"))
+    }
+
+    /// An entry that could not be read: "Cannot read: NAME".
+    pub fn unreadable(name: &str) -> String {
+        format!("Cannot read: {name}")
+    }
+
+    /// The plan's problems stop it: "Not made: 3 problems, said above".
+    pub fn not_made(problems: u64) -> String {
+        format!(
+            "Not made: {}, said above",
+            count(problems, "problem", "problems")
+        )
+    }
+
+    /// More problems than are said one by one: "And 12 more problems".
+    pub fn more_problems(n: u64) -> String {
+        format!("And {} more", count(n, "problem", "problems"))
+    }
+
+    /// The image made is not what was asked, and is not kept: "Not kept:
+    /// FAT32 made, FAT16 planned".
+    pub fn fat_type_differs(made: &str, planned: &str) -> String {
+        format!("Not kept: {made} made, {planned} planned")
+    }
+
+    /// The read back found a difference, and the image is not kept: "Not
+    /// kept: read back differs at NAME".
+    pub fn read_back_differs(name: &str) -> String {
+        format!("Not kept: read back differs at {name}")
+    }
+
+    /// Writing failed; nothing is left under the image's name: "Not made:
+    /// CAUSE".
+    pub fn failed(cause: &str) -> String {
+        format!("Not made: {cause}")
+    }
+
+    /// `qemu-img` is needed for a convert and is not there.
+    pub const NEEDS_QEMU: &str = "Needs qemu-img, not found";
+
+    /// The next step after [`NEEDS_QEMU`].
+    pub const GET_QEMU: &str = "Install QEMU's tools to convert images.";
+
+    /// Convert takes one image file.
+    pub const ONE_IMAGE: &str = "Convert takes one image file";
+
+    /// The convert plan: "Convert to QCOW2: disk.img, 1.2 GB".
+    pub fn convert_plan(format: &str, name: &str, bytes: u64) -> String {
+        format!("Convert to {format}: {name}, {}", human_size(bytes))
+    }
+
+    /// The convert's result: "Converted to QCOW2: disk.qcow2".
+    pub fn converted(format: &str, name: &str) -> String {
+        format!("Converted to {format}: {name}")
+    }
+
+    /// The convert's source is already in the format asked.
+    pub fn already(format: &str) -> String {
+        format!("Already {format}: nothing to convert")
+    }
+}
+
 /// The causes, lowercase, for the host's "Could not VERB OBJECT: CAUSE."
 /// line, each ending with a period when a next step follows it.
 pub mod cause {

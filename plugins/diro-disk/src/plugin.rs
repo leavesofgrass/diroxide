@@ -1,5 +1,6 @@
 //! The plugin's answers to the host: `initialize`, the provider methods
-//! of the `disk` scheme, `place/describe` for the title line, and
+//! of the `disk` scheme, `place/describe` for the title line, the two
+//! commands that make images (`command/run`, [`crate::make`]), and
 //! `provider/disconnect`, which closes an image when its last lease ends.
 
 use std::path::PathBuf;
@@ -74,6 +75,7 @@ impl Plugin {
             methods::PROVIDER_READ => provider::read::read(&call),
             methods::PROVIDER_VOLUMES => provider::volumes::volumes(&call),
             methods::PLACE_DESCRIBE => describe(&call),
+            methods::COMMAND_RUN => crate::make::run(peer, cancel, params),
             _ => Err(DiskError::Host(RpcError::new(
                 ErrorKind::MethodNotFound,
                 format!("no method {method}"),
@@ -123,6 +125,7 @@ impl Handler for Plugin {
                     methods: PROVIDER_METHODS.iter().map(|m| (*m).to_owned()).collect(),
                 }],
                 place_info: true,
+                commands: crate::make::IDS.iter().map(|c| (*c).to_owned()).collect(),
                 concurrency: u32::try_from(WORKERS).ok(),
                 transfer: vec!["inline".to_owned(), "file".to_owned()],
                 ..PluginCapabilities::default()
