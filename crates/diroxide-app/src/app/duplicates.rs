@@ -598,9 +598,6 @@ impl App {
     /// `job_finished`, ruling R29): the line names the act, then each
     /// cause of the copies not done once, its count first. `None` for any
     /// other job.
-    // The call in the shared `job_finished` is lane LF1's, joined to this
-    // function at the merge.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn dups_job_lines(
         &mut self,
         report: &diroxide_ops::JobReport,
@@ -1473,19 +1470,6 @@ impl App {
             }),
         ));
         effects
-    }
-
-    /// The result lines of a job of this lane's that just ended, said in
-    /// place of the report's summary (called from the shared
-    /// `job_finished`, ruling R29); `None` for any other job, and until
-    /// lane FA fills it. A job that failed or was cancelled says so here
-    /// or returns `None` for the report's own words.
-    pub(super) fn dups_job_lines(
-        &mut self,
-        report: &diroxide_ops::JobReport,
-    ) -> Option<Vec<String>> {
-        let _ = report;
-        None
     }
 }
 

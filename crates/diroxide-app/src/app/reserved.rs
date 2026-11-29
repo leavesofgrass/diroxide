@@ -8,18 +8,18 @@
 //!
 //! Alpha 6's (lane P6): the dispatches of `app/tasks.rs` and
 //! `app/scripts.rs` (KA), `app/tree.rs` (TA), `app/extended.rs` (XA),
-//! `app/tags.rs` (GA) and two functions of `app/duplicates.rs` (FA) route
-//! their ids to functions that start as [`App::not_built`], which says
-//! "Not built yet: NAME." with the command's catalog name. The test that
-//! none of them still says it is ignored until the close of the wave
-//! (commit 108), when the orchestrator turns it on.
+//! `app/tags.rs` (GA) and two functions of `app/duplicates.rs` (FA) routed
+//! their ids to functions that said "Not built yet: NAME." with the
+//! command's catalog name. Every lane has filled its arms, the helper that
+//! said the line is gone, and the test that none says it again is on.
 
-use diroxide_core::{CommandId, Message};
+use diroxide_core::CommandId;
 
-use super::{App, Effect};
-use crate::commands::{self, ids};
+use crate::commands::ids;
 
-/// The start of the line a reserved command says until its lane fills it.
+/// The start of the line a reserved command said until its lane filled
+/// it; the tests hold that none says it now.
+#[cfg(test)]
 pub(super) const NOT_BUILT: &str = "Not built yet: ";
 
 /// Every reserved command, with the lane that fills it: the tests walk it.
@@ -88,15 +88,6 @@ pub(super) const RESERVED_KEYED: [(CommandId, &str); 6] = [
     (ids::TREE_COPY_INTO, "TA"),
     (ids::TREE_MOVE_INTO, "TA"),
 ];
-
-impl App {
-    /// What a reserved command says until its lane fills it: "Not built
-    /// yet: Edit tags." with the command's catalog name.
-    pub(super) fn not_built(&mut self, id: &CommandId) -> Vec<Effect> {
-        let name = commands::name_of(id);
-        vec![self.say(Message::info(format!("{NOT_BUILT}{name}.")))]
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -330,7 +321,6 @@ mod tests {
     /// Ignored until the close of alpha 6's wave (commit 108): every lane
     /// has filled its arms.
     #[test]
-    #[ignore = "alpha 6's lanes fill the arms; turned on at the wave's close"]
     fn no_alpha_6_reserved_command_is_left_unbuilt() {
         let (mut app, mut runtime) = started();
         let (keyless, keyed) = (RESERVED_ALPHA6, RESERVED_KEYED);
