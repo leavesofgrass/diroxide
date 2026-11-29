@@ -36,6 +36,7 @@ mod check;
 mod plan;
 mod record;
 mod run;
+mod schedule;
 pub mod words;
 
 pub use check::{CheckedTask, Places, RECIPE_KEYS, SavedShape, TaskAction, TaskPlaces, recipe_of};
@@ -45,5 +46,6 @@ pub use record::{
     TaskRecord,
 };
 pub use run::{TaskRun, run_saved_task, run_task};
+pub use schedule::{ScheduleLines, schedule_lines};
 
 pub use crate::hot::{Surroundings, TaskProblem};
