@@ -675,4 +675,88 @@ mod tests {
                 .is_some_and(|you| you.read && you.write && you.run)
         );
     }
+
+    /// Makes a new folder whose list is the SDDL text `dacl` (a protected
+    /// list, nothing inherited), as the test sets it. Only folders this
+    /// test makes under its own scratch folder; nothing needs elevation.
+    fn folder_with_list(path: &Path, dacl: &str) {
+        use windows_sys::Win32::Security::Authorization::{
+            ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+        };
+        use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+        use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
+        let sddl: Vec<u16> = dacl.encode_utf16().chain(Some(0)).collect();
+        let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
+        // SAFETY: `sddl` is NUL-terminated and lives across the call, which
+        // allocates the descriptor with LocalAlloc and writes its pointer.
+        let ok = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &raw mut descriptor,
+                null_mut(),
+            )
+        };
+        assert!(ok != 0 && !descriptor.is_null(), "{dacl}");
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor,
+            bInheritHandle: 0,
+        };
+        let name = wide(path);
+        // SAFETY: the name is NUL-terminated and the attributes point to
+        // the live descriptor for the length of the call.
+        let made = unsafe { CreateDirectoryW(name.as_ptr(), &raw const attributes) };
+        let error = io::Error::last_os_error();
+        // SAFETY: the descriptor came from LocalAlloc above and is freed once.
+        unsafe { LocalFree(descriptor) };
+        assert!(made != 0, "{}: {error}", path.display());
+    }
+
+    /// The trust door over lists this test sets on its own folders (the
+    /// review's finding 15): the running account, the system and the
+    /// administrators are never others; a second drive's default
+    /// signed-in modify right is said as such; everyone's write is said.
+    #[test]
+    fn the_trust_door_reads_lists_the_test_sets() {
+        use crate::access::Changer;
+        let me = crate::sys::own_sid().expect("the running account");
+        let dir = crate::test_support::scratch();
+        let trusted = format!("(A;OICI;FA;;;{me})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
+        let cases = [
+            ("mine", String::new(), vec![]),
+            (
+                "second-drive",
+                "(A;OICI;0x1301bf;;;AU)(A;OICI;0x1200a9;;;BU)".to_owned(),
+                vec![Changer::SignedIn],
+            ),
+            (
+                "everyone",
+                "(A;OICI;0x120116;;;WD)".to_owned(),
+                vec![Changer::Everyone],
+            ),
+            (
+                "users-read",
+                "(A;OICI;0x1200a9;;;BU)(A;OICI;FA;;;AU)".to_owned(),
+                vec![Changer::SignedIn],
+            ),
+        ];
+        for (name, more, want) in cases {
+            let folder = dir.path().join(name);
+            folder_with_list(&folder, &format!("D:P{trusted}{more}"));
+            assert_eq!(
+                crate::access::others_can_change(&folder).unwrap(),
+                want,
+                "{name}"
+            );
+            // A file made inside inherits the folder's list.
+            let file = folder.join("script.sh");
+            std::fs::write(&file, b"x").unwrap();
+            assert_eq!(
+                crate::access::others_can_change(&file).unwrap(),
+                want,
+                "{name}/script.sh"
+            );
+        }
+    }
 }
