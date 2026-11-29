@@ -752,10 +752,11 @@ fn the_swap_renames_aside_then_into_place_and_trashes_last_with_one_undo() {
     assert!(!fake.exists(&place(&staged)));
     assert!(fake.in_trash(&place(&staged)));
 
-    // The engine's own undo of the record cannot do it yet: it reverses
-    // the renames before it restores the trashed file (the contract
-    // request in lane RT's report). When undo.rs restores first, this
-    // test fails and the app can use the engine's undo instead.
+    // The engine's own undo of the record does it too, since undo.rs
+    // restores a place a move filled before it reverses the moves (lane
+    // P6B, merged after lane RT wrote this test to fail on that day).
+    // The app uses it when the session no longer holds the swap; where
+    // it leaves the written copy is lane GA's test (ruling R33).
     let fake = FakeProvider::new();
     fake.add_file(&place(&original), b"old tags");
     fake.add_file(&place(&staged), b"new tags");
@@ -763,13 +764,9 @@ fn the_swap_renames_aside_then_into_place_and_trashes_last_with_one_undo() {
     let report = engine.run(&swap.plan, &JobControl::new(), &Quiet);
     let generic = engine.plan_undo(&report.undo, JobId::new(9)).unwrap();
     engine.run(&generic, &JobControl::new(), &Quiet);
-    // The one assertion that flips: once the engine's undo restores the
-    // old file before it renames back, the old tags are under the name.
+    // The old tags are back under the name.
     let generic_restores = fake.contents(&place(&original)).as_deref() == Some(&b"old tags"[..]);
-    assert!(
-        !generic_restores,
-        "the engine's undo now restores a tag write: compare it with tag_swap_undo_plan"
-    );
+    assert!(generic_restores, "the engine's undo restores a tag write");
 }
 
 #[test]
