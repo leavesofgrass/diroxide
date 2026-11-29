@@ -10,8 +10,13 @@
 //! Ruling R12 binds lane XL here: both plans read the kept and the marked
 //! copy byte for byte immediately before they link or delete, and never
 //! read the hash cache ([`super::HashCache`]), which serves only the
-//! search. A link is "trash the marked copy, then make a link at its place
-//! to the kept copy", one job (`JobKind::Deduplicate`) with one undo.
+//! search.
+//!
+//! Ruling R15 sets the order of a link in place: the link is made first,
+//! under a temporary name beside the marked copy; the bytes are compared
+//! (R12); only then does the link take the marked copy's place, and the
+//! marked copy goes to the trash. A refused link leaves both files whole
+//! and nothing in the trash. One job (`JobKind::Deduplicate`), one undo.
 
 use diroxide_core::JobRequest;
 use diroxide_core::access::LinkKind;
@@ -32,9 +37,10 @@ pub struct ActPlan {
     pub left_out: Vec<LeftOut>,
 }
 
-/// Plans links in place of the marked copies: for each, a reread of both
-/// copies, the marked one to the trash, then a link of `kind` (hard or
-/// symbolic) at its place to the kept one.
+/// Plans links in place of the marked copies: for each, a link of `kind`
+/// (hard or symbolic) to the kept copy under a temporary name beside the
+/// marked one, the bytes of both compared, and only then the link put in
+/// the marked copy's place, the marked copy to the trash (ruling R15).
 pub fn link_plan(
     engine: &Engine,
     request: &JobRequest,
