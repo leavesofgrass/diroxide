@@ -373,6 +373,7 @@ pub fn command() -> Command {
         .subcommand(rename_command())
         .subcommand(dups_command())
         .subcommand(sync_command())
+        .subcommand(task_command())
         .subcommand(no_help(
             Command::new("serve")
                 .about("Serve the app over JSON-RPC on standard input and output")
@@ -733,6 +734,28 @@ fn rename_command() -> Command {
         .arg(flag("portable", "The presets beside the program"))
         .arg(flag("dry-run", "Print the preview and rename nothing").short('n'))
         .arg(flag("yes", "Rename without asking").short('y'))
+        .arg(flag("accept-care", "Rows marked Care may be renamed"))
+        .arg(flag(
+            "skip-problems",
+            "Rename the rows without problems, list the rest",
+        ))
+        .arg(
+            Arg::new("sort")
+                .long("sort")
+                .value_parser(["name", "natural", "modified", "size", "given"])
+                .help("The order that feeds the counter"),
+        )
+        .arg(
+            Arg::new("format")
+                .long("format")
+                .value_parser(["text", "tsv", "json"])
+                .help("The preview as text, tsv or json"),
+        )
+        .arg(script_arg())
+        .arg(flag(
+            "undo",
+            "Undo the newest rename, after a listing and a question",
+        ))
         .arg(
             Arg::new("path")
                 .num_args(0..)
@@ -803,8 +826,62 @@ fn sync_command() -> Command {
         ))
         .arg(flag("dry-run", "Print the plan and change nothing").short('n'))
         .arg(flag("yes", "Run without asking").short('y'))
+        .arg(script_arg())
         .arg(named("here", "The folder here").value_hint(ValueHint::DirPath))
         .arg(named("there", "The folder there").value_hint(ValueHint::DirPath))
+}
+
+/// `--script FORM` of `diro sync` and `diro rename` (alpha 6, lane CL).
+fn script_arg() -> Arg {
+    Arg::new("script")
+        .long("script")
+        .value_parser(["diro", "sh", "powershell"])
+        .help("Print the plan as a script and run nothing")
+}
+
+/// `diro task` as `cmd/task.rs` reads it (alpha 6, lane CL), for
+/// completion only.
+fn task_command() -> Command {
+    let name = || {
+        Arg::new("name")
+            .required(true)
+            .help("The task's name, its file's stem")
+    };
+    Command::new("task")
+        .about("Run a saved task by hand, or print its schedule line")
+        .arg(flag("portable", "The tasks beside the program").global(true))
+        .subcommand(
+            Command::new("list")
+                .about("List the saved tasks, the name first")
+                .arg(flag("null", "The names alone, NUL-separated").short('0'))
+                .arg(flag("print0", "The names alone, NUL-separated")),
+        )
+        .subcommand(
+            Command::new("show")
+                .about("Say what a task does, its places and its newest run")
+                .arg(name()),
+        )
+        .subcommand(
+            Command::new("run")
+                .about("Plan the task, show the plan, ask, then run it")
+                .arg(flag("dry-run", "Print the plan and change nothing").short('n'))
+                .arg(flag("unattended", "Never ask: what needs a yes is refused"))
+                .arg(flag("yes", "Skip the run question; it never approves").short('y'))
+                .arg(
+                    valued(
+                        "report",
+                        "FILE",
+                        "Also write the run's lines to FILE, a new file",
+                    )
+                    .value_hint(ValueHint::FilePath),
+                )
+                .arg(name()),
+        )
+        .subcommand(
+            Command::new("schedule")
+                .about("Print lines that would run it daily; nothing is registered")
+                .arg(name()),
+        )
 }
 
 /// `diro doctor` as `cmd/doctor.rs` reads it (alpha 4's lane K), for
@@ -1031,6 +1108,55 @@ mod tests {
             if matches!(shell, Shell::Bash | Shell::Zsh) {
                 assert!(script.contains("powershell"), "{}", shell.name());
             }
+        }
+    }
+
+    #[test]
+    fn task_and_the_new_options_complete() {
+        let command = command();
+        let task = command
+            .find_subcommand("task")
+            .expect("diro task completes");
+        for sub in ["list", "show", "run", "schedule"] {
+            assert!(task.find_subcommand(sub).is_some(), "diro task {sub}");
+        }
+        let run = task.find_subcommand("run").unwrap();
+        for option in ["dry-run", "unattended", "yes", "report"] {
+            assert!(
+                run.get_arguments().any(|a| a.get_long() == Some(option)),
+                "diro task run --{option}"
+            );
+        }
+        for (sub, options) in [
+            (
+                "rename",
+                &[
+                    "accept-care",
+                    "skip-problems",
+                    "sort",
+                    "format",
+                    "script",
+                    "undo",
+                ][..],
+            ),
+            ("sync", &["script"]),
+        ] {
+            let found = command.find_subcommand(sub).unwrap();
+            for option in options {
+                assert!(
+                    found.get_arguments().any(|a| a.get_long() == Some(*option)),
+                    "diro {sub} --{option}"
+                );
+            }
+        }
+        // The two lines proposed for diro --help, read as the help test
+        // reads them.
+        for line in [
+            "diro task list            list the saved tasks, the name first",
+            "diro task run NAME        plan a saved task, show it, ask, then run it",
+        ] {
+            let sub = line.split_whitespace().nth(1).unwrap();
+            assert!(command.find_subcommand(sub).is_some(), "{line}");
         }
     }
 
