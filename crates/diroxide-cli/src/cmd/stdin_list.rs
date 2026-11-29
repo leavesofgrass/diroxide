@@ -192,7 +192,8 @@ fn open_in_app(
             build_for(options, paths.as_ref(), here, registry, KeyColumn::Gui)?;
         app.open_place_list_at_start(TITLE, &start, read.places.clone());
         match diroxide_gui::run(app, runtime, gui) {
-            Ok(_) => return Ok(0),
+            // The window's app, kept for the `--cwd-file` (alpha 6, lane CL).
+            Ok(app) => return crate::open::finish(&app, options, out),
             Err(error) => line(out, &gui_failed_sentence(&error))?,
         }
     }
@@ -210,7 +211,9 @@ fn open_in_app(
     Tui::new(tui)
         .run_terminal(&mut app, &mut runtime, &files)
         .map_err(|e| CliError::Failed(e.to_string()))?;
-    Ok(0)
+    // At quit, the active folder for the shell wrapper, as `diro` writes
+    // it (alpha 6, lane CL).
+    crate::open::finish(&app, options, out)
 }
 
 /// [`run`] with the providers, the current folder and the clock given.

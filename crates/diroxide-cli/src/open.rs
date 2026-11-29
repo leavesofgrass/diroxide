@@ -455,7 +455,11 @@ pub fn run_terminal(
 
 /// After the screen: the `--cwd-file` for the shell wrapper, empty when
 /// the shell keeps its own folder.
-fn finish(app: &App, options: &OpenOptions, out: &mut dyn Write) -> Result<i32, CliError> {
+pub(crate) fn finish(
+    app: &App,
+    options: &OpenOptions,
+    out: &mut dyn Write,
+) -> Result<i32, CliError> {
     if let Some(file) = &options.cwd_file {
         if app.keeps_shell_folder() {
             // Empty: the wrapper leaves the shell where it was.

@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use diroxide_core::format::{BRAILLE_CELLS, within_cells};
-use diroxide_core::{FixedClock, UtcOffset};
+use diroxide_core::{FixedClock, JobOrigin, UtcOffset};
 
 use super::*;
 use crate::cmd::archive::tests::{args, now, session_in};
@@ -39,17 +39,52 @@ fn names_in(folder: &Path) -> Vec<String> {
     names
 }
 
-fn run_in(here: &Place, asker: &dyn Asker, list: &[&str], input: &[u8]) -> (i32, String) {
+/// The test's own config and state folders, inside its folder.
+fn paths_in(here: &Place) -> Paths {
+    let dir = Path::new(&here.to_string()).to_path_buf();
+    Paths::new(dir.join("config"), dir.join("state"))
+}
+
+/// The journal files in the test's state folder.
+fn journals(here: &Place) -> usize {
+    fs::read_dir(paths_in(here).state_dir.join("journal"))
+        .map(|items| items.count())
+        .unwrap_or(0)
+}
+
+/// Runs `diro rename` there: the code, standard output and standard
+/// error.
+fn run_both(
+    here: &Place,
+    asker: &dyn Asker,
+    list: &[&str],
+    input: &[u8],
+) -> (i32, Vec<u8>, String) {
     let clock = FixedClock::new(now(), UtcOffset::UTC);
     let session = session_in(&clock, here, asker);
     let parsed = parse(&args(list)).unwrap();
     let mut out = Vec::new();
-    let code = run_with(&parsed, &mut &input[..], &mut out, &session);
-    let text = String::from_utf8(out).unwrap();
+    let mut err = Vec::new();
+    let paths = paths_in(here);
+    let code = run_with(
+        &parsed,
+        &mut &input[..],
+        &mut out,
+        &mut err,
+        &session,
+        Some(&paths),
+    );
+    let err = String::from_utf8(err).unwrap();
     match code {
-        Ok(code) => (code, text),
-        Err(error) => (-1, format!("{text}{error}")),
+        Ok(code) => (code, out, err),
+        Err(error) => (-1, out, format!("{err}{error}")),
     }
+}
+
+fn run_in(here: &Place, asker: &dyn Asker, list: &[&str], input: &[u8]) -> (i32, String) {
+    let (code, out, err) = run_both(here, asker, list, input);
+    assert!(err.is_empty(), "{err}");
+    (code, String::from_utf8(out).unwrap())
 }
 
 #[test]
@@ -370,6 +405,333 @@ fn a_recipe_file_renames_in_its_shape() {
     );
     assert_eq!(code, 0, "{text}");
     assert!(text.contains("notes.txt becomes NOTES.txt\n"), "{text}");
+}
+
+const TRIP: [&str; 8] = [
+    "--in",
+    "photos",
+    "--filter",
+    "IMG_000[12]*",
+    "--find",
+    "IMG_",
+    "--replace",
+    "trip-",
+];
+
+#[test]
+fn a_run_is_journaled_and_undo_takes_back_the_newest_rename_after_a_question() {
+    let (dir, here) = photos();
+    let folder = dir.path().join("photos");
+    // Nothing to undo yet.
+    let (code, text) = run_in(&here, &NoAsker, &["--undo"], b"");
+    assert_eq!(code, 1);
+    assert_eq!(text, format!("{NO_RENAME_TO_UNDO}\n"));
+    let mut yes: Vec<&str> = TRIP.to_vec();
+    yes.push("--yes");
+    let (code, text) = run_in(&here, &NoAsker, &yes, b"");
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(journals(&here), 1);
+    let records = Journal::new(paths_in(&here).state_dir).records();
+    assert_eq!(records[0].origin, JobOrigin::CommandLine);
+    // The listing, present name first; nobody to ask: nothing undone.
+    let (code, text) = run_in(&here, &NoAsker, &["--undo"], b"");
+    assert_eq!(code, 1, "{text}");
+    assert_eq!(
+        text,
+        "Undo rename of 2 files\nMade by diro rename\ntrip-0001.jpg back to IMG_0001.jpg\ntrip-0002.jpg back to IMG_0002.jpg\nUndo rename of 2 files? y or n\nAnswered no: there is no terminal to ask.\nNothing was undone.\n"
+    );
+    assert!(folder.join("trip-0001.jpg").exists());
+    // A dry run lists and changes nothing; a No changes nothing.
+    let (code, text) = run_in(&here, &NoAsker, &["--undo", "-n"], b"");
+    assert_eq!(code, 0);
+    assert!(text.ends_with("Nothing was undone.\n"), "{text}");
+    let no = Script::answering(&[false], &[]);
+    let (code, _) = run_in(&here, &no, &["--undo"], b"");
+    assert_eq!(code, 1);
+    assert_eq!(no.asked(), ["Undo rename of 2 files? y or n"]);
+    assert_eq!(journals(&here), 1);
+    // Yes: the names come back, on a journaled job of its own.
+    let yes = Script::answering(&[true], &[]);
+    let (code, text) = run_in(&here, &yes, &["--undo"], b"");
+    assert_eq!(code, 0, "{text}");
+    assert!(text.ends_with("Undone: 2 names back.\n"), "{text}");
+    assert!(folder.join("IMG_0001.jpg").exists());
+    assert!(folder.join("IMG_0002.jpg").exists());
+    assert_eq!(journals(&here), 2);
+    // A second undo pairs with the first and never repeats it.
+    let (code, text) = run_in(&here, &NoAsker, &["--undo", "--yes"], b"");
+    assert_eq!(code, 1);
+    assert_eq!(text, format!("{NO_RENAME_TO_UNDO}\n"));
+}
+
+#[test]
+fn undo_never_undoes_a_job_that_is_not_a_rename_and_stands_alone() {
+    let (dir, here) = photos();
+    fs::create_dir(dir.path().join("copy")).unwrap();
+    // A synchronize, journaled in the same state folder, is the newest.
+    let clock = FixedClock::new(now(), UtcOffset::UTC);
+    let session = session_in(&clock, &here, &NoAsker);
+    let paths = paths_in(&here);
+    let sync = crate::cmd::sync::parse(&args(&["photos", "copy", "--yes"])).unwrap();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let code = crate::cmd::sync::run_with(
+        &sync,
+        &mut out,
+        &mut err,
+        &session,
+        Some(&paths),
+        &JobControl::new(),
+    )
+    .unwrap();
+    assert_eq!(code, 0, "{}", String::from_utf8_lossy(&out));
+    let (code, text) = run_in(&here, &NoAsker, &["--undo", "--yes"], b"");
+    assert_eq!(code, 1);
+    assert_eq!(
+        text,
+        format!("{NOT_A_RENAME}\n{UNDO_IN_THE_APP}\n{NOTHING_UNDONE}\n")
+    );
+    assert!(dir.path().join("copy").join("notes.txt").exists());
+    for list in [
+        &["--undo", "a.txt"][..],
+        &["--undo", "--case", "lower"],
+        &["--undo", "--script", "diro"],
+        &["--undo", "--in", "photos"],
+        &["--undo", "--skip-problems"],
+    ] {
+        assert!(
+            matches!(parse(&args(list)), Err(CliError::Failed(_))),
+            "{list:?}"
+        );
+    }
+}
+
+#[test]
+fn skip_problems_renames_the_rest_lists_the_skipped_and_exits_three() {
+    let (dir, here) = photos();
+    let folder = dir.path().join("photos");
+    let rule = [
+        "--in",
+        "photos",
+        "--filter",
+        "*.jpg",
+        "--find",
+        "IMG_",
+        "--replace",
+        "trip-",
+    ];
+    let mut dry: Vec<&str> = rule.to_vec();
+    dry.extend(["--skip-problems", "-n"]);
+    let (code, text) = run_in(&here, &NoAsker, &dry, b"");
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("\nSkipped, with problems: 1\n"), "{text}");
+    assert!(
+        text.contains("Problem, name taken: IMG_0003.jpg becomes trip-0003.jpg\n"),
+        "{text}"
+    );
+    // Never runs by itself: nobody to ask, nothing renamed.
+    let mut run: Vec<&str> = rule.to_vec();
+    run.push("--skip-problems");
+    let (code, _) = run_in(&here, &NoAsker, &run, b"");
+    assert_eq!(code, 1);
+    assert!(folder.join("IMG_0001.jpg").exists());
+    run.push("--yes");
+    let (code, text) = run_in(&here, &NoAsker, &run, b"");
+    assert_eq!(code, 3, "{text}");
+    assert!(text.contains("Renamed 2 files.\n"), "{text}");
+    assert!(folder.join("trip-0001.jpg").exists());
+    assert!(folder.join("IMG_0003.jpg").exists());
+}
+
+/// A session whose local places are the engine's fake, in memory.
+fn fake_run(
+    fake: &diroxide_ops::FakeProvider,
+    here: &Place,
+    asker: &dyn Asker,
+    list: &[&str],
+) -> (i32, String, String) {
+    let clock = FixedClock::new(now(), UtcOffset::UTC);
+    let mut session = session_in(&clock, here, asker);
+    let mut registry = diroxide_vfs::Registry::new();
+    registry.set_local(std::sync::Arc::new(fake.clone()));
+    session.registry = std::sync::Arc::new(registry);
+    let parsed = parse(&args(list)).unwrap();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let code = run_with(&parsed, &mut &b""[..], &mut out, &mut err, &session, None).unwrap();
+    (
+        code,
+        String::from_utf8(out).unwrap(),
+        String::from_utf8(err).unwrap(),
+    )
+}
+
+#[test]
+fn rows_marked_care_are_renamed_only_with_accept_care() {
+    // In memory only: a name that starts with a space is never made on
+    // disk.
+    let dir = tempfile::tempdir().unwrap();
+    let here = Place::parse(dir.path().to_str().unwrap()).unwrap();
+    let fake = diroxide_ops::FakeProvider::new();
+    let note = here.join("notes").unwrap().join("a.txt").unwrap();
+    fake.add_file(&note, b"a");
+    let rule = ["notes/a.txt", "--template", " {stem}"];
+    let mut yes: Vec<&str> = rule.to_vec();
+    yes.push("--yes");
+    let (code, text, _) = fake_run(&fake, &here, &NoAsker, &yes);
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.ends_with(&format!("{}\n{NOTHING_RENAMED}\n", care_refusal(1))),
+        "{text}"
+    );
+    assert!(fake.exists(&note));
+    yes.push("--accept-care");
+    let (code, text, _) = fake_run(&fake, &here, &NoAsker, &yes);
+    assert_eq!(code, 0, "{text}");
+    assert!(fake.exists(&here.join("notes").unwrap().join(" a.txt").unwrap()));
+    assert!(!fake.exists(&note));
+}
+
+#[test]
+fn sort_orders_the_counter_and_format_writes_the_rows_for_a_program() {
+    let (_dir, here) = photos();
+    let given = [
+        "photos/IMG_0002.jpg",
+        "photos/IMG_0001.jpg",
+        "--template",
+        "n{counter}",
+        "-n",
+    ];
+    let (_, text) = run_in(&here, &NoAsker, &given, b"");
+    assert!(text.contains("IMG_0002.jpg becomes n1.jpg\n"), "{text}");
+    let mut sorted: Vec<&str> = given.to_vec();
+    sorted.extend(["--sort", "name"]);
+    let (_, text) = run_in(&here, &NoAsker, &sorted, b"");
+    assert!(text.contains("IMG_0001.jpg becomes n1.jpg\n"), "{text}");
+    // tsv: the rows alone on standard output, problems first.
+    let mut tsv: Vec<&str> = [
+        "--in",
+        "photos",
+        "--filter",
+        "*.jpg",
+        "--find",
+        "IMG_",
+        "--replace",
+        "trip-",
+        "-n",
+    ]
+    .to_vec();
+    tsv.extend(["--format", "tsv"]);
+    let (code, out, err) = run_both(&here, &NoAsker, &tsv, b"");
+    assert_eq!(code, 1);
+    let out = String::from_utf8(out).unwrap();
+    let rows: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        rows[0],
+        "problem-name-taken\tIMG_0003.jpg\ttrip-0003.jpg\tname taken"
+    );
+    assert_eq!(rows[1], "renames\tIMG_0001.jpg\ttrip-0001.jpg\t");
+    assert_eq!(rows[3], "same-name\ttrip-0003.jpg\ttrip-0003.jpg\t");
+    assert_eq!(rows.len(), 4);
+    assert_eq!(err, format!("{NOTHING_RENAMED}\n"));
+    let json = &["--format", "json"];
+    let mut asked: Vec<&str> = tsv[..tsv.len() - 2].to_vec();
+    asked.extend(json);
+    let (_, out, _) = run_both(&here, &NoAsker, &asked, b"");
+    let first: serde_json::Value =
+        serde_json::from_str(String::from_utf8(out).unwrap().lines().next().unwrap()).unwrap();
+    assert_eq!(first["status"], "problem-name-taken");
+    assert_eq!(first["old"], "IMG_0003.jpg");
+    assert!(first["folder"].as_str().unwrap().ends_with("photos"));
+    for list in [
+        &["a.txt", "--case", "lower", "--sort", "sideways"][..],
+        &["a.txt", "--case", "lower", "--format", "xml"],
+        &["--from-pairs", "--sort", "name"],
+        &[
+            "a.txt", "--case", "lower", "--script", "diro", "--format", "tsv",
+        ],
+    ] {
+        assert!(
+            matches!(parse(&args(list)), Err(CliError::Failed(_))),
+            "{list:?}"
+        );
+    }
+}
+
+#[test]
+fn script_writes_the_bytes_renames_nothing_and_refuses_what_the_command_would() {
+    let (dir, here) = photos();
+    let mut list: Vec<&str> = TRIP.to_vec();
+    list.extend(["--script", "diro"]);
+    let (code, out, err) = run_both(&here, &NoAsker, &list, b"");
+    assert_eq!(code, 0, "{err}");
+    assert!(err.is_empty(), "{err}");
+    let text = String::from_utf8(out).unwrap();
+    assert!(text.contains("diro rename"), "{text}");
+    assert!(dir.path().join("photos").join("IMG_0001.jpg").exists());
+    assert_eq!(journals(&here), 0);
+    // A plan with a problem: the command's own refusal, before any script.
+    let (code, out, err) = run_both(
+        &here,
+        &NoAsker,
+        &[
+            "--in",
+            "photos",
+            "--find",
+            "IMG_",
+            "--replace",
+            "trip-",
+            "--script",
+            "sh",
+        ],
+        b"",
+    );
+    assert_eq!(code, 1);
+    assert!(out.is_empty());
+    assert!(err.starts_with("Cannot rename: 1 problem."), "{err}");
+    assert!(err.ends_with("Nothing was renamed.\n"), "{err}");
+    for list in [
+        &["a.txt", "--case", "lower", "--script", "diro", "--yes"][..],
+        &["a.txt", "--case", "lower", "--script", "diro", "-n"],
+        &["a.txt", "--case", "lower", "--script", "bash"],
+    ] {
+        assert!(
+            matches!(parse(&args(list)), Err(CliError::Failed(_))),
+            "{list:?}"
+        );
+    }
+}
+
+#[test]
+fn every_new_line_says_its_meaning_in_40_cells() {
+    let cells = |line: &str, meaning: &str, n: usize| {
+        assert!(within_cells(line, meaning), "{line}");
+        assert_eq!(line.chars().count(), n, "{line}");
+    };
+    cells(NOTHING_UNDONE, "Nothing was undone.", 19);
+    cells(NO_RENAME_TO_UNDO, "Nothing to undo: no rename found.", 33);
+    cells(NOT_A_RENAME, "Not undone: newest job is not a rename", 38);
+    cells(UNDO_IN_THE_APP, "Undo it in the app.", 19);
+    cells(&undo_heading(2), "Undo rename of 2 files", 22);
+    cells(
+        &format!("{}? y or n", undo_heading(2)),
+        "Undo rename of 2 files?",
+        30,
+    );
+    cells(
+        &undo_origin_line(&JobOrigin::CommandLine),
+        "Made by diro rename",
+        19,
+    );
+    cells(
+        &undo_origin_line(&JobOrigin::Task("tidy-names".into())),
+        "Made by task Tidy names",
+        23,
+    );
+    cells(&undone_line(2, 2), "Undone: 2 names back.", 21);
+    cells(&undone_line(1, 2), "Undone: 1 of 2 names back.", 26);
+    cells(&skipped_heading(1), "Skipped, with problems: 1", 25);
+    cells(&care_refusal(1), "Not renamed: 1 needs care.", 45);
 }
 
 #[test]

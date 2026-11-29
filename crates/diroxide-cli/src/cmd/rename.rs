@@ -17,26 +17,47 @@
 //!   `--dry-run` stops there and ends "Nothing was renamed."; without it
 //!   the question starts on No, or `--yes` renames without asking.
 //!
+//! - **The rows' choices** (alpha 6, lane CL; `research/bulk-rename.md`,
+//!   "The shell form"): `--accept-care` lets rows marked Care be renamed,
+//!   which are otherwise refused; `--skip-problems` renames the rows
+//!   without problems and lists the ones skipped; `--sort
+//!   name|natural|modified|size|given` is the order that feeds the
+//!   counter; `--format text|tsv|json` is the preview's form, the
+//!   statuses lower case with no spaces, the other words then on standard
+//!   error. Neither choice runs anything by itself: the question, or
+//!   `--yes`, still decides.
+//! - `--script diro|sh|powershell` writes the plan as a script to
+//!   standard output and runs nothing; a plan this command would refuse
+//!   is refused the same way first (ruling R40).
+//! - `--undo` undoes the newest rename that has not been undone, after a
+//!   listing of its names and a question (ruling R42); it stands alone.
+//!
 //! Nothing is ever overwritten, deleted or moved to another folder: a
 //! name that is taken is a problem row and the batch does not run. One
-//! job renames the batch, with the engine's order for swaps and rings.
+//! job renames the batch, with the engine's order for swaps and rings,
+//! journaled in the state folder under an id claimed for it (ruling R41),
+//! its origin the command line.
 //!
 //! Exit codes: 0 renamed, or a dry run with no problems; 1 problems, a
 //! path that could not be read, a No, or nothing could run; 2 wrong use
-//! or a rule that cannot be read; 3 partly renamed.
+//! or a rule that cannot be read; 3 partly renamed, or renamed with rows
+//! skipped.
 
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
 
+use diroxide_config::Paths;
 use diroxide_core::filter::Lookup;
-use diroxide_core::names::display_name;
-use diroxide_core::sort::{SortSpec, sort_entries};
-use diroxide_core::{Entry, Explain, Filter, JobId, Message, Place};
-use diroxide_ops::JobControl;
+use diroxide_core::names::{display_name, spell_out};
+use diroxide_core::sort::{FolderOrder, SortDirection, SortKey, SortSpec, compare, sort_entries};
+use diroxide_core::{Entry, Explain, Filter, JobKind, JobOrigin, Message, Place};
 use diroxide_ops::rename_rules::{
-    CaseForm, Counter, FindMode, MAX_COUNTER_WIDTH, Part, Presets, Recipe, RenamePlan,
-    RenameSource, Rule, plan_pairs, plan_rename, read_context, run_rename,
+    CaseForm, Choices, Counter, FindMode, MAX_COUNTER_WIDTH, Note, Part, Presets, Recipe,
+    RenameContext, RenamePlan, RenameRow, RenameSource, RowState, Rule, plan_pairs,
+    plan_rename_with, read_context, run_rename,
 };
+use diroxide_ops::script_out::{ScriptForm, ScriptSource};
+use diroxide_ops::{JobControl, Journal, UndoRecord};
 use diroxide_search::{PathLimits, PathSeparator, read_path_list};
 use diroxide_vfs::OpContext;
 
@@ -44,6 +65,7 @@ use crate::CliError;
 use crate::cmd::archive::{
     Relay, Session, Unanswered, failure_lines, line, lines, report_code, with_terminal,
 };
+use crate::cmd::sync::{journaled_engine, script_form_named, write_plan_script};
 
 /// The last line of every run that renamed nothing (20 cells).
 pub const NOTHING_RENAMED: &str = "Nothing was renamed.";
@@ -109,8 +131,48 @@ pub struct RenameArgs {
     pub dry_run: bool,
     /// `--yes`: rename without asking.
     pub yes: bool,
+    /// `--accept-care`: rows marked Care may be renamed.
+    pub accept_care: bool,
+    /// `--skip-problems`: rename the rows without problems, list the rest.
+    pub skip_problems: bool,
+    /// `--sort ORDER`: the order that feeds the counter.
+    pub sort: Option<RenameSort>,
+    /// `--format FORM`: the preview's form.
+    pub format: RenameFormat,
+    /// `--script FORM`: the plan as a script, nothing run.
+    pub script: Option<ScriptForm>,
+    /// `--undo`: undo the newest rename.
+    pub undo: bool,
     /// Print the help for `diro rename` and nothing else.
     pub help: bool,
+}
+
+/// The order that feeds the counter (`--sort`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenameSort {
+    /// By name, character by character.
+    Name,
+    /// By name, digits as numbers: `2` before `10`.
+    Natural,
+    /// Oldest first.
+    Modified,
+    /// Smallest first.
+    Size,
+    /// As given: the command line's or standard input's order, or the
+    /// folder's as listed.
+    Given,
+}
+
+/// The preview's form (`--format`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RenameFormat {
+    /// Words, one row a line.
+    #[default]
+    Text,
+    /// Tab-separated: status, old, new, detail.
+    Tsv,
+    /// One JSON object a line: status, folder, old, new, detail.
+    Json,
 }
 
 /// The help for `diro rename`, one usage a line, meaning first.
@@ -123,6 +185,7 @@ pub fn help_text() -> String {
         "diro rename --in FOLDER RULE  rename the entries of FOLDER; --filter EXPRESSION picks",
         "diro rename --stdin RULE      rename the paths on standard input, one a line",
         "diro rename --from-pairs      old path, a tab, new name, one pair a line",
+        "diro rename --undo            undo the newest rename, after a listing and a question",
         "",
         "Rules, applied in this order:",
         "--find TEXT --replace TEXT    replace the first TEXT; --all for every one",
@@ -138,6 +201,13 @@ pub fn help_text() -> String {
         "Options:",
         "--dry-run, -n                 print the preview and rename nothing",
         "--yes, -y                     rename without asking",
+        "--accept-care                 rows marked Care may be renamed; else refused",
+        "--skip-problems               rename the rows without problems, list the rest",
+        "--sort ORDER                  the counter's order: name, natural, modified,",
+        "                              size or given",
+        "--format FORM                 the preview as text (the default), tsv or json",
+        "--script FORM                 print the plan as a script and rename nothing:",
+        "                              diro, sh or powershell; redirect it to a file",
         "--null, -0                    standard input is NUL-separated",
         "--hidden                      with --in, hidden entries too",
         "--portable                    the presets beside the program",
@@ -146,7 +216,7 @@ pub fn help_text() -> String {
         "0  renamed, or a dry run with no problems",
         "1  problems, a path not read, a No, or nothing could run; nothing renamed",
         "2  wrong use, or a rule that cannot be read",
-        "3  partly renamed: the output says which were not",
+        "3  partly renamed, or renamed with rows skipped: the output says which",
     ]
     .join("\n")
 }
@@ -232,6 +302,38 @@ pub fn parse(args: &[String]) -> Result<RenameArgs, CliError> {
             "--portable" => parsed.portable = true,
             "--dry-run" | "-n" => parsed.dry_run = true,
             "--yes" | "-y" => parsed.yes = true,
+            "--accept-care" => parsed.accept_care = true,
+            "--skip-problems" => parsed.skip_problems = true,
+            "--sort" => {
+                let text = value("--sort", false)?;
+                parsed.sort = Some(match text.to_lowercase().as_str() {
+                    "name" => RenameSort::Name,
+                    "natural" => RenameSort::Natural,
+                    "modified" => RenameSort::Modified,
+                    "size" => RenameSort::Size,
+                    "given" => RenameSort::Given,
+                    _ => {
+                        return Err(wrong(&format!(
+                            "there is no sort {text}; use name, natural, modified, size or given"
+                        )));
+                    }
+                });
+            }
+            "--format" => {
+                let text = value("--format", false)?;
+                parsed.format = match text.to_lowercase().as_str() {
+                    "text" => RenameFormat::Text,
+                    "tsv" => RenameFormat::Tsv,
+                    "json" => RenameFormat::Json,
+                    _ => {
+                        return Err(wrong(&format!(
+                            "there is no format {text}; use text, tsv or json"
+                        )));
+                    }
+                };
+            }
+            "--script" => parsed.script = Some(script_form_named(&value("--script", false)?)?),
+            "--undo" => parsed.undo = true,
             option if option.starts_with('-') && option.len() > 1 => {
                 return Err(CliError::UnknownOption(option.to_owned()));
             }
@@ -240,6 +342,43 @@ pub fn parse(args: &[String]) -> Result<RenameArgs, CliError> {
     }
     if parsed.help {
         return Ok(parsed);
+    }
+    if parsed.undo {
+        let named = !parsed.paths.is_empty() || folder.is_some() || stdin || pairs;
+        let ruled = parsed.find.is_some()
+            || parsed.regex.is_some()
+            || parsed.replace.is_some()
+            || parsed.template.is_some()
+            || parsed.case.is_some()
+            || parsed.preset.is_some()
+            || parsed.recipe.is_some()
+            || start.is_some()
+            || step.is_some()
+            || width.is_some();
+        let chosen = parsed.script.is_some()
+            || parsed.accept_care
+            || parsed.skip_problems
+            || parsed.sort.is_some()
+            || parsed.format != RenameFormat::Text
+            || parsed.filter.is_some()
+            || parsed.hidden
+            || parsed.null
+            || parsed.all
+            || parsed.ignore_case;
+        if named || ruled || chosen {
+            return Err(wrong(
+                "--undo stands alone: leave out names, rules and the other options",
+            ));
+        }
+        return Ok(parsed);
+    }
+    if parsed.script.is_some() && (parsed.yes || parsed.dry_run) {
+        return Err(wrong(
+            "--script renames nothing: leave out --yes and --dry-run",
+        ));
+    }
+    if parsed.script.is_some() && parsed.format != RenameFormat::Text {
+        return Err(wrong("--script writes a script: leave out --format"));
     }
     let sources = [!parsed.paths.is_empty(), folder.is_some(), stdin, pairs];
     match sources.iter().filter(|given| **given).count() {
@@ -308,6 +447,11 @@ pub fn parse(args: &[String]) -> Result<RenameArgs, CliError> {
         if inline || any_saved {
             return Err(wrong(
                 "--from-pairs takes the new names from its input, not rules",
+            ));
+        }
+        if parsed.sort.is_some() {
+            return Err(wrong(
+                "--sort orders the counter; --from-pairs has its new names",
             ));
         }
     } else if inline && any_saved {
@@ -381,29 +525,134 @@ pub fn run(args: &RenameArgs, input: &mut dyn Read, out: &mut dyn Write) -> Resu
         line(out, &help_text())?;
         return Ok(0);
     }
-    with_terminal(|session| run_with(args, input, out, session))
+    let paths = crate::open::paths(args.portable);
+    let mut err = std::io::stderr();
+    with_terminal(|session| run_with(args, input, out, &mut err, session, paths.as_ref()))
+}
+
+/// Where a run's lines go: the preview's rows to standard output, and
+/// with a machine form (`--format tsv|json`, `--script`) every other word
+/// to standard error, so standard output holds only the rows or the
+/// script.
+struct RenameOuts<'a> {
+    out: &'a mut dyn Write,
+    err: &'a mut dyn Write,
+    machine: bool,
+}
+
+impl RenameOuts<'_> {
+    /// Where the words go.
+    fn words(&mut self) -> &mut dyn Write {
+        if self.machine {
+            &mut *self.err
+        } else {
+            &mut *self.out
+        }
+    }
+}
+
+/// What the plan was made from, to plan again with rows skipped.
+enum Made<'a> {
+    Rules(&'a [RenameSource], Recipe),
+    Pairs(Vec<(RenameSource, String)>),
+}
+
+/// `--skip-problems`: the plan with every problem row skipped, planned
+/// again until none is left (a skipped row keeps its name, which another
+/// row may then clash with), and the lines of the rows skipped, each with
+/// its problem. Rules keep the counter's positions (`Choices::toggle_skip`);
+/// pairs are planned again without the skipped pairs.
+fn skip_problem_rows(
+    plan: RenamePlan,
+    made: &Made<'_>,
+    context: &RenameContext<'_>,
+) -> Result<(RenamePlan, Vec<String>), String> {
+    let mut plan = plan;
+    let mut choices = Choices::new();
+    let mut said = Vec::new();
+    let mut pairs = match made {
+        Made::Pairs(pairs) => pairs.clone(),
+        Made::Rules(..) => Vec::new(),
+    };
+    loop {
+        let problems: Vec<&RenameRow> = plan
+            .rows()
+            .iter()
+            .filter(|row| row.state.is_problem())
+            .collect();
+        if problems.is_empty() {
+            return Ok((plan, said));
+        }
+        said.extend(problems.iter().map(|row| row.line()));
+        let skipped: BTreeSet<usize> = problems.iter().map(|row| row.index).collect();
+        plan = match made {
+            Made::Rules(sources, recipe) => {
+                for index in &skipped {
+                    choices.toggle_skip(*index);
+                }
+                plan_rename_with(sources, recipe, context, &choices).map_err(|e| e.line())?
+            }
+            Made::Pairs(_) => {
+                pairs = pairs
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(index, _)| !skipped.contains(index))
+                    .map(|(_, pair)| pair)
+                    .collect();
+                plan_pairs(&pairs, context)
+            }
+        };
+    }
+}
+
+/// "Skipped, with problems: 1" (25 cells): the heading over the rows
+/// `--skip-problems` left out.
+pub fn skipped_heading(skipped: usize) -> String {
+    format!("Skipped, with problems: {skipped}")
+}
+
+/// Rows marked Care without `--accept-care`: "Not renamed: 1 needs care.
+/// Add --accept-care." (its meaning in the first 26 cells).
+pub fn care_refusal(care: usize) -> String {
+    let verb = if care == 1 { "needs" } else { "need" };
+    format!("Not renamed: {care} {verb} care. Add --accept-care.")
 }
 
 /// Runs `diro rename` in a session: the providers, the clock, the current
-/// folder and who answers.
+/// folder and who answers; `err` is standard error, for the words of a
+/// machine form; `paths` holds the presets and the state folder the job
+/// is journaled in.
 pub fn run_with(
     args: &RenameArgs,
     input: &mut dyn Read,
     out: &mut dyn Write,
+    err: &mut dyn Write,
     session: &Session<'_>,
+    paths: Option<&Paths>,
 ) -> Result<i32, CliError> {
     if args.help {
         line(out, &help_text())?;
         return Ok(0);
     }
-    let read = match gather(args, input, session) {
+    if args.undo {
+        return undo_newest_rename(args, out, session, paths);
+    }
+    let mut outs = RenameOuts {
+        out,
+        err,
+        machine: args.script.is_some() || args.format != RenameFormat::Text,
+    };
+    let mut read = match gather(args, input, session) {
         Ok(read) => read,
         Err(Stop(lines_said, code)) => {
-            lines(out, &lines_said)?;
+            lines(outs.words(), &lines_said)?;
             return Ok(code);
         }
     };
-    lines(out, &read.refused)?;
+    lines(outs.words(), &read.refused)?;
+    if let (Some(order), Batch::Rules(sources)) = (args.sort, &mut read.batch) {
+        sort_rename_sources(sources, order);
+    }
     let engine = session.engine();
     let control = JobControl::new();
     let sources: Vec<RenameSource> = match &read.batch {
@@ -411,71 +660,120 @@ pub fn run_with(
         Batch::Pairs(pairs) => pairs.iter().map(|(source, _)| source.clone()).collect(),
     };
     let context = read_context(&engine, &sources, &control).with_offset(session.clock.offset());
-    let plan = match &read.batch {
-        Batch::Rules(sources) => {
-            let recipe = match recipe_for(args, session) {
-                Ok(recipe) => recipe,
-                Err(Stop(lines_said, code)) => {
-                    lines(out, &lines_said)?;
-                    return Ok(code);
-                }
-            };
-            match plan_rename(sources, &recipe, &context) {
+    let made = match &read.batch {
+        Batch::Rules(sources) => match recipe_for(args, session, paths) {
+            Ok(recipe) => Made::Rules(sources, recipe),
+            Err(Stop(lines_said, code)) => {
+                lines(outs.words(), &lines_said)?;
+                return Ok(code);
+            }
+        },
+        Batch::Pairs(pairs) => Made::Pairs(pairs.clone()),
+    };
+    let first = match &made {
+        Made::Rules(sources, recipe) => {
+            match plan_rename_with(sources, recipe, &context, &Choices::new()) {
                 Ok(plan) => plan,
                 Err(error) => {
-                    lines(out, &[error.line(), NOTHING_RENAMED.to_owned()])?;
+                    lines(outs.words(), &[error.line(), NOTHING_RENAMED.to_owned()])?;
                     return Ok(2);
                 }
             }
         }
-        Batch::Pairs(pairs) => plan_pairs(pairs, &context),
+        Made::Pairs(pairs) => plan_pairs(pairs, &context),
     };
-    lines(out, &preview_lines(&plan))?;
+    let (plan, skipped) = if args.skip_problems {
+        match skip_problem_rows(first, &made, &context) {
+            Ok(found) => found,
+            Err(line_said) => {
+                lines(outs.words(), &[line_said, NOTHING_RENAMED.to_owned()])?;
+                return Ok(2);
+            }
+        }
+    } else {
+        (first, Vec::new())
+    };
     let unread = !read.refused.is_empty();
+    if args.script.is_none() {
+        match args.format {
+            RenameFormat::Text => lines(outs.out, &preview_lines(&plan))?,
+            form => lines(outs.out, &machine_rows(&plan, form))?,
+        }
+        if !skipped.is_empty() {
+            let words = outs.words();
+            line(words, &skipped_heading(skipped.len()))?;
+            lines(words, &skipped)?;
+        }
+    }
     if args.dry_run {
-        line(out, NOTHING_RENAMED)?;
+        line(outs.words(), NOTHING_RENAMED)?;
         return Ok(if plan.problems() > 0 || unread { 1 } else { 0 });
     }
     if unread {
-        line(out, NOTHING_RENAMED)?;
+        line(outs.words(), NOTHING_RENAMED)?;
+        return Ok(1);
+    }
+    if plan.needs_care() > 0 && !args.accept_care {
+        lines(
+            outs.words(),
+            &[care_refusal(plan.needs_care()), NOTHING_RENAMED.to_owned()],
+        )?;
         return Ok(1);
     }
     if let Some(refusal) = plan.refusal_line() {
-        line(out, &refusal)?;
+        line(outs.words(), &refusal)?;
         if plan.problems() > 0 {
-            line(out, NOTHING_RENAMED)?;
+            line(outs.words(), NOTHING_RENAMED)?;
             return Ok(1);
         }
         return Ok(0);
     }
+    if let Some(form) = args.script {
+        // Checked before any question; asks nothing, claims no id.
+        return write_plan_script(
+            &ScriptSource::Rename(&plan),
+            form,
+            session.clock,
+            outs.out,
+            outs.err,
+        );
+    }
     if !args.yes {
         let question = format!("{} y or n", plan.question());
-        if !session.confirm(&question, out)? {
+        if !session.confirm(&question, outs.words())? {
             let last = if session.asker.present() {
                 NOTHING_RENAMED
             } else {
                 ADD_YES
             };
-            line(out, last)?;
+            line(outs.words(), last)?;
             return Ok(1);
         }
     }
+    let (engine, job) = match journaled_engine(session, paths) {
+        Ok(found) => found,
+        Err(why) => {
+            lines(outs.words(), &[why, NOTHING_RENAMED.to_owned()])?;
+            return Ok(1);
+        }
+    };
     let relay = Relay::new();
     let mut unanswered = Unanswered::default();
     let env = diroxide_ops::rename_rules::RenameEnv {
         engine: &engine,
-        job: JobId::new(1),
+        job,
         control: &control,
         sink: relay.as_ref(),
         lookup: None,
         offset: session.clock.offset(),
-        origin: diroxide_core::JobOrigin::User,
+        origin: JobOrigin::CommandLine,
     };
     let result = session.drive(&relay, &mut unanswered, || run_rename(&plan, &env));
-    unanswered.write(out)?;
+    let words = outs.words();
+    unanswered.write(words)?;
     match result {
         Err(refused) => {
-            lines(out, &[refused.line(), NOTHING_RENAMED.to_owned()])?;
+            lines(words, &[refused.line(), NOTHING_RENAMED.to_owned()])?;
             Ok(1)
         }
         Ok(report) => {
@@ -489,17 +787,272 @@ pub fn run_with(
                     wanted.saturating_sub(done)
                 )
             };
-            line(out, &summary)?;
-            let skipped: Vec<String> = report
+            line(words, &summary)?;
+            let not_renamed: Vec<String> = report
                 .skipped
                 .iter()
                 .map(|(place, why)| format!("Not renamed: {}, {why}", place_name(place)))
                 .collect();
-            lines(out, &skipped)?;
-            lines(out, &failure_lines(&report))?;
-            Ok(report_code(&report))
+            lines(words, &not_renamed)?;
+            lines(words, &failure_lines(&report))?;
+            let code = report_code(&report);
+            // A batch that skipped rows is partly done.
+            Ok(if code == 0 && !skipped.is_empty() {
+                3
+            } else {
+                code
+            })
         }
     }
+}
+
+/// Orders the names that feed the counter.
+pub fn sort_rename_sources(sources: &mut [RenameSource], order: RenameSort) {
+    let spec = |key: SortKey, natural: bool| SortSpec {
+        key,
+        direction: SortDirection::Ascending,
+        folders: FolderOrder::Mixed,
+        natural,
+        ..SortSpec::default()
+    };
+    let spec = match order {
+        RenameSort::Given => return,
+        RenameSort::Name => spec(SortKey::Name, false),
+        RenameSort::Natural => spec(SortKey::Name, true),
+        RenameSort::Modified => spec(SortKey::Modified, true),
+        RenameSort::Size => spec(SortKey::Size, true),
+    };
+    sources.sort_by(|a, b| compare(&a.entry, &b.entry, &spec));
+}
+
+/// A row's status for `--format tsv|json`: the preview's words, lower
+/// case with no spaces (`renames`, `same-name`, `problem-name-taken`).
+pub fn row_status(row: &RenameRow) -> &'static str {
+    match &row.state {
+        RowState::Changes if row.edited => "edited",
+        RowState::Changes => match row.note {
+            Some(Note::Swap { .. }) => "swap",
+            Some(Note::Cycle { .. }) => "ring",
+            Some(Note::CaseOnly) => "case-only",
+            _ => "renames",
+        },
+        RowState::Unchanged => "same-name",
+        RowState::Skipped => "skipped",
+        RowState::ConflictWithRow { .. } => "problem-same-new-name",
+        RowState::ConflictOnDisk { .. } => "problem-name-taken",
+        RowState::NotAllowed(_) => "problem-not-allowed",
+        RowState::NeedsCare(_) => "care",
+        RowState::FormOnly { .. } => "care-form-only",
+        _ => "other",
+    }
+}
+
+/// A row's detail for `--format tsv|json`: why it is a problem or needs
+/// care, or what its note says; empty for an ordinary row.
+pub fn row_detail(row: &RenameRow) -> String {
+    match &row.state {
+        RowState::ConflictWithRow { other } => format!("same new name as {}", spell_out(other)),
+        RowState::ConflictOnDisk { .. } => "name taken".to_owned(),
+        RowState::NotAllowed(blocker) => blocker.words(),
+        RowState::NeedsCare(issue) => issue.describe(),
+        RowState::FormOnly { .. } => "form only".to_owned(),
+        RowState::Changes => match &row.note {
+            Some(Note::Swap { with }) => format!("swap with {}", spell_out(with)),
+            Some(Note::Cycle { length }) => format!("ring of {length}"),
+            Some(Note::CaseOnly) => "case only".to_owned(),
+            _ => String::new(),
+        },
+        _ => String::new(),
+    }
+}
+
+/// The preview's rows in a machine form, problems first: `tsv` (status,
+/// old, new, detail, a tab between; names spelled out, so no tab or line
+/// break can break a row) or `json` (one object a line).
+pub fn machine_rows(plan: &RenamePlan, form: RenameFormat) -> Vec<String> {
+    plan.problems_first()
+        .into_iter()
+        .map(|row| {
+            let status = row_status(row);
+            let detail = row_detail(row);
+            match form {
+                RenameFormat::Json => serde_json::json!({
+                    "status": status,
+                    "folder": row.place.parent().map(|f| f.to_string()).unwrap_or_default(),
+                    "old": row.old,
+                    "new": row.new,
+                    "detail": detail,
+                })
+                .to_string(),
+                _ => format!(
+                    "{status}\t{}\t{}\t{detail}",
+                    spell_out(&row.old),
+                    spell_out(&row.new)
+                ),
+            }
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------
+// --undo (ruling R42).
+
+/// The last line of an undo that changed nothing (19 cells).
+pub const NOTHING_UNDONE: &str = "Nothing was undone.";
+
+/// No rename in the journal to undo (33 cells).
+pub const NO_RENAME_TO_UNDO: &str = "Nothing to undo: no rename found.";
+
+/// The newest job not undone is another kind (38 cells).
+pub const NOT_A_RENAME: &str = "Not undone: newest job is not a rename";
+
+/// After [`NOT_A_RENAME`] (19 cells).
+pub const UNDO_IN_THE_APP: &str = "Undo it in the app.";
+
+/// The undo's heading and question's start: "Undo rename of 2 files"
+/// (22 cells).
+pub fn undo_heading(names: usize) -> String {
+    let files = if names == 1 { "file" } else { "files" };
+    format!("Undo rename of {names} {files}")
+}
+
+/// Who made the rename, in words: "Made by task Tidy names".
+pub fn undo_origin_line(origin: &JobOrigin) -> String {
+    match origin {
+        JobOrigin::Task(name) => format!("Made by task {}", app_title(name)),
+        JobOrigin::CommandLine => "Made by diro rename".to_owned(),
+        JobOrigin::Plugin(name) => format!("Made by plugin {name}"),
+        JobOrigin::Script(name) => format!("Made by script {name}"),
+        JobOrigin::HotFolder(name) => format!("Made by watched folder {name}"),
+        _ => "Made in the app".to_owned(),
+    }
+}
+
+/// A task's name as said.
+fn app_title(name: &str) -> String {
+    diroxide_app::tasks_ui::words::title_of(name)
+}
+
+/// The renames a record holds, as the names were before and are now, one
+/// pair a source: a temporary name between (a swap's, a ring's) is passed
+/// through, so each row is the old name and the present one.
+pub fn undo_pairs(record: &UndoRecord) -> Vec<(Place, Place)> {
+    let mut pairs: Vec<(Place, Place)> = Vec::new();
+    for (from, to) in &record.moves {
+        match pairs.iter_mut().find(|(_, now)| now == from) {
+            Some(pair) => pair.1 = to.clone(),
+            None => pairs.push((from.clone(), to.clone())),
+        }
+    }
+    pairs.retain(|(before, now)| before != now);
+    pairs
+}
+
+/// "trip-0001.jpg back to IMG_0001.jpg": the present name first.
+pub fn undo_row(before: &Place, now: &Place) -> String {
+    format!("{} back to {}", place_name(now), place_name(before))
+}
+
+/// "Undone: 2 names back." or "Undone: 1 of 2 names back."
+pub fn undone_line(done: usize, wanted: usize) -> String {
+    let names = if wanted == 1 { "name" } else { "names" };
+    if done >= wanted {
+        format!("Undone: {wanted} {names} back.")
+    } else {
+        format!("Undone: {done} of {wanted} {names} back.")
+    }
+}
+
+/// `diro rename --undo`: the newest rename that has not been undone, and
+/// nothing else, listed, asked, then undone on the journaled engine, so a
+/// second `--undo` pairs with this one and never repeats it.
+fn undo_newest_rename(
+    args: &RenameArgs,
+    out: &mut dyn Write,
+    session: &Session<'_>,
+    paths: Option<&Paths>,
+) -> Result<i32, CliError> {
+    let Some(paths) = paths else {
+        lines(
+            out,
+            &[
+                "Not undone: the state folder is not known.".to_owned(),
+                NOTHING_UNDONE.to_owned(),
+            ],
+        )?;
+        return Ok(1);
+    };
+    let journal = Journal::new(paths.state_dir.clone());
+    let records = diroxide_app::startup::pair_undo_records(journal.records());
+    let Some(record) = records.last() else {
+        line(out, NO_RENAME_TO_UNDO)?;
+        return Ok(1);
+    };
+    if record.kind != Some(JobKind::Rename) {
+        lines(
+            out,
+            &[
+                NOT_A_RENAME.to_owned(),
+                UNDO_IN_THE_APP.to_owned(),
+                NOTHING_UNDONE.to_owned(),
+            ],
+        )?;
+        return Ok(1);
+    }
+    let pairs = undo_pairs(record);
+    let heading = undo_heading(pairs.len());
+    let mut said = vec![heading.clone(), undo_origin_line(&record.origin)];
+    said.extend(pairs.iter().map(|(before, now)| undo_row(before, now)));
+    lines(out, &said)?;
+    if args.dry_run {
+        line(out, NOTHING_UNDONE)?;
+        return Ok(0);
+    }
+    if !args.yes && !session.confirm(&format!("{heading}? y or n"), out)? {
+        line(out, NOTHING_UNDONE)?;
+        return Ok(1);
+    }
+    let job = match journal.claim_next_id(diroxide_core::JobId::new(0)) {
+        Ok(job) => job,
+        Err(error) => {
+            lines(
+                out,
+                &[
+                    format!("Not undone: no journal id: {error}"),
+                    NOTHING_UNDONE.to_owned(),
+                ],
+            )?;
+            return Ok(1);
+        }
+    };
+    let engine = session.engine().with_journal(journal);
+    let plan = match engine.plan_undo(record, job) {
+        Ok(plan) => plan,
+        Err(error) => {
+            lines(
+                out,
+                &[format!("Not undone: {error}"), NOTHING_UNDONE.to_owned()],
+            )?;
+            return Ok(1);
+        }
+    };
+    let control = JobControl::new();
+    let relay = Relay::new();
+    let mut unanswered = Unanswered::default();
+    let report = session.drive(&relay, &mut unanswered, || {
+        engine.run(&plan, &control, relay.as_ref())
+    });
+    unanswered.write(out)?;
+    let done = report.done.len().min(pairs.len());
+    line(out, &undone_line(done, pairs.len()))?;
+    let not_undone: Vec<String> = report
+        .skipped
+        .iter()
+        .map(|(place, why)| format!("Not undone: {}, {why}", place_name(place)))
+        .collect();
+    lines(out, &not_undone)?;
+    lines(out, &failure_lines(&report))?;
+    Ok(report_code(&report))
 }
 
 /// "Renamed 50 files." (17 cells), "Renamed 1 file."
@@ -699,7 +1252,9 @@ fn in_folder(
         let test = filter.evaluator(session.clock);
         entries.retain(|entry| test.matches(entry, &Direct));
     }
-    sort_entries(&mut entries, &SortSpec::default());
+    if args.sort != Some(RenameSort::Given) {
+        sort_entries(&mut entries, &SortSpec::default());
+    }
     Ok(entries
         .into_iter()
         .filter_map(|entry| {
@@ -805,8 +1360,13 @@ fn read_pairs(
     Ok(pairs)
 }
 
-/// The recipe: the inline rules, a preset by name, or a recipe file.
-fn recipe_for(args: &RenameArgs, session: &Session<'_>) -> Result<Recipe, Stop> {
+/// The recipe: the inline rules, a preset by name from the config folder
+/// of `paths`, or a recipe file.
+fn recipe_for(
+    args: &RenameArgs,
+    session: &Session<'_>,
+    paths: Option<&Paths>,
+) -> Result<Recipe, Stop> {
     let stop = |sentence: String, code: i32| Stop(vec![sentence, NOTHING_RENAMED.to_owned()], code);
     if let Some(file) = &args.recipe {
         let place = Place::resolve(file, session.here).map_err(|e| stop(could_not(file, &e), 1))?;
@@ -819,7 +1379,7 @@ fn recipe_for(args: &RenameArgs, session: &Session<'_>) -> Result<Recipe, Stop> 
         return Recipe::from_toml(&text).map_err(|e| stop(e.to_string(), 2));
     }
     if let Some(name) = &args.preset {
-        let file = crate::open::paths(args.portable)
+        let file = paths
             .map(|paths| paths.config_file(PRESETS_FILE))
             .ok_or_else(|| stop("The config folder could not be found.".to_owned(), 1))?;
         let text = match std::fs::read_to_string(&file) {
