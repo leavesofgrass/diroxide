@@ -38,7 +38,7 @@ What does not protect you, said plainly:
 
 - An approved task that trashes by a filter, or an update that replaces older files, acts on whatever matches at each run. Nobody reads a listing before a run that a scheduler starts. What bounds it is the approval of the task as written, and the trash. Only a mirror has an approved listing.
 - There is no limit today on how many items a task may trash when nobody is there. Whether there should be one, and how many, is an open question.
-- A place with no trash refuses an unattended run, in words. It does not delete for good.
+- A place with no trash refuses an unattended run, in words. It does not delete for good. A trash task in such a place is refused when you run it too, and from a shell a synchronize that would delete for good is refused. In the app, a synchronize you run yourself in such a place lists its "Delete for good there" rows in the listing, as [Synchronize](synchronize.md#the-plan) says, and a Yes to the question then deletes those for good. Read those rows.
 - The compare a synchronize task makes looks at hidden files and every folder below, by size and time, whatever the panels showed when you saved it.
 - A task saved from a batch rename renames every file in that folder that its rules match, not only the files you marked when you saved it. Names you edited by hand in the preview are not kept either.
 
@@ -78,7 +78,7 @@ Enter on a task opens a list titled with the task's name and "actions":
 - Dry run: changes nothing.
 - Edit: opens the task form.
 - Edit file: opens the task file in your editor and says "Editing" and the task's name. When it cannot, it says where the file is.
-- Save as script: [Scripts](scripts.md) says what it writes.
+- Save as script: [Save as script](scripts.md) says what it writes.
 - Runs: the list of runs, newest first.
 - Schedule line: a line to register yourself. Nothing is registered.
 - Remove: sends the task's file to the trash through the ordinary plan and question, so Undo brings it back. The task's record of runs stays.
@@ -92,7 +92,7 @@ The form is a list of rows. Each row says its field and then its value: "Kind: s
 - Enter on a row changes it. Kind, Mode and Places open a list of words. The others ask for text.
 - Escape on a list of words or on a text field keeps the row as it was. Escape on the form saves nothing: "No task was saved."
 - "Save task" writes the file and runs nothing. A task is checked first, and a problem is said instead of saved.
-- The Name row of an edit cannot change: "an edit never renames a task". To rename a task, save it under a new name and remove the old one.
+- The Name row of an edit cannot change: "an edit never renames a task". To rename a task, make a new task under the new name and remove the old one.
 - A rename's own rules are edited in its file. The Preset row says "none" and how many rules are in the file.
 - An edit writes only the values you changed, so your comments and blank lines stay. When the file changed on disk meanwhile, nothing is saved: "Task photos-to-nas changed on disk; nothing was saved."
 
@@ -123,6 +123,8 @@ The run is one job in the Jobs list, with one undo record. Cancel stops it, and 
 ## The approval
 
 A task that removes or replaces runs only after you said yes to its approval question once, with the listing in front of you. That means every synchronize task and every trash task. A rename task needs no approval.
+
+There is no way to approve a task without running it: a Yes to the approval question also runs the plan you read. Dry run never approves. To schedule a task, run it once by hand first, and read the listing.
 
 The yes covers the task as written. It is asked again when what the task does changes: its kind, folders, mode, filter, rules, or a saved preset it uses. A comment, a blank line or the About line changes nothing.
 
@@ -276,7 +278,7 @@ A key that does not belong to the kind is refused, not ignored, and every proble
 - [Watched folders](watched-folders.md)
 - [Synchronize](synchronize.md)
 - [Batch rename](rename.md)
-- [Scripts](scripts.md)
+- [Save as script](scripts.md)
 - [Search and the filter language](search.md)
 - [Volumes and the trash](volumes-trash.md)
 - [Operations and undo](operations.md)
