@@ -1083,7 +1083,7 @@ mod tests {
             hooks.set(vec![hook, elsewhere]);
             hooks.folder_changed(&downloads, &event);
             let heard = heard_within(&heard, 1);
-            assert_eq!(heard, [expected.clone()], "{event:?}");
+            assert_eq!(heard, std::slice::from_ref(&expected), "{event:?}");
             assert!(elsewhere_heard.lock().unwrap().is_empty());
         }
     }
