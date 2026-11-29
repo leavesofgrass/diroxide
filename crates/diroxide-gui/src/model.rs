@@ -499,7 +499,10 @@ pub fn blank_view(side: Side) -> PanelView {
 /// The width of one cell of the row font, in logical pixels: the
 /// terminal's cell, for the folder tree's column, whose width the
 /// `tree.width` setting gives in cells.
-pub const TREE_CELL_PX: f64 = crate::widgets::paint::TEXT_SIZE as f64 * 0.6;
+/// Six tenths of the row font's 16 pixels (`widgets::paint::TEXT_SIZE`,
+/// which is built with the window's feature only; a test holds the two
+/// together).
+pub const TREE_CELL_PX: f64 = 9.6;
 
 /// The panels' gap beside the folder tree's column, in logical pixels.
 pub const TREE_GAP_PX: f64 = 6.0;

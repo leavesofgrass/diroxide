@@ -94,6 +94,9 @@ fn the_column_fits_by_the_terminals_rule_one_pixel_either_side() {
     assert_eq!(tree_column_width(flip - 1.0, 30, false), None);
     // Single never has the column.
     assert_eq!(tree_column_width(flip * 4.0, 30, true), None);
+    // A cell is six tenths of the row font.
+    let font = f64::from(diroxide_gui::widgets::paint::TEXT_SIZE);
+    assert!((TREE_CELL_PX - font * 0.6).abs() < 1e-9);
 }
 
 #[test]
