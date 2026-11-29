@@ -634,6 +634,17 @@ impl App {
         self.top_rename().map(|(_, wants)| wants.batch().clone())
     }
 
+    /// For Save as task (lane KA, ruling R27); changes nothing: the open
+    /// batch's folder (its first entry's) and its rules, when its plan is
+    /// ready.
+    pub(super) fn open_rename_recipe(&self) -> Option<(Place, Recipe)> {
+        let (_, wants) = self.top_rename()?;
+        let batch = wants.batch();
+        batch.ready_plan()?;
+        let folder = batch.sources.first()?.place.parent()?;
+        Some((folder, batch.recipe.clone()))
+    }
+
     /// A command of the rules or preview list: Edit names in editor, Make
     /// names unique, Skip problems, Next and Previous problem, Say both
     /// names, Next pass, Rename presets.
