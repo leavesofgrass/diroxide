@@ -7,9 +7,9 @@
 #
 #   cargo build --manifest-path plugins/diro-mtp/Cargo.toml
 #
-# The orchestrator's skeleton (commit 3): it answers the handshake and
-# nothing else, and lists no place, command, tool or permission. Lane MT
-# (stage 5) builds the reading and writing halves.
+# The orchestrator's skeleton (commit 3), filled by lane MT (stage 5):
+# the `mtp` places, read and written, every call under a limit on its
+# stillness. Only `src/real.rs` reaches real hardware.
 [workspace]
 
 [package]
@@ -26,25 +26,32 @@ diroxide-core = { path = "../../crates/diroxide-core", version = "0.1.0-alpha.5"
 # The wire types, the session's lifecycle and the error kinds, shared with
 # the host so the two never drift (pure Rust).
 diroxide-plugins = { path = "../../crates/diroxide-plugins", version = "0.1.0-alpha.5" }
+# The free space of the spool's volume, through the local provider's own
+# `space` (the line that keeps 2 GiB free there). Already in the lock
+# through diroxide-plugins, so it adds no package (the lead's ruling for
+# lane MT).
+diroxide-vfs = { path = "../../crates/diroxide-vfs", version = "0.1.0-alpha.5" }
 # The envelopes' serialization, as the host's and the other plugins'.
 serde = "1.0.228"
 serde_json = "1.0.146"
+# `block_on`, which drives each of mtp-rs's async calls on the thread the
+# plugin gives that call (no async runtime). Already in the lock.
+futures = { version = "0.3", default-features = false, features = ["executor"] }
 # MTP over USB/PTP on Linux and macOS (nusb, pure Rust), and over Windows
 # Portable Devices on Windows (the `windows` crate, pinned by mtp-rs
 # itself). The crate moves fast (37 breaking releases of 60, R35), so the
 # version is pinned exactly; a bump is a lane's work, with the virtual
-# device tests adjusted. Declared by the skeleton and not used yet: lane
-# MT calls it. The API is async and needs no runtime of its own.
+# device tests adjusted. The API is async and needs no runtime of its
+# own. Only `src/real.rs` reaches real hardware through it.
 mtp-rs = { version = "=0.38.1", default-features = false }
 
 [dev-dependencies]
 # The crate's filesystem-backed virtual device (`open_virtual`), which
 # never enumerates USB: the tests' only phone. It is outside the crate's
-# version promise, so it is treated as test fixtures. Its `notify` watcher
-# comes in with it, for tests only.
+# version promise, so it is treated as test fixtures, all in one helper
+# (`tests/it/phones.rs`). Its `notify` watcher comes in with it, for
+# tests only.
 mtp-rs = { version = "=0.38.1", default-features = false, features = ["virtual-device"] }
-# `block_on`, to drive the async calls in a test without a runtime.
-futures = { version = "0.3", default-features = false, features = ["executor"] }
 tempfile = "3.27.0"
 
 [[bin]]
