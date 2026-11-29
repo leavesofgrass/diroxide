@@ -846,6 +846,15 @@ impl Host {
             .push(event);
     }
 
+    /// Says one of the host's own lines about a plugin, such as the folder
+    /// hook's rest, as a [`HostEvent::Said`] the app says.
+    pub fn say(&self, plugin: &str, message: Message) {
+        self.event(HostEvent::Said {
+            plugin: plugin.to_owned(),
+            message,
+        });
+    }
+
     /// The events since the last look, for the app to say and show.
     pub fn take_events(&self) -> Vec<HostEvent> {
         std::mem::take(&mut *self.events.lock().unwrap_or_else(PoisonError::into_inner))
