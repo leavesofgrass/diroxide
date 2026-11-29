@@ -223,6 +223,49 @@ pack = [
   { asset = "universal-apple-darwin/diro-crypt", as = "" },
 ]
 
+# The phone plugin (alpha 6; spike S3): phones and cameras over MTP
+# through mtp-rs, built by the release workflow from its own workspace in
+# plugins/diro-mtp, as the encryption plugin is, and left out of the list
+# without its assets. It needs no tool.
+[[component]]
+id = "diro-mtp"
+title = "Phone plugin"
+kind = "plugin"
+version = "0.1.0-alpha.5"
+license = "Apache-2.0 OR MIT"
+credit = "The diroxide project"
+features = ["phones"]
+protocol = 1
+min_diro = "0.1.0-alpha.5"
+action = "unpack"
+
+[[component.file]]
+name = "diro-mtp-0.1.0-alpha.5-x86_64-pc-windows-msvc.zip"
+target = "x86_64-pc-windows-msvc"
+exec = "diro-mtp.exe"
+pack = [
+  { from = "plugins/diro-mtp/plugin.toml", as = "" },
+  { asset = "x86_64-pc-windows-msvc/diro-mtp.exe", as = "" },
+]
+
+[[component.file]]
+name = "diro-mtp-0.1.0-alpha.5-x86_64-unknown-linux-gnu.zip"
+target = "x86_64-unknown-linux-gnu"
+exec = "diro-mtp"
+pack = [
+  { from = "plugins/diro-mtp/plugin.toml", as = "" },
+  { asset = "x86_64-unknown-linux-gnu/diro-mtp", as = "" },
+]
+
+[[component.file]]
+name = "diro-mtp-0.1.0-alpha.5-universal-apple-darwin.zip"
+target = "universal-apple-darwin"
+exec = "diro-mtp"
+pack = [
+  { from = "plugins/diro-mtp/plugin.toml", as = "" },
+  { asset = "universal-apple-darwin/diro-mtp", as = "" },
+]
+
 # The helper programs (alpha 4; R28 1.4; the owner's answers 116 and 117).
 # Each file is the publisher's own, at the publisher's own address, and
 # this project hosts no copy (the owner's private mirror keeps old pins).
