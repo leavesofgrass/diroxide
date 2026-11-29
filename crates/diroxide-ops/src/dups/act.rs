@@ -601,7 +601,7 @@ mod tests {
         let engine = engine(&fake);
         let (result, mut selection) = found(&fake);
         let choice = &mut selection.choices[0];
-        choice.mark.extend(choice.keep.drain(..));
+        choice.mark.append(&mut choice.keep);
         let refused = with_env(&fake, |env| {
             delete_plan(
                 &engine,

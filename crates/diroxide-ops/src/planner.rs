@@ -2128,7 +2128,7 @@ mod tests {
         let under_a_file = [(p("/flat/b.jpg"), p("/flat/a.jpg/x"))];
         assert_eq!(
             engine.plan_copies(&copy, &under_a_file, &control, &quiet),
-            Err(OpsError::Vfs(VfsError::NotAFolder.into()))
+            Err(OpsError::Vfs(VfsError::NotAFolder))
         );
         let into_itself = [(p("/flat"), p("/flat/deeper/still"))];
         assert_eq!(
