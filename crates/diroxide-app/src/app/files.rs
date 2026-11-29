@@ -58,6 +58,10 @@ fn start_line(plan: &Plan) -> String {
         JobKind::SetTimes => "Change times",
         JobKind::Restore => "Restore",
         JobKind::Purge => "Delete for good",
+        // Alpha 6's three editors' jobs (lanes XA, GA and FA).
+        JobKind::EditExtended => "Attribute edit",
+        JobKind::EditTags => "Tag write",
+        JobKind::Deduplicate => "Duplicates job",
         _ => "Job",
     };
     let items = count(plan.entries(), "item", "items");
@@ -1525,6 +1529,46 @@ pub(crate) fn undo_words(kind: Option<&JobKind>, done: u64) -> String {
         _ => format!("{} back", count(done, "item is", "items are")),
     };
     format!("Undid {noun}: {how}")
+}
+
+#[cfg(test)]
+mod start_line_tests {
+    use diroxide_core::{ConflictPolicy, JobId, Place};
+    use diroxide_ops::Step;
+
+    use super::*;
+
+    fn plan(kind: JobKind, steps: usize) -> Plan {
+        let path = if cfg!(windows) {
+            "D:\\set\\a"
+        } else {
+            "/set/a"
+        };
+        let place = Place::parse(path).unwrap();
+        let steps = (0..steps)
+            .map(|_| Step::Copy {
+                from: place.clone(),
+                to: place.clone(),
+            })
+            .collect();
+        Plan::new(JobId::new(1), kind, steps, ConflictPolicy::Skip)
+    }
+
+    /// The three editors' jobs name their kind, meaning first, as a
+    /// rename of one file does ("Rename started: 1 item").
+    #[test]
+    fn the_editors_jobs_name_their_kind_in_the_start_line() {
+        use JobKind::{Deduplicate, EditExtended, EditTags, Rename};
+        for (kind, steps, line, cells) in [
+            (EditExtended, 1, "Attribute edit started: 1 item", 30),
+            (EditTags, 2, "Tag write started: 2 items", 26),
+            (Deduplicate, 3, "Duplicates job started: 3 items", 31),
+            (Rename, 1, "Rename started: 1 item", 22),
+        ] {
+            assert_eq!(start_line(&plan(kind, steps)), line);
+            assert_eq!(line.chars().count(), cells, "{line}");
+        }
+    }
 }
 
 #[cfg(test)]

@@ -204,7 +204,7 @@ fn edit_value_shows_the_present_value_and_is_one_job_with_one_undo() {
         said,
         [
             "Changing user.note on f1.txt",
-            "Job started: 1 item",
+            "Attribute edit started: 1 item",
             "Changed user.note on f1.txt.",
         ]
     );
