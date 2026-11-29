@@ -430,6 +430,67 @@ fn the_title_line_names_the_trees_folder_while_it_has_the_focus() {
     assert_eq!(app.title_line(), panel_title);
 }
 
+/// A frontend focuses a tree row by its id: the focus goes into the
+/// tree, the row is said once; an id not shown, a hidden tree or a dialog
+/// changes nothing. Leaving goes back to the panel with its line.
+#[test]
+fn a_frontend_focuses_a_tree_row_and_leaves_the_tree() {
+    let fake = folders();
+    let (mut app, mut runtime) = started(&fake);
+    let rows = |app: &App| app.tree_rows().map(|list| list.rows().to_vec());
+    // Hidden: nothing.
+    assert!(app.focus_tree_row("anything").is_empty());
+    assert!(app.leave_tree(true).is_empty());
+    run(&mut app, &mut runtime, ids::VIEW_TREE);
+    let shown = rows(&app).unwrap();
+    let row = shown
+        .iter()
+        .find(|row| row.label.starts_with("2026,"))
+        .expect("the 2026 row")
+        .clone();
+    // Not in the tree yet: leaving does nothing.
+    assert!(app.leave_tree(true).is_empty());
+    assert!(app.leave_tree(false).is_empty());
+    // An id not shown: nothing, the focus stays in the panel.
+    assert!(app.focus_tree_row("no such row").is_empty());
+    assert!(!app.in_tree());
+
+    let effects = app.focus_tree_row(&row.id);
+    let lines = said(runtime.run_until_idle(&mut app, effects));
+    assert_eq!(lines, ["2026, level 5, collapsed"]);
+    fits(&lines[0], 24);
+    assert!(app.in_tree());
+    assert_eq!(focused_row(&app), "2026, level 5, collapsed");
+
+    // A dialog open: neither changes anything.
+    run(&mut app, &mut runtime, ids::PALETTE);
+    assert!(!app.dialogs.is_empty());
+    assert!(app.focus_tree_row(&shown[0].id).is_empty());
+    assert!(app.leave_tree(true).is_empty());
+    assert!(app.leave_tree(false).is_empty());
+    assert!(app.in_tree());
+    while !app.dialogs.is_empty() {
+        let effects = app.dialog_escape();
+        runtime.run_until_idle(&mut app, effects);
+    }
+
+    // Leaving with words: the panel's line, as Escape says it.
+    let effects = app.leave_tree(true);
+    let lines = said(runtime.run_until_idle(&mut app, effects));
+    assert!(!app.in_tree());
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with("Left panel: work, "), "{lines:?}");
+
+    // Leaving in silence: the focus back in the panel, nothing said.
+    let effects = app.focus_tree_row(&row.id);
+    runtime.run_until_idle(&mut app, effects);
+    assert!(app.in_tree());
+    let effects = app.leave_tree(false);
+    let lines = said(runtime.run_until_idle(&mut app, effects));
+    assert!(!app.in_tree());
+    assert!(lines.is_empty(), "{lines:?}");
+}
+
 /// `tree.show` on: the shared start turns the tree on, quietly, and its
 /// first reads are taken, so the rows are there before any key.
 #[test]

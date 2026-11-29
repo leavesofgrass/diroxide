@@ -437,6 +437,42 @@ impl App {
         self.tree.tree(self.active).map(FolderTree::list)
     }
 
+    /// A frontend's screen reader asks to focus or click a tree row: the
+    /// focus goes into the tree, onto the row with this id, and the row is
+    /// said once, as a move by key says it. An id not shown, a hidden
+    /// tree or an open dialog changes nothing.
+    pub fn focus_tree_row(&mut self, id: &str) -> Vec<Effect> {
+        if !self.tree.shown || !self.dialogs.is_empty() {
+            return Vec::new();
+        }
+        let side = self.active;
+        if !self.tree.tree_mut(side).focus_row(id) {
+            return Vec::new();
+        }
+        self.tree.focused = true;
+        let words = self.tree_focused_words();
+        vec![
+            Effect::Redraw(Redraw::All),
+            Effect::Announce(Message::status(words)),
+        ]
+    }
+
+    /// A frontend takes the focus out of the tree: back to the panel. With
+    /// `say`, the panel's line, as Escape's last step says it; without, in
+    /// silence, for a panel action that speaks for itself right after (a
+    /// screen reader's click on a panel row). Nothing while the tree does
+    /// not have the focus or a dialog is open.
+    pub fn leave_tree(&mut self, say: bool) -> Vec<Effect> {
+        if !self.in_tree() || !self.dialogs.is_empty() {
+            return Vec::new();
+        }
+        if say {
+            return self.tree_leave_to(self.active);
+        }
+        self.tree.focused = false;
+        vec![Effect::Redraw(Redraw::All)]
+    }
+
     /// A row's level and state, for indentation and for a frontend that
     /// gives them through the platform (the window's tree roles).
     pub fn tree_row_facts(&self, id: &str) -> Option<TreeRowFacts> {
