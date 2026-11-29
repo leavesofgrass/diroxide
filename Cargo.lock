@@ -1779,6 +1779,7 @@ dependencies = [
  "copypasta",
  "diroxide-app",
  "diroxide-core",
+ "diroxide-ops",
  "diroxide-preview",
  "diroxide-theme",
  "diroxide-vfs",

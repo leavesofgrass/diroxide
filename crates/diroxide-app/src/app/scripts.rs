@@ -1,5 +1,6 @@
 //! Save as script in the app (alpha 6, lane KA): from the Tasks list's
-//! focused task or the open synchronize plan, the form list ("A diro
+//! focused task, the open synchronize plan or the open batch rename's
+//! plan, the form list ("A diro
 //! command line", "A shell script, for sh and bash", "A PowerShell
 //! script"), the setting's form first, then a file name that says the
 //! folder, then "Script saved: photos.sh, 14 steps" and the folder, over
@@ -65,6 +66,8 @@ impl App {
             ScriptFrom::Task(row.name)
         } else if let Some(plan) = self.open_sync_plan() {
             ScriptFrom::Sync(Box::new(plan.clone()))
+        } else if let Some(plan) = self.open_rename_plan() {
+            ScriptFrom::Rename(Box::new(plan))
         } else {
             return vec![self.say(Message::info(words::OPEN_A_SCRIPT_PLAN))];
         };

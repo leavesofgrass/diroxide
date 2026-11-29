@@ -370,6 +370,9 @@ pub enum LabelChange {
         /// Its value, one line.
         value: Option<String>,
     },
+    /// Set each place's labels to exactly these (alpha 6, lane GA: Edit
+    /// labels as text), as one change with one undo.
+    Exact(Vec<(Place, Vec<String>)>),
 }
 
 /// How to put a label change back: each item's labels, note and fields
@@ -400,6 +403,7 @@ impl LabelUndo {
             }
             LabelChange::Note(_) => format!("Undid note on {what}"),
             LabelChange::Field { name, .. } => format!("Undid field {name} on {what}"),
+            LabelChange::Exact(_) => format!("Undid labels as text on {what}"),
         }
     }
 }
@@ -486,6 +490,10 @@ impl Applied {
             LabelChange::Remove(name) => {
                 format!("Label {} removed from {changed}{rest}", in_sentence(name))
             }
+            LabelChange::Exact(_) if self.changed == 0 => {
+                format!("Labels already so on {everything}")
+            }
+            LabelChange::Exact(_) => format!("Labels changed on {changed}"),
         }
     }
 }
@@ -822,6 +830,7 @@ impl LabelStore {
             LabelChange::Note(_) | LabelChange::Field { .. } => {
                 return self.apply_owned(change, places, one);
             }
+            LabelChange::Exact(sets) => return self.apply_exact(sets, one),
         };
         let has = |store: &Self, place: &Place, name: &str| {
             store
@@ -880,6 +889,59 @@ impl LabelStore {
         }
         let changed = before.len();
         let one = one.map(str::to_owned);
+        let undo = (changed > 0).then(|| LabelUndo {
+            done: done.clone(),
+            before,
+            kept: Vec::new(),
+            one: one.clone(),
+        });
+        Applied {
+            done,
+            changed,
+            unchanged,
+            one,
+            undo,
+        }
+    }
+
+    /// Sets each place's labels to exactly the set given, as one change
+    /// with one undo step (alpha 6, lane GA: Edit labels as text). A label
+    /// not in the list yet is added first; a name no label may have is
+    /// left out. A place already so is unchanged. Labels compare without
+    /// regard to case.
+    fn apply_exact(&mut self, sets: &[(Place, Vec<String>)], one: Option<&str>) -> Applied {
+        let mut before = Vec::new();
+        let mut unchanged = 0;
+        for (place, wanted) in sets {
+            let mut after = Vec::new();
+            for name in wanted {
+                let known = self.label(name).map(|l| l.name.clone());
+                let name = match known {
+                    Some(name) => name,
+                    None => match self.add_label(name) {
+                        Ok(label) => label.name.clone(),
+                        Err(_) => continue,
+                    },
+                };
+                if !after.iter().any(|l: &String| l.eq_ignore_ascii_case(&name)) {
+                    after.push(name);
+                }
+            }
+            let now: Vec<String> = self.labels_of(place).to_vec();
+            let same = now.len() == after.len()
+                && now
+                    .iter()
+                    .all(|l| after.iter().any(|a| a.eq_ignore_ascii_case(l)));
+            if same {
+                unchanged += 1;
+                continue;
+            }
+            before.push((place.clone(), now));
+            self.put(place, after);
+        }
+        let changed = before.len();
+        let one = one.map(str::to_owned);
+        let done = LabelChange::Exact(sets.to_vec());
         let undo = (changed > 0).then(|| LabelUndo {
             done: done.clone(),
             before,

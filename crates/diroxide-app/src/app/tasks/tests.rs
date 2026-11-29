@@ -160,9 +160,14 @@ impl Bench {
     /// Notes an unattended refusal in a task's ledger, in the ledger's
     /// own stored form, as a scheduled `diro task run` would.
     fn refused_unattended(&self, name: &str, said: &str) {
+        self.ended_unattended(name, 1_795_860_000, "refused", said);
+    }
+
+    /// Notes an unattended run's end of this outcome word at `at`.
+    fn ended_unattended(&self, name: &str, at: i64, outcome: &str, said: &str) {
         let file = self.record(name).ledger().file;
         fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(&file, format!("1\t1795860000\trefused\t0\t0\t1\t{said}\n")).unwrap();
+        fs::write(&file, format!("1\t{at}\t{outcome}\t0\t0\t1\t{said}\n")).unwrap();
     }
 }
 
@@ -208,6 +213,16 @@ fn every_line_of_the_app_fits_the_display_with_its_meaning_first() {
     cells(words::NOTHING_SCHEDULED, "Nothing is scheduled", 33);
     cells(&words::run_question(title), "Run task Photos to nas?", 23);
     cells(&words::removes(3), "Removes 3 items", 15);
+    cells(
+        words::FILTER_NAMES_A_LABEL,
+        "Refused: the filter names a label",
+        33,
+    );
+    cells(
+        words::RENAME_NEEDS_DETAILS,
+        "Refused: this rename needs file details",
+        39,
+    );
     cells(
         &words::count_line(3, Some(title)),
         "Tasks: 3 saved, newest Photos to nas",
@@ -351,7 +366,7 @@ fn the_tasks_list_names_each_task_first_and_a_refusal_first_of_all() {
     bench.app.close_all();
     let record = bench.record("photos-to-nas");
     bench.refused_unattended("photos-to-nas", "Refused: 3 new removals; approve again");
-    assert!(record.ledger().unsaid_refusal().unwrap().is_some());
+    assert!(record.ledger().unsaid_not_run().unwrap().is_some());
     let said = bench.run(ids::TASKS_LIST);
     assert!(said[0].starts_with("Tasks: 2 saved"), "{said:?}");
     cells(
@@ -359,7 +374,7 @@ fn the_tasks_list_names_each_task_first_and_a_refusal_first_of_all() {
         "Photos to nas refused: 3 new removals",
         52,
     );
-    assert_eq!(record.ledger().unsaid_refusal().unwrap(), None, "marked");
+    assert_eq!(record.ledger().unsaid_not_run().unwrap(), None, "marked");
 }
 
 #[test]
@@ -398,6 +413,38 @@ fn the_start_says_an_unattended_refusal_once() {
     assert_eq!(many.len(), 4, "{many:?}");
     assert_eq!(many[0], "A1 refused: 1 new removal; approve again");
     assert_eq!(many[3], "2 more in Tasks");
+
+    // A scheduled run that stopped for a question did not run: said once,
+    // and its row says so.
+    bench.ended_unattended(
+        "photos-to-nas",
+        1_795_860_100,
+        "stopped",
+        "Stopped: Photos to nas needs an answer",
+    );
+    bench.app.tasks_start();
+    let stopped = said(
+        bench
+            .runtime
+            .run_until_idle(&mut bench.app, vec![Effect::AppRequests]),
+    );
+    assert_eq!(stopped, ["Photos to nas stopped: needs an answer"]);
+    cells(&stopped[0], "Photos to nas stopped: needs an answer", 38);
+    bench.app.tasks_start();
+    let again = said(
+        bench
+            .runtime
+            .run_until_idle(&mut bench.app, vec![Effect::AppRequests]),
+    );
+    assert!(again.is_empty(), "said once: {again:?}");
+    bench.run(ids::TASKS_LIST);
+    assert!(
+        bench
+            .labels()
+            .contains(&"Photos to nas stopped: needs an answer".to_owned()),
+        "{:?}",
+        bench.labels()
+    );
 }
 
 #[test]
@@ -484,7 +531,35 @@ fn dry_run_and_run_show_the_same_listing_and_run_the_plan_shown() {
     bench.run(ids::TASKS_LIST);
     bench.enter("photos-to-nas");
     let said = bench.enter("run");
-    assert_eq!(said, ["Task Photos to nas: nothing to do"]);
+    assert_eq!(
+        said,
+        [
+            "Planning task Photos to nas",
+            "Task Photos to nas: nothing to do"
+        ]
+    );
+}
+
+#[test]
+fn the_planning_is_a_job_on_the_jobs_line_until_its_plan_comes_back() {
+    let fake = folders();
+    let mut bench = started(&fake);
+    bench.write_task("photos-to-nas", &mirror_task("photos-to-nas"));
+    bench.run(ids::TASKS_LIST);
+    bench.enter("photos-to-nas");
+    match bench.app.dialogs.last_mut() {
+        Some((_, Dialog::Choose { list, .. })) => assert!(list.focus_id("dry-run")),
+        _ => panic!("no actions"),
+    }
+    let effects = bench.app.dispatch(&Command::new(ids::ACCEPT));
+    assert_eq!(bench.app.jobs.len(), 1, "planning shows as a job");
+    cells(
+        &words::planning("Photos to nas"),
+        "Planning task Photos to nas",
+        27,
+    );
+    bench.runtime.run_until_idle(&mut bench.app, effects);
+    assert!(bench.app.jobs.is_empty(), "the plan came back");
 }
 
 #[test]
@@ -636,4 +711,97 @@ fn the_task_form_makes_a_task_and_edits_one_keeping_its_comments() {
         "{said:?}"
     );
     assert!(!diroxide_config::task_files::task_path(&bench.paths, "tidy").exists());
+}
+
+#[test]
+fn a_trash_task_whose_filter_names_a_label_is_refused_before_any_listing() {
+    let fake = folders();
+    let mut bench = started(&fake);
+    bench.write_task(
+        "tidy",
+        &format!(
+            "name = \"tidy\"\nkind = \"trash\"\nhere = {}\nfilter = \"not label keep\"\n\n[trigger]\nkind = \"manual\"\n",
+            lit("/photos")
+        ),
+    );
+    for action in ["dry-run", "run"] {
+        bench.run(ids::TASKS_LIST);
+        bench.enter("tidy");
+        let said = bench.enter(action);
+        assert_eq!(
+            said,
+            [
+                words::planning("Tidy").as_str(),
+                words::FILTER_NAMES_A_LABEL
+            ],
+            "{action}"
+        );
+        assert!(
+            bench.app.dialogs.is_empty(),
+            "nothing listed, nothing asked"
+        );
+    }
+    assert!(bench.fake.exists(&local("/photos/a.jpg")));
+    assert!(!bench.fake.in_trash(&local("/photos/a.jpg")));
+}
+
+#[test]
+fn a_rename_task_that_reads_file_details_is_refused_before_any_rename() {
+    let fake = folders();
+    let mut bench = started(&fake);
+    bench.write_task(
+        "dated",
+        &format!(
+            "name = \"dated\"\nkind = \"rename\"\nhere = {}\n\n[trigger]\nkind = \"manual\"\n\n[[rename.pass]]\n[[rename.pass.rule]]\nkind = \"template\"\ntext = \"{{meta:exif.date}} {{stem}}\"\n",
+            lit("/photos")
+        ),
+    );
+    for action in ["dry-run", "run"] {
+        bench.run(ids::TASKS_LIST);
+        bench.enter("dated");
+        let said = bench.enter(action);
+        assert_eq!(
+            said,
+            [
+                words::planning("Dated").as_str(),
+                words::RENAME_NEEDS_DETAILS
+            ],
+            "{action}"
+        );
+        assert!(
+            bench.app.dialogs.is_empty(),
+            "nothing listed, nothing asked"
+        );
+    }
+    assert!(bench.fake.exists(&local("/photos/a.jpg")));
+}
+
+#[test]
+fn save_as_script_works_from_a_batch_rename_plan() {
+    let fake = folders();
+    let mut bench = started(&fake);
+    bench.run(ids::BATCH_RENAME);
+    bench.enter("add");
+    bench.enter("replace");
+    // The batch opens on the focused file, a.jpg.
+    bench.type_in("a");
+    bench.type_in("b");
+    assert!(bench.app.open_rename_plan().is_some(), "the plan is ready");
+    bench.run(ids::SCRIPT_SAVE);
+    assert_eq!(bench.top(), Some("ScriptForms"));
+    bench.enter("diro");
+    let said = bench.type_in("rename.txt");
+    assert!(
+        said[0].starts_with("Script saved: rename.txt, "),
+        "{said:?}"
+    );
+    let text = bench.fake.contents(&local("/photos/rename.txt")).unwrap();
+    assert!(
+        String::from_utf8_lossy(&text).contains("diro rename"),
+        "the script names the rename"
+    );
+    assert!(
+        bench.fake.exists(&local("/photos/a.jpg")),
+        "a script renames nothing"
+    );
 }

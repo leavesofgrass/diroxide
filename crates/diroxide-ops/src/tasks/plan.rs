@@ -41,6 +41,59 @@ use crate::sync::{
 pub trait TaskFilter: Send + Sync {
     /// Whether the entry passes.
     fn passes(&self, entry: &Entry) -> bool;
+
+    /// Whether this filter reads the owner's labels for the entries it
+    /// is given. A task's entries come from the provider and carry no
+    /// labels, so a filter that tests a label is refused unless the
+    /// caller's filter says yes here. The default says no.
+    fn knows_labels(&self) -> bool {
+        false
+    }
+
+    /// The filter as this caller read it (with the owner's own groups),
+    /// so the label check reads the same filter the entries are tested
+    /// by. The default gives none, and the task's text is read plainly.
+    fn parsed(&self) -> Option<&Filter> {
+        None
+    }
+}
+
+/// Whether a filter tests a label anywhere: `label NAME` or `labeled`.
+fn names_a_label(expr: &diroxide_core::filter::Expr) -> bool {
+    use diroxide_core::filter::{Expr, Field, Flag, Test};
+    match expr {
+        Expr::Test { test, .. } => {
+            test.field() == Some(Field::Label) || matches!(test, Test::Flag(Flag::Labeled))
+        }
+        Expr::Not(inner) => names_a_label(inner),
+        Expr::And(parts) | Expr::Or(parts) => parts.iter().any(names_a_label),
+        // A shape this check does not know is taken to name one.
+        _ => true,
+    }
+}
+
+/// The refusal for a rename or trash task whose filter tests a label
+/// that the caller's filter cannot see: a task's entries carry no
+/// labels, so `not label keep` would take every file. A text no reader
+/// can parse is left to the listing's own refusal when no caller filter
+/// is given, and taken to name a label when one is.
+fn label_refusal(task: &CheckedTask, inputs: &TaskInputs<'_>) -> Option<OpsError> {
+    let text = task.filter.as_ref()?;
+    if !matches!(task.action, TaskAction::Rename { .. } | TaskAction::Trash) {
+        return None;
+    }
+    let caller = inputs.filter;
+    if caller.is_some_and(|filter| filter.knows_labels()) {
+        return None;
+    }
+    let names = match caller.and_then(|filter| filter.parsed()) {
+        Some(filter) => names_a_label(filter.expr()),
+        None => match Filter::parse(text) {
+            Ok(filter) => names_a_label(filter.expr()),
+            Err(_) => caller.is_some(),
+        },
+    };
+    names.then(|| OpsError::Refused(words::FILTER_NAMES_A_LABEL.to_owned()))
 }
 
 /// What planning and running a task read besides the task: the engine,
@@ -245,6 +298,10 @@ pub fn plan_task(
     if let Some(there) = &places.there {
         check_place(task, "there", there, inputs.around)?;
     }
+    // Before anything is listed: a label the entries cannot carry.
+    if let Some(refused) = label_refusal(task, inputs) {
+        return Err(refused);
+    }
     let origin = JobOrigin::Task(task.name.clone());
     let key = task.approval_key(inputs.preset);
     let mut plan = TaskPlan {
@@ -337,6 +394,11 @@ pub fn plan_task(
             }
             if whole.passes.is_empty() {
                 whole.passes.push(Pass::default());
+            }
+            // A `{meta:FIELD}` needs the file's details: never a name from
+            // a value that is not there, refused before anything is listed.
+            if inputs.lookup.is_none() && !whole.meta_field_keys().is_empty() {
+                return Err(OpsError::Refused(words::RENAME_NEEDS_DETAILS.to_owned()));
             }
             let sources: Vec<RenameSource> = matching_files(task, &places.here, inputs)?
                 .into_iter()
