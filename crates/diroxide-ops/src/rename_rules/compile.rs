@@ -190,6 +190,30 @@ enum Piece {
     Value(Placeholder, String),
 }
 
+impl Recipe {
+    /// The details fields the recipe's templates name through
+    /// `{meta:FIELD}`, each once, in the order first named: what the
+    /// caller reads before planning, slow ones included. A template that
+    /// does not compile names none.
+    pub fn meta_field_keys(&self) -> Vec<String> {
+        let mut keys: Vec<String> = Vec::new();
+        for rule in self.passes.iter().flat_map(|pass| &pass.rules) {
+            let text = match rule {
+                Rule::Insert { text, .. } | Rule::Template { text, .. } => text,
+                _ => continue,
+            };
+            for piece in read_template(text).unwrap_or_default() {
+                if let Piece::Value(Placeholder::Meta(key), _) = piece
+                    && !keys.contains(&key)
+                {
+                    keys.push(key);
+                }
+            }
+        }
+        keys
+    }
+}
+
 /// Reads a template into pieces, refusing unknown placeholders and
 /// unclosed braces.
 fn read_template(source: &str) -> Result<Vec<Piece>, RuleError> {
@@ -560,6 +584,8 @@ fn tidy_text(target: &str, tidy: &Tidy) -> String {
             .chars()
             .filter(|c| !text::in_class(*c, *class))
             .collect(),
+        Tidy::PlainLetters => text::plain_letters(target),
+        Tidy::UnicodeForm { form } => text::unicode_form(target, *form),
     }
 }
 
@@ -646,6 +672,26 @@ mod tests {
         );
         assert!(read_template("{meta:exif.date}").is_ok());
         assert!(read_template("{meta:}").is_err());
+    }
+
+    #[test]
+    fn a_recipe_names_the_meta_fields_it_reads() {
+        let recipe = Recipe::of(vec![
+            Rule::template("{meta:image.taken_second} {stem}"),
+            Rule::Insert {
+                text: "{meta:audio.artist} - ".into(),
+                at: super::super::rule::Position::from_start(0),
+                part: Part::Stem,
+            },
+            Rule::template("{meta:image.taken_second}"),
+            Rule::template("{meta:broken"),
+            Rule::replace("{meta:not.a.template}", "x"),
+        ]);
+        assert_eq!(
+            recipe.meta_field_keys(),
+            ["image.taken_second", "audio.artist"]
+        );
+        assert!(Recipe::default().meta_field_keys().is_empty());
     }
 
     #[test]

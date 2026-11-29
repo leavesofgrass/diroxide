@@ -132,6 +132,107 @@ fn insert_remove_tidy_and_case_edit_their_part() {
 }
 
 #[test]
+fn plain_letters_and_the_unicode_form_preview_like_any_rule() {
+    let plain = Recipe::of(vec![Rule::Tidy {
+        tidy: Tidy::PlainLetters,
+        part: Part::Stem,
+    }]);
+    let plan = plan(&["Café Müller.mp3", "plain.txt"], &plain);
+    assert_eq!(new_names(&plan), ["Cafe Muller.mp3", "plain.txt"]);
+    assert_eq!(
+        plan.rows()[0].line(),
+        "Café Müller.mp3 becomes Cafe Muller.mp3"
+    );
+    assert_eq!(plan.rows()[1].line(), "Same name: plain.txt");
+    assert_eq!(plan.count_line(), "1 of 2 files will change. No problems.");
+
+    // A name that changes only in form is a Care row, said first.
+    let composed = Recipe::of(vec![Rule::Tidy {
+        tidy: Tidy::UnicodeForm {
+            form: UnicodeForm::Composed,
+        },
+        part: Part::Name,
+    }]);
+    let plan = self::plan(&["cafe\u{301}.txt", "ascii.txt"], &composed);
+    assert_eq!(plan.rows()[0].new, "caf\u{e9}.txt");
+    let line = plan.rows()[0].line();
+    assert_eq!(
+        line,
+        "Care, form only, to NFC: cafe\u{301}.txt becomes caf\u{e9}.txt"
+    );
+    assert!(line.starts_with("Care, form only, to NFC: "));
+    assert_eq!(cells("Care, form only, to NFC: "), 25);
+    assert_eq!(plan.needs_care(), 1);
+    assert!(plan.rows()[0].state.renames());
+    assert_eq!(plan.count_line(), "1 needs care. 1 of 2 will change.");
+    assert_eq!(cells(&plan.count_line()), 33);
+    assert_eq!(plan.problems_first()[0].index, 0);
+    assert_eq!(plan.question(), "Rename 1 file in a, 1 needs care?");
+    assert_eq!(plan.rows()[1].line(), "Same name: ascii.txt");
+
+    let decomposed = Recipe::of(vec![Rule::Tidy {
+        tidy: Tidy::UnicodeForm {
+            form: UnicodeForm::Decomposed,
+        },
+        part: Part::Stem,
+    }]);
+    let plan = self::plan(&["caf\u{e9}.txt"], &decomposed);
+    assert_eq!(plan.rows()[0].new, "cafe\u{301}.txt");
+    assert!(
+        plan.rows()[0]
+            .line()
+            .starts_with("Care, form only, to NFD: ")
+    );
+
+    // The labels and summaries, with their cells.
+    assert_eq!(PLAIN_LETTERS_LABEL, "Plain letters for accented ones");
+    assert_eq!(cells(PLAIN_LETTERS_LABEL), 31);
+    assert_eq!(
+        UnicodeForm::Composed.label(),
+        "Unicode form: composed (NFC)"
+    );
+    assert_eq!(cells(&UnicodeForm::Composed.label()), 28);
+    assert_eq!(
+        UnicodeForm::Decomposed.label(),
+        "Unicode form: decomposed (NFD)"
+    );
+    assert_eq!(cells(&UnicodeForm::Decomposed.label()), 30);
+    let summary = Rule::Tidy {
+        tidy: Tidy::PlainLetters,
+        part: Part::Stem,
+    }
+    .describe();
+    assert_eq!(summary, "Plain letters for accented ones, in the name");
+    let summary = Rule::Tidy {
+        tidy: Tidy::UnicodeForm {
+            form: UnicodeForm::Composed,
+        },
+        part: Part::Name,
+    }
+    .describe();
+    assert_eq!(summary, "Unicode form: composed (NFC), in the whole name");
+
+    // Both travel in a preset as TOML.
+    let both = Recipe::of(vec![
+        Rule::Tidy {
+            tidy: Tidy::PlainLetters,
+            part: Part::Stem,
+        },
+        Rule::Tidy {
+            tidy: Tidy::UnicodeForm {
+                form: UnicodeForm::Decomposed,
+            },
+            part: Part::Name,
+        },
+    ]);
+    let text = both.to_toml().unwrap();
+    assert!(text.contains("tidy = \"plain-letters\""), "{text}");
+    assert!(text.contains("tidy = \"unicode-form\""), "{text}");
+    assert!(text.contains("form = \"decomposed\""), "{text}");
+    assert_eq!(Recipe::from_toml(&text).unwrap(), both);
+}
+
+#[test]
 fn templates_count_date_and_size_and_keep_compound_extensions() {
     let recipe =
         Recipe::of(vec![Rule::template("{modified}-{counter}-{old-stem}")]).counting(Counter {
