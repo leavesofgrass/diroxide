@@ -245,11 +245,11 @@ pub mod words {
 
     /// A task's filter tests a label, which a task's listing cannot see
     /// (33 cells).
-    pub const FILTER_NAMES_A_LABEL: &str = "Refused: the filter names a label";
+    pub const FILTER_NAMES_A_LABEL: &str = diroxide_ops::tasks::words::FILTER_NAMES_A_LABEL;
 
     /// A rename's rules read file details, which a task cannot read yet
     /// (39 cells).
-    pub const RENAME_NEEDS_DETAILS: &str = "Refused: this rename needs file details";
+    pub const RENAME_NEEDS_DETAILS: &str = diroxide_ops::tasks::words::RENAME_NEEDS_DETAILS;
 
     /// A task's planning the owner cancelled (39 cells).
     pub const PLANNING_CANCELLED: &str = "Planning cancelled; nothing was changed";
