@@ -1154,6 +1154,8 @@ pub struct App {
     /// A typed action's command is running: Enter and View run their
     /// built-in ones inside it, never the typed action again.
     running_typed: bool,
+    /// Duplicates' and the lists' own state for the session (lane FA).
+    dups: crate::dups_ui::DupsState,
     /// The owner's `tools.toml`, for a tool action's program (lane TA).
     tool_overrides: diroxide_config::ToolsConfig,
     /// The installed helper components' programs (K's request 3).
@@ -1509,6 +1511,7 @@ impl App {
             photos: photos_ui::PhotoState::default(),
             type_slots: startup.type_slots,
             running_typed: false,
+            dups: crate::dups_ui::DupsState::default(),
             tool_overrides: startup.tools,
             helper_programs: startup.helper_programs,
             crypt: crate::crypt::CryptState::default(),

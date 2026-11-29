@@ -564,6 +564,8 @@ pub struct Runtime {
     /// The metadata commands' jobs running, each with its cancel token
     /// (alpha 4, lane MA).
     meta_runs: Arc<Mutex<HashMap<JobId, CancelToken>>>,
+    /// Duplicate searches waiting for the owner's answer to a large read.
+    dup_answers: Arc<Mutex<HashMap<JobId, Sender<bool>>>>,
     /// The details list's field read running: a newer one or the list
     /// closing stops it.
     details_run: Option<CancelToken>,
@@ -701,6 +703,7 @@ impl Runtime {
             components: components::ComponentRuntime::default(),
             picture_runs: Arc::default(),
             meta_runs: Arc::default(),
+            dup_answers: Arc::default(),
             details_run: None,
             components_source: String::new(),
             registry,
