@@ -147,7 +147,7 @@ impl App {
             file_name
         }
         .to_owned();
-        let effects = self.close_all();
+        let effects = self.close_top();
         self.request(crate::request::Request::Tasks(Box::new(TasksAsk::Script {
             from,
             form,

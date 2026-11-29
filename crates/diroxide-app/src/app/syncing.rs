@@ -44,7 +44,7 @@ use super::organize::Wants;
 use super::{App, Purpose};
 use crate::commands::ids;
 use crate::dialog::{Dialog, with_default_no};
-use crate::jobs::{FinishedJob, SIGHTED_INTERVAL_MS};
+use crate::jobs::{FinishedJob, JobFacts, SIGHTED_INTERVAL_MS};
 use crate::panel::place_leaf;
 use crate::request::Request;
 use crate::sync_ui::{CompareOptions, HeldComparison, SyncAsk, SyncNote};
@@ -84,6 +84,46 @@ pub(super) struct ResultView {
     /// A folder compared changed since (the folder watcher said so):
     /// Synchronize now refuses until Compare again (lane AS).
     stale: bool,
+}
+
+/// Said when a panel shows a plugin's list: 36 cells (lane SF).
+pub(super) const LIST_REFUSED: &str = "Cannot compare: a panel shows a list";
+
+/// "No writing into an archive: backup.zip" (38 cells for that name).
+fn archive_refused(place: &Place) -> String {
+    format!("No writing into an archive: {}", place_leaf(place))
+}
+
+/// Which sides a mode writes: here (left) and there (right), as the
+/// engine's modes say.
+fn sync_writes(mode: SyncMode) -> (bool, bool) {
+    match mode {
+        SyncMode::UpdateThere | SyncMode::MirrorThere => (false, true),
+        SyncMode::UpdateHere | SyncMode::MirrorHere => (true, false),
+        _ => (true, true),
+    }
+}
+
+/// The refusal of a mode that writes into a side inside an archive.
+fn sync_archive_refusal(view: &ResultView, mode: SyncMode) -> Option<String> {
+    let result = &view.held.0;
+    let (here, there) = sync_writes(mode);
+    if here && result.left_facts.archive {
+        return Some(archive_refused(&view.setup.here));
+    }
+    if there && result.right_facts.archive {
+        return Some(archive_refused(&view.setup.there));
+    }
+    None
+}
+
+/// The refusal of turning a row to write into a side inside an archive.
+fn sync_row_archive_refusal(view: &PlanView, to: Side) -> Option<String> {
+    let (facts, place) = match to {
+        Side::Left => (&view.plan.left_facts, &view.plan.left),
+        Side::Right => (&view.plan.right_facts, &view.plan.right),
+    };
+    facts.archive.then(|| archive_refused(place))
 }
 
 /// Said when a compared folder changes, and when Synchronize now is
@@ -193,6 +233,10 @@ const SAME: &str = "a:same";
 const ONLY: &str = "a:only";
 const AS_LIST: &str = "a:list";
 const AGAIN: &str = "a:again";
+/// The plan view's Save as task row (lane SF, ruling 12).
+const SAVE_TASK: &str = "a:task";
+/// The plan view's Save as script row (lane SF, ruling 12).
+const SAVE_SCRIPT: &str = "a:script";
 const RUN: &str = "a:run";
 const MODE: &str = "a:mode";
 const NO_MODE: &str = "m:none";
@@ -438,6 +482,10 @@ fn plan_list(view: &PlanView) -> ListModel {
         rows.push(ListRow::new(SAME, label));
     }
     rows.push(ListRow::new(AGAIN, "Compare again"));
+    // Lane KA's two commands, reachable from the plan itself: the menus
+    // and the palette are closed over a dialog (lane SF, ruling 12).
+    rows.push(ListRow::new(SAVE_TASK, "Save as task"));
+    rows.push(ListRow::new(SAVE_SCRIPT, "Save as script"));
     for (i, note) in plan.notes().into_iter().enumerate() {
         rows.push(ListRow::new(format!("n{i}"), note));
     }
@@ -499,6 +547,19 @@ fn interval_ms(app: &App) -> u64 {
     }
 }
 
+/// Puts `list` in place of `open`, the focus on the same row, or near
+/// where it was.
+fn sync_keep_focus(open: &mut ListModel, list: ListModel) {
+    let focus = open.focused().map(|row| row.id.clone());
+    let position = open.focus_index();
+    *open = list;
+    let kept = focus.is_some_and(|id| open.focus_id(&id));
+    if !kept && let Some(position) = position {
+        let last = open.len().saturating_sub(1);
+        open.move_focus(diroxide_core::Move::To(position.min(last)));
+    }
+}
+
 /// A row id's number: "p12" is 12.
 fn row_index(id: &str, prefix: char) -> Option<usize> {
     id.strip_prefix(prefix)?.parse().ok()
@@ -526,6 +587,13 @@ impl App {
                 "Cannot compare: both panels show {}",
                 place_leaf(&here)
             ));
+        }
+        // A plugin's list over a panel is rows that are not its folder
+        // (lane SF, ruling 7): refused before the compare.
+        if self.panel(side).plugin_list().is_some()
+            || self.panel(side.other()).plugin_list().is_some()
+        {
+            return Err(LIST_REFUSED.to_owned());
         }
         // Hidden items start as this panel shows them, as duplicates do
         // (question 136); the row still switches them (lane AS).
@@ -573,14 +641,7 @@ impl App {
     /// the same row, or near where it was.
     fn replace_sync_top(&mut self, list: ListModel, wants: SyncWants) {
         if let Some((_, Dialog::Choose { list: open, .. })) = self.dialogs.last_mut() {
-            let focus = open.focused().map(|row| row.id.clone());
-            let position = open.focus_index();
-            *open = list;
-            let kept = focus.is_some_and(|id| open.focus_id(&id));
-            if !kept && let Some(position) = position {
-                let last = open.len().saturating_sub(1);
-                open.move_focus(diroxide_core::Move::To(position.min(last)));
-            }
+            sync_keep_focus(open, list);
         }
         if let Some(open) = self.opens.last_mut() {
             open.purpose = Purpose::Organize(Box::new(Wants::Sync(wants)));
@@ -638,7 +699,11 @@ impl App {
             place_leaf(&setup.here),
             place_leaf(&setup.there)
         );
-        self.jobs.begin(job, JobKind::Compare, line.clone(), now);
+        // Its facts name both folders, so the Jobs list's row says what it
+        // is on after its line becomes the progress (lane SF, commit 61).
+        let facts = JobFacts::of(std::slice::from_ref(&setup.here), Some(&setup.there));
+        self.jobs
+            .submit(job, JobKind::Compare, line.clone(), facts, true, now);
         let every_ms = interval_ms(self);
         self.request(Request::Sync(Box::new(SyncAsk::Compare {
             job,
@@ -698,6 +763,10 @@ impl App {
                     effects.push(self.say(Message::status("Move to a row of the plan first.")));
                     return effects;
                 };
+                if let Some(line) = sync_row_archive_refusal(&view, to) {
+                    effects.push(self.say(Message::info(line)));
+                    return effects;
+                }
                 effects.extend(self.change_row(*view, index, |plan| plan.set_direction(index, to)));
             }
             (Some(_), _) => {
@@ -930,6 +999,13 @@ impl App {
 
     /// Enter on a mode: its plan, in place of the modes.
     fn mode_chosen(&mut self, view: ResultView, row: &str) -> Vec<Effect> {
+        // A mode that would write into an archive is refused before any
+        // plan opens; the modes stay (lane SF, ruling 6).
+        if let Some(mode) = mode_of(row)
+            && let Some(line) = sync_archive_refusal(&view, mode)
+        {
+            return vec![self.say(Message::info(line))];
+        }
         let mut effects = self.close_top();
         let Some(mode) = mode_of(row) else {
             // Compare only: back to the result.
@@ -952,6 +1028,23 @@ impl App {
         match row {
             RUN => return self.ask_hooks(view),
             AGAIN => return self.compare_again(view.result.setup),
+            // Saving runs nothing and leaves the plan open under lane
+            // KA's prompts (lane SF, rulings 12 and 14).
+            SAVE_TASK => {
+                return self
+                    .tasks_dispatch(&Command::new(ids::TASKS_SAVE))
+                    .unwrap_or_default();
+            }
+            SAVE_SCRIPT => {
+                if view.result.stale {
+                    return vec![
+                        self.say(Message::warning(format!("{STALE}. Compare again first."))),
+                    ];
+                }
+                return self
+                    .scripts_dispatch(&Command::new(ids::SCRIPT_SAVE))
+                    .unwrap_or_default();
+            }
             MODE => {
                 let mut effects = self.close_top();
                 effects.extend(self.open_modes(view.result));
@@ -994,6 +1087,15 @@ impl App {
     /// again with the row's new line said.
     fn row_action_chosen(&mut self, view: PlanView, index: usize, row: &str) -> Vec<Effect> {
         let mut effects = self.close_top();
+        let toward = match row {
+            TOWARD_THERE => Some(Side::Right),
+            TOWARD_HERE => Some(Side::Left),
+            _ => None,
+        };
+        if let Some(line) = toward.and_then(|to| sync_row_archive_refusal(&view, to)) {
+            effects.push(self.say(Message::info(line)));
+            return effects;
+        }
         let change: fn(&mut SyncPlan, usize) -> Result<String, diroxide_ops::OpsError> = match row {
             TOGGLE => |plan, index| plan.toggle(index),
             TOWARD_THERE => |plan, index| plan.set_direction(index, Side::Right),
@@ -1025,13 +1127,21 @@ impl App {
         if !changed {
             return Vec::new();
         }
-        let list = match self.top_sync() {
-            Some(SyncWants::Result(view)) => Some((result_list(&view), SyncWants::Result(view))),
-            Some(SyncWants::Plan(view)) => Some((plan_list(&view), SyncWants::Plan(view))),
-            _ => None,
-        };
-        if let Some((list, wants)) = list {
-            self.replace_sync_top(list, wants);
+        // Every open result and plan list shows it, not only the top one,
+        // so a plan under lane KA's name field has its row when Escape
+        // brings it back (lane SF), each by its place in the stack.
+        for at in 0..self.opens.len() {
+            let list = match &self.opens[at].purpose {
+                Purpose::Organize(wants) => match wants.as_ref() {
+                    Wants::Sync(SyncWants::Result(view)) => result_list(view),
+                    Wants::Sync(SyncWants::Plan(view)) => plan_list(view),
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            if let Some((_, Dialog::Choose { list: open, .. })) = self.dialogs.get_mut(at) {
+                sync_keep_focus(open, list);
+            }
         }
         vec![
             Effect::Redraw(Redraw::All),
@@ -1146,8 +1256,12 @@ impl App {
         let acting = view.plan.counts().acting();
         let line = format!("Synchronize started: {}", count(acting, "item", "items"));
         let now = self.now();
+        let facts = JobFacts::of(
+            std::slice::from_ref(&view.plan.left),
+            Some(&view.plan.right),
+        );
         self.jobs
-            .begin(job, JobKind::Synchronize, line.clone(), now);
+            .submit(job, JobKind::Synchronize, line.clone(), facts, true, now);
         self.request(Request::Sync(Box::new(SyncAsk::Run {
             job,
             plan: Box::new(view.plan),
@@ -1171,7 +1285,12 @@ impl App {
         match note {
             SyncNote::Progress { job, line } => {
                 if self.jobs.ids().contains(&job) {
-                    vec![self.say(Message::progress(line))]
+                    // The Jobs line says where the compare is, too.
+                    self.jobs.update(job, line.clone());
+                    vec![
+                        Effect::Redraw(Redraw::JobsLine),
+                        self.say(Message::progress(line)),
+                    ]
                 } else {
                     Vec::new()
                 }

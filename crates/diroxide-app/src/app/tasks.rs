@@ -513,7 +513,7 @@ impl App {
             task.here = None;
             task.there = None;
         }
-        let mut effects = self.close_all();
+        let mut effects = self.close_top();
         self.tasks_ask(TasksAsk::Save(Box::new(task)));
         effects.push(Effect::Redraw(Redraw::All));
         effects

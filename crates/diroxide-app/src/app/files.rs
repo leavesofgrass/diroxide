@@ -1191,8 +1191,28 @@ impl App {
             }
             // A batch: "Renamed 50 files." (17 cells), counted by the
             // names changed, not by the steps a swap takes (lane AS).
+            // A name the engine skipped is never counted as renamed: "2
+            // renamed, 1 not: " and its reason once (lane SF, granted).
             Then::Renamed(pairs) if clean && pairs.len() > 1 && done > 0 => {
-                format!("Renamed {}.", count(pairs.len() as u64, "file", "files"))
+                let skipped: Vec<&str> = report
+                    .skipped
+                    .iter()
+                    .filter_map(|(place, _)| place.name())
+                    .collect();
+                let not = pairs
+                    .iter()
+                    .filter(|(old, _)| skipped.contains(&old.as_str()))
+                    .count();
+                if not == 0 {
+                    format!("Renamed {}.", count(pairs.len() as u64, "file", "files"))
+                } else {
+                    let why = report
+                        .skipped
+                        .first()
+                        .map(|(_, why)| why.as_str())
+                        .unwrap_or_default();
+                    format!("{} renamed, {not} not: {why}", pairs.len() - not)
+                }
             }
             // Duplicates trashed: "Freed 4.0 KB: moved 2 items to the
             // trash. They can be restored." (lane AS).

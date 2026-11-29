@@ -41,17 +41,18 @@
 //!   The names read back are the rows' own names; a refused buffer is
 //!   said with its line, and kept for another try.
 
+use std::sync::Arc;
+
 use diroxide_config::{RenameEditorLines, RenamePreviewOrder};
 use diroxide_core::names::spell_out;
 use diroxide_core::{
-    Command, CommandId, Effect, Key, KeyCode, Layer, ListModel, ListRow, Message, Move, Place,
-    Side, UtcOffset,
+    Command, CommandId, Effect, JobId, JobKind, Key, KeyCode, Layer, ListModel, ListRow, Message,
+    Move, Place, Redraw, Side,
 };
 use diroxide_ops::rename_rules::{
-    CaseForm, CharacterClass, Choices, Counter, EditorFormat, End, FindMode, FolderFacts,
-    MAX_COUNTER_WIDTH, PLACEHOLDERS, Part, Pass, Position, Presets, Recipe, RecipeError,
-    RenameContext, RenamePlan, RenameRow, RenameSource, RowState, Rule, Tidy, editor_text,
-    plan_rename_with, read_editor_text,
+    CaseForm, CharacterClass, Choices, Counter, EditorFormat, End, FindMode, MAX_COUNTER_WIDTH,
+    PLACEHOLDERS, Part, Pass, Position, Presets, Recipe, RecipeError, RenamePlan, RenameRow,
+    RenameSource, RowState, Rule, Tidy, UnicodeForm, editor_text, read_editor_text,
 };
 
 use super::organize::Wants;
@@ -60,7 +61,9 @@ use crate::commands::ids;
 use crate::dialog::{Dialog, with_default_no};
 use crate::entry::{CompletionSource, EntryField};
 use crate::keymap::Lookup;
-use crate::rename_batch::{RenameAsk, RenameNote};
+use crate::rename_batch::{
+    FolderFactsList, RenameAsk, RenameNote, RenamePlanAsk, RenamePlanOutcome,
+};
 use crate::request::{Request, SpawnKind};
 
 /// The rules list's help.
@@ -75,6 +78,46 @@ pub(super) const READING: &str = "Reading the folder first";
 
 /// Said when Rename now is asked before the folders are read.
 const STILL_READING: &str = "Still reading the folder. Try again.";
+
+/// Said when Rename now is asked while details are read: 32 cells.
+const DETAILS_NOT_READ: &str = "Details not read yet. Try again.";
+
+/// Said when Rename now is asked while the plan is made: 36 cells.
+const STILL_PLANNING: &str = "Still planning the names. Try again.";
+
+/// The count line and Apply's answer after a cancelled details read: 38
+/// cells.
+pub(super) const READ_CANCELLED: &str = "Reading cancelled; nothing was renamed";
+
+/// The count line and Apply's answer after a failed details read, its
+/// cause said after it: 37 cells.
+pub(super) const DETAILS_FAILED: &str = "Details not read; nothing was renamed";
+
+/// Said when the rules changed after the Yes, before the folder was read
+/// again: 39 cells.
+pub(super) const RULES_CHANGED: &str = "Rules changed; nothing was renamed yet.";
+
+/// "Reading details: 40 of 120 files" (32 cells for these numbers).
+fn details_line(done: usize, total: usize) -> String {
+    format!("Reading details: {done} of {}", files(total))
+}
+
+/// "Planning names: 120 files" (25 cells).
+fn planning_line(n: usize) -> String {
+    format!("Planning names: {}", files(n))
+}
+
+/// The rules list's Save as task row (lane SF, ruling 12).
+const SAVE_TASK: &str = "save-task";
+
+/// The rules list's Save as script row (lane SF, ruling 12).
+const SAVE_SCRIPT: &str = "save-script";
+
+/// The one details field the placeholder list offers by name: 25 cells.
+const TAKEN_SECOND: &str = "{meta:image.taken_second}";
+
+/// What it gives: 23 cells.
+const TAKEN_SECOND_WORDS: &str = "the date and time taken";
 
 /// A rename command with no batch open.
 pub(super) const NO_BATCH: &str = "No batch rename is open.";
@@ -116,10 +159,43 @@ impl View {
     }
 }
 
+/// Where a batch's plan is (lane SF): every plan is made on a worker, so
+/// a batch is in one of these states, each with its own words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum PlanState {
+    /// The folders are being read, as the batch opens.
+    ReadingFolder,
+    /// The details the rules name are being read.
+    ReadingDetails {
+        /// Files read so far.
+        done: usize,
+        /// Files in all.
+        total: usize,
+    },
+    /// The plan is being made.
+    Planning,
+    /// The details read was cancelled: no plan at all.
+    Cancelled,
+    /// The details could not be read: the cause in words.
+    Failed(String),
+    /// The plan, or the rule that cannot run.
+    Ready(Arc<Result<RenamePlan, RecipeError>>),
+}
+
+/// What is said once when a plan arrives.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Announce {
+    /// The count line, after this lead when there is one.
+    Count(Option<String>),
+    /// One row's new words.
+    Row(usize),
+}
+
 /// One batch rename: what it renames, the rules, the owner's choices,
 /// the folders' facts once read, and the plan they make. It travels in
 /// its dialogs' purposes, so every open dialog of a batch holds it, and
-/// every change is stored back into each of them.
+/// every change is stored back into each of them; the sources, the facts
+/// and the plan are shared, so that costs little.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Batch {
     /// Its number: the job number it took when it opened, which names the
@@ -128,15 +204,21 @@ pub(super) struct Batch {
     /// The panel it started from.
     side: Side,
     /// The entries, in the panel's order.
-    sources: Vec<RenameSource>,
+    sources: Arc<Vec<RenameSource>>,
     /// Each folder's facts, once the runtime read them.
-    facts: Option<Vec<(Place, FolderFacts)>>,
+    facts: Option<Arc<FolderFactsList>>,
     /// The rules: the last pass is the one edited.
     recipe: Recipe,
     /// The owner's own names and skips.
     choices: Choices,
-    /// The plan from all of the above, or the rule that cannot run.
-    plan: Option<Result<RenamePlan, RecipeError>>,
+    /// Where the plan from all of the above is.
+    state: PlanState,
+    /// Raised at every change; an answer of another round is dropped.
+    round: u64,
+    /// The job of a details read still running.
+    details_job: Option<JobId>,
+    /// What is said when the plan arrives.
+    announce: Announce,
     /// The preview's view.
     view: View,
     /// The saved rule sets.
@@ -150,7 +232,40 @@ pub(super) struct Batch {
 impl Batch {
     /// The plan, when it can run.
     fn ready_plan(&self) -> Option<&RenamePlan> {
-        self.plan.as_ref()?.as_ref().ok()
+        match &self.state {
+            PlanState::Ready(plan) => plan.as_ref().as_ref().ok(),
+            _ => None,
+        }
+    }
+
+    /// What stands in place of a ready plan, said by a command that needs
+    /// one, and by every handler of a preview row while no plan is there;
+    /// `None` when the plan is ready.
+    fn not_ready_line(&self) -> Option<String> {
+        match &self.state {
+            PlanState::ReadingFolder => Some(STILL_READING.to_owned()),
+            PlanState::ReadingDetails { .. } => Some(DETAILS_NOT_READ.to_owned()),
+            PlanState::Planning => Some(STILL_PLANNING.to_owned()),
+            PlanState::Cancelled => Some(READ_CANCELLED.to_owned()),
+            PlanState::Failed(_) => Some(DETAILS_FAILED.to_owned()),
+            PlanState::Ready(plan) => match plan.as_ref() {
+                Err(error) => Some(format!("Cannot rename: {}", error.line())),
+                Ok(_) => None,
+            },
+        }
+    }
+
+    /// Whether the plan ended with none: a cancelled or failed read.
+    fn ended_without_plan(&self) -> bool {
+        matches!(self.state, PlanState::Cancelled | PlanState::Failed(_))
+    }
+
+    /// How many files a details read reads.
+    fn files_to_read(&self) -> usize {
+        self.sources
+            .iter()
+            .filter(|source| !source.gone && !source.is_folder())
+            .count()
     }
 
     /// The rules of the pass being edited.
@@ -172,29 +287,27 @@ impl Batch {
 
     /// The count line, or what stands in its place.
     fn count_line(&self) -> String {
-        match &self.plan {
-            None => READING.to_owned(),
-            Some(Err(error)) => error.line(),
-            Some(Ok(plan)) => plan.count_line(),
+        match &self.state {
+            PlanState::ReadingFolder => READING.to_owned(),
+            PlanState::ReadingDetails { done, total } => details_line(*done, *total),
+            PlanState::Planning => planning_line(self.sources.len()),
+            PlanState::Cancelled => READ_CANCELLED.to_owned(),
+            PlanState::Failed(_) => DETAILS_FAILED.to_owned(),
+            PlanState::Ready(plan) => match plan.as_ref() {
+                Err(error) => error.line(),
+                Ok(plan) => plan.count_line(),
+            },
         }
     }
 
-    /// The plan made again from the rules, the choices and the facts.
-    fn replan(&mut self, offset: UtcOffset, portable: bool) {
-        let Some(facts) = &self.facts else {
-            self.plan = None;
-            return;
-        };
-        let mut context = RenameContext::new().with_offset(offset).portable(portable);
-        for (folder, folder_facts) in facts {
-            context = context.with_folder(folder.clone(), folder_facts.clone());
+    /// A source's preview row while no plan is there, from the source
+    /// itself: "Waiting for details: scan.jpg".
+    fn waiting_row(&self, source: &RenameSource) -> String {
+        let name = spell_out(&source.entry.name).into_owned();
+        match self.state {
+            PlanState::ReadingDetails { .. } => format!("Waiting for details: {name}"),
+            _ => format!("Planning: {name}"),
         }
-        self.plan = Some(plan_rename_with(
-            &self.sources,
-            &self.recipe,
-            &context,
-            &self.choices,
-        ));
     }
 }
 
@@ -458,8 +571,18 @@ fn next_part(part: Part) -> Part {
     }
 }
 
+/// The part a tidying rule edits when chosen: the Unicode form is of the
+/// whole name, as the engine's rule wants (lane SF); the others keep the
+/// draft's part.
+fn tidy_part(tidy: &Tidy, draft: Part) -> Part {
+    match tidy {
+        Tidy::UnicodeForm { .. } => Part::Name,
+        _ => draft,
+    }
+}
+
 /// The tidying rules offered, with their row ids.
-fn tidies() -> [(&'static str, Tidy); 8] {
+fn tidies() -> [(&'static str, Tidy); 11] {
     [
         ("trim", Tidy::Trim),
         ("collapse", Tidy::CollapseSpaces),
@@ -497,6 +620,20 @@ fn tidies() -> [(&'static str, Tidy); 8] {
             "non-ascii",
             Tidy::Remove {
                 class: CharacterClass::NonAscii,
+            },
+        ),
+        // Lane RT's two rules, in the list at last (lane SF, ruling 11).
+        ("plain-letters", Tidy::PlainLetters),
+        (
+            "unicode-composed",
+            Tidy::UnicodeForm {
+                form: UnicodeForm::Composed,
+            },
+        ),
+        (
+            "unicode-decomposed",
+            Tidy::UnicodeForm {
+                form: UnicodeForm::Decomposed,
             },
         ),
     ]
@@ -585,11 +722,14 @@ impl App {
         let batch = Batch {
             id,
             side,
-            sources: sources.clone(),
+            sources: Arc::new(sources.clone()),
             facts: None,
             recipe: Recipe::of(Vec::new()),
             choices: Choices::new(),
-            plan: None,
+            state: PlanState::ReadingFolder,
+            round: 0,
+            details_job: None,
+            announce: Announce::Count(None),
             view: View::default(),
             presets: Presets::default(),
             buffer: None,
@@ -614,6 +754,81 @@ impl App {
         self.rename_prompt(side, first.clone(), rest.to_vec(), Vec::new())
     }
 
+    /// A new round for a changed batch (lane SF): the old plan dropped, a
+    /// details read still running cancelled, and the ask sent to a
+    /// worker; nothing is planned here. Before the folders are read no
+    /// ask goes: the folders' answer plans.
+    fn rename_replan(&mut self, batch: &mut Batch, announce: Announce) -> Vec<Effect> {
+        batch.round += 1;
+        batch.announce = announce;
+        let mut effects = self.rename_cancel_read(batch);
+        let Some(facts) = batch.facts.clone() else {
+            batch.state = PlanState::ReadingFolder;
+            return effects;
+        };
+        let job = if batch.recipe.meta_field_keys().is_empty() {
+            batch.state = PlanState::Planning;
+            None
+        } else {
+            let total = batch.files_to_read();
+            batch.state = PlanState::ReadingDetails { done: 0, total };
+            Some(self.rename_begin_read(total))
+        };
+        batch.details_job = job;
+        if job.is_some() {
+            effects.push(Effect::Redraw(Redraw::JobsLine));
+        }
+        let ask = self.rename_plan_ask(batch, Some(facts), job);
+        self.request(Request::RenameBatch(Box::new(RenameAsk::Plan(Box::new(
+            ask,
+        )))));
+        effects
+    }
+
+    /// A details read's job on the Jobs line, so Cancel reaches it; it
+    /// leaves the line, with no history, when its answer comes.
+    fn rename_begin_read(&mut self, total: usize) -> JobId {
+        let job = self.next_job_id();
+        let now = self.now();
+        self.jobs
+            .begin(job, JobKind::Rename, details_line(0, total), now);
+        job
+    }
+
+    /// What a worker plans from: the batch as it is now.
+    fn rename_plan_ask(
+        &self,
+        batch: &Batch,
+        facts: Option<Arc<FolderFactsList>>,
+        job: Option<JobId>,
+    ) -> RenamePlanAsk {
+        let reads = !batch.recipe.meta_field_keys().is_empty();
+        RenamePlanAsk {
+            batch: batch.id,
+            round: batch.round,
+            sources: Arc::clone(&batch.sources),
+            facts,
+            recipe: batch.recipe.clone(),
+            choices: batch.choices.clone(),
+            offset: self.clock.offset(),
+            portable: self.settings.portable_names,
+            tools: reads.then(|| self.tool_runner()),
+            job,
+        }
+    }
+
+    /// Cancels a batch's details read still running: off the Jobs line
+    /// at once, its control tripped.
+    fn rename_cancel_read(&mut self, batch: &mut Batch) -> Vec<Effect> {
+        match batch.details_job.take() {
+            Some(job) => {
+                self.jobs.finish(job);
+                vec![Effect::CancelJob(job), Effect::Redraw(Redraw::JobsLine)]
+            }
+            None => Vec::new(),
+        }
+    }
+
     /// The rename dialog nearest the top, with its place in the stack.
     fn top_rename(&self) -> Option<(usize, &RenameWants)> {
         self.opens
@@ -623,6 +838,21 @@ impl App {
             .find_map(|(at, open)| match &open.purpose {
                 Purpose::Organize(wants) => match wants.as_ref() {
                     Wants::Rename(wants) => Some((at, wants)),
+                    _ => None,
+                },
+                _ => None,
+            })
+    }
+
+    /// The latest state of the batch with this number, when a dialog of it
+    /// is open.
+    fn rename_batch_of(&self, id: u64) -> Option<Batch> {
+        self.opens
+            .iter()
+            .rev()
+            .find_map(|open| match &open.purpose {
+                Purpose::Organize(wants) => match wants.as_ref() {
+                    Wants::Rename(wants) if wants.batch().id == id => Some(wants.batch().clone()),
                     _ => None,
                 },
                 _ => None,
@@ -720,6 +950,10 @@ impl App {
         rows.push(ListRow::new("editor", "Edit names in editor"));
         rows.push(ListRow::new("pass", "Next pass: more rules after these"));
         rows.push(ListRow::new("presets", "Presets: load, save or delete"));
+        // Lane KA's two commands, reachable from the batch itself: the
+        // menus and the palette are closed over a dialog (lane SF).
+        rows.push(ListRow::new(SAVE_TASK, "Save as task"));
+        rows.push(ListRow::new(SAVE_SCRIPT, "Save as script"));
         let mut list =
             ListModel::new(format!("Batch rename, {}", files(batch.sources.len()))).with_rows(rows);
         list.set_help(RULES_HELP);
@@ -739,13 +973,21 @@ impl App {
 
     /// The preview's model for a batch: named by the count line.
     fn preview_list(&self, batch: &Batch) -> ListModel {
-        let rows = match batch.ready_plan() {
-            Some(plan) => self
+        let rows = match (batch.ready_plan(), &batch.state) {
+            (Some(plan), _) => self
                 .preview_rows(batch, plan)
                 .into_iter()
                 .map(|row| ListRow::new(row.index.to_string(), row_words(row, batch.view)))
                 .collect(),
-            None => Vec::new(),
+            // While a plan is out the rows come from the sources, never
+            // from an older plan, each by its source's position.
+            (None, PlanState::ReadingDetails { .. } | PlanState::Planning) => batch
+                .sources
+                .iter()
+                .enumerate()
+                .map(|(index, source)| ListRow::new(index.to_string(), batch.waiting_row(source)))
+                .collect(),
+            (None, _) => Vec::new(),
         };
         let mut list = ListModel::new(batch.count_line()).with_rows(rows);
         list.set_help(PREVIEW_HELP);
@@ -845,7 +1087,29 @@ impl App {
     /// the batch planned again and stored, the focus on a row, and one
     /// line said: `lead` (when given) and the count line.
     fn back_to_rules(&mut self, mut batch: Batch, focus: &str, lead: Option<&str>) -> Vec<Effect> {
-        batch.replan(self.clock.offset(), self.settings.portable_names);
+        let mut effects = self.rename_replan(&mut batch, Announce::Count(lead.map(str::to_owned)));
+        let (open, closed) = self.uncover(batch.id, false);
+        effects.extend(closed);
+        if !open {
+            effects.extend(self.show_rules(batch, Some(focus)));
+            return effects;
+        }
+        self.store_batch(&batch);
+        if let Some((_, Dialog::Choose { list, .. })) = self.dialogs.last_mut() {
+            list.focus_id(focus);
+        }
+        effects.push(Effect::Redraw(Redraw::All));
+        // The plan comes as a note and says the count line once; a
+        // details read says that it started.
+        if matches!(batch.state, PlanState::ReadingDetails { .. }) {
+            effects.push(self.say(Message::status(batch.count_line())));
+        }
+        effects
+    }
+
+    /// The rules list built again after a change that leaves the plan as
+    /// it is, `lead` and the count line said once.
+    fn rules_redrawn(&mut self, batch: Batch, focus: &str, lead: &str) -> Vec<Effect> {
         let (open, mut effects) = self.uncover(batch.id, false);
         if !open {
             effects.extend(self.show_rules(batch, Some(focus)));
@@ -855,11 +1119,8 @@ impl App {
         if let Some((_, Dialog::Choose { list, .. })) = self.dialogs.last_mut() {
             list.focus_id(focus);
         }
-        let line = match lead {
-            Some(lead) => format!("{lead} {}", batch.count_line()),
-            None => batch.count_line(),
-        };
-        effects.push(Effect::Redraw(diroxide_core::Redraw::All));
+        let line = format!("{lead} {}", batch.count_line());
+        effects.push(Effect::Redraw(Redraw::All));
         effects.push(self.say(Message::status(line)));
         effects
     }
@@ -867,14 +1128,17 @@ impl App {
     /// Back to the preview after a change to its rows: the dialogs above
     /// it closed (or it opened over the rules), stored, the focus on a
     /// source's row, and one line said.
-    fn back_to_preview(
-        &mut self,
-        mut batch: Batch,
-        focus: Option<usize>,
-        line: String,
-    ) -> Vec<Effect> {
-        batch.replan(self.clock.offset(), self.settings.portable_names);
+    fn back_to_preview(&mut self, batch: Batch, focus: Option<usize>, line: String) -> Vec<Effect> {
+        // A change that sent a new ask says its line when the plan comes.
+        let ready = batch.ready_plan().is_some();
         let (open, mut effects) = self.uncover(batch.id, true);
+        if !open && !ready {
+            let (_, closed) = self.uncover(batch.id, false);
+            effects.extend(closed);
+            self.store_batch(&batch);
+            effects.extend(self.show_preview(batch, focus));
+            return effects;
+        }
         if !open {
             // Opened over the rules list, saying the one line in place of
             // its name: its name is the count line.
@@ -903,8 +1167,10 @@ impl App {
         {
             list.focus_id(&index.to_string());
         }
-        effects.push(Effect::Redraw(diroxide_core::Redraw::All));
-        effects.push(self.say(Message::status(line)));
+        effects.push(Effect::Redraw(Redraw::All));
+        if ready {
+            effects.push(self.say(Message::status(line)));
+        }
         effects
     }
 
@@ -914,18 +1180,20 @@ impl App {
     fn rules_row(&mut self, mut batch: Batch, row: &str) -> Vec<Effect> {
         match row {
             "count" => {
-                let mut effects = Vec::new();
-                if batch.plan.is_none() {
-                    effects.push(self.say(Message::status(STILL_READING)));
-                    return effects;
+                // After a cancelled or failed read, Enter asks again.
+                if batch.ended_without_plan() {
+                    return self.back_to_rules(batch, "count", None);
                 }
-                if let Some(Err(error)) = &batch.plan {
-                    effects.push(self.say(Message::error(error.line())));
-                    return effects;
+                if let PlanState::Ready(plan) = &batch.state
+                    && let Err(error) = plan.as_ref()
+                {
+                    return vec![self.say(Message::error(error.line()))];
+                }
+                if let Some(line) = batch.not_ready_line() {
+                    return vec![self.say(Message::status(line))];
                 }
                 let focus = self.first_shown(&batch);
-                effects.extend(self.show_preview(batch, focus));
-                effects
+                self.show_preview(batch, focus)
             }
             "apply" => self.apply(batch),
             "add" => self.show_kinds(batch),
@@ -948,13 +1216,15 @@ impl App {
             "view" => {
                 batch.view = batch.view.next();
                 let lead = format!("Preview shows: {}.", batch.view.words());
-                self.back_to_rules(batch, "view", Some(&lead))
+                self.rules_redrawn(batch, "view", &lead)
             }
             "unique" => self.make_unique(batch),
             "skip" => self.skip_problems(batch),
             "editor" => self.edit_in_editor(batch),
             "pass" => self.next_pass(batch),
             "presets" => self.show_presets(batch, None),
+            SAVE_TASK => self.rename_save_as_task(&batch),
+            SAVE_SCRIPT => self.rename_save_as_script(&batch),
             other => {
                 if let Some(index) = other
                     .strip_prefix("rule-")
@@ -978,6 +1248,31 @@ impl App {
                 Vec::new()
             }
         }
+    }
+
+    /// Save as task from the rules list: lane KA's own command over the
+    /// open batch, which stays open; refused while the plan is not ready,
+    /// and for rules that read file details, since every run of such a
+    /// task is refused (lane SF, rulings 12 and 15).
+    fn rename_save_as_task(&mut self, batch: &Batch) -> Vec<Effect> {
+        if let Some(line) = batch.not_ready_line() {
+            return vec![self.say(Message::status(line))];
+        }
+        if !batch.recipe.meta_field_keys().is_empty() {
+            return vec![self.say(Message::info(crate::tasks_ui::words::RENAME_NEEDS_DETAILS))];
+        }
+        self.tasks_dispatch(&Command::new(ids::TASKS_SAVE))
+            .unwrap_or_default()
+    }
+
+    /// Save as script from the rules list: lane KA's own command over
+    /// the open batch's plan, which stays open (lane SF, ruling 12).
+    fn rename_save_as_script(&mut self, batch: &Batch) -> Vec<Effect> {
+        if let Some(line) = batch.not_ready_line() {
+            return vec![self.say(Message::status(line))];
+        }
+        self.scripts_dispatch(&Command::new(ids::SCRIPT_SAVE))
+            .unwrap_or_default()
     }
 
     /// The first row the preview shows, as a source position.
@@ -1004,7 +1299,8 @@ impl App {
     /// Make names unique: every clash numbered, for review in the preview.
     fn make_unique(&mut self, mut batch: Batch) -> Vec<Effect> {
         let Some(plan) = batch.ready_plan().cloned() else {
-            return vec![self.say(Message::status(batch.count_line()))];
+            let line = batch.not_ready_line().unwrap_or_else(|| batch.count_line());
+            return vec![self.say(Message::status(line))];
         };
         let clashes = plan
             .rows()
@@ -1020,15 +1316,17 @@ impl App {
             .iter()
             .find(|row| row.state.is_conflict())
             .map(|row| row.index);
-        batch.replan(self.clock.offset(), self.settings.portable_names);
-        let line = format!("Numbered the clashes. {}", batch.count_line());
-        self.back_to_preview(batch, focus, line)
+        let lead = "Numbered the clashes.".to_owned();
+        let mut effects = self.rename_replan(&mut batch, Announce::Count(Some(lead)));
+        effects.extend(self.back_to_preview(batch, focus, String::new()));
+        effects
     }
 
     /// Skip problems: every problem row skipped; the others still rename.
     fn skip_problems(&mut self, mut batch: Batch) -> Vec<Effect> {
         let Some(plan) = batch.ready_plan() else {
-            return vec![self.say(Message::status(batch.count_line()))];
+            let line = batch.not_ready_line().unwrap_or_else(|| batch.count_line());
+            return vec![self.say(Message::status(line))];
         };
         let problems: Vec<usize> = plan
             .rows()
@@ -1054,13 +1352,12 @@ impl App {
     /// Rename now: refused in words with the focus on the first problem,
     /// or the question, which starts on No.
     fn apply(&mut self, batch: Batch) -> Vec<Effect> {
-        let plan = match &batch.plan {
-            None => return vec![self.say(Message::status(STILL_READING))],
-            Some(Err(error)) => {
-                let line = format!("Cannot rename: {}", error.line());
+        let plan = match (batch.ready_plan(), batch.not_ready_line()) {
+            (Some(plan), _) => plan.clone(),
+            (None, Some(line)) if matches!(batch.state, PlanState::Ready(_)) => {
                 return vec![self.say(Message::error(line))];
             }
-            Some(Ok(plan)) => plan.clone(),
+            (None, line) => return vec![self.say(Message::status(line.unwrap_or_default()))],
         };
         if plan.problems() > 0 {
             let line = plan.refusal_line().unwrap_or_default();
@@ -1090,35 +1387,73 @@ impl App {
     /// Yes: the folders read again before anything is touched.
     fn confirmed(&mut self, mut batch: Batch) -> Vec<Effect> {
         batch.rechecking = true;
+        let mut effects = self.rename_cancel_read(&mut batch);
+        let job = if batch.recipe.meta_field_keys().is_empty() {
+            None
+        } else {
+            effects.push(Effect::Redraw(Redraw::JobsLine));
+            Some(self.rename_begin_read(batch.files_to_read()))
+        };
+        batch.details_job = job;
         self.store_batch(&batch);
-        self.request(Request::RenameBatch(Box::new(RenameAsk::Recheck {
-            batch: batch.id,
-            sources: batch.sources.clone(),
-        })));
-        vec![self.say(Message::status("Checking the folder again."))]
+        // The sources, the folders and the details are all read again on
+        // the worker, and the plan made again there (safety rule 5).
+        let ask = self.rename_plan_ask(&batch, None, job);
+        self.request(Request::RenameBatch(Box::new(RenameAsk::Recheck(
+            Box::new(ask),
+        ))));
+        effects.push(self.say(Message::status("Checking the folder again.")));
+        effects
     }
 
-    /// The folders as they are now: the plan made again against them;
-    /// any change refused in words; else one rename job.
-    fn rechecked(
+    /// The Yes's read again answered: a late answer or a cancelled read
+    /// says so and renames nothing; else the fresh plan is checked
+    /// against the approved one, and one rename job starts.
+    fn rename_rechecked(
         &mut self,
         mut batch: Batch,
-        sources: Vec<RenameSource>,
-        facts: Vec<(Place, FolderFacts)>,
+        round: u64,
+        outcome: RenamePlanOutcome,
     ) -> Vec<Effect> {
         batch.rechecking = false;
+        batch.details_job = None;
+        if round != batch.round {
+            self.store_batch(&batch);
+            return vec![self.say(Message::info(RULES_CHANGED))];
+        }
+        let (sources, facts, fresh_plan) = match outcome {
+            RenamePlanOutcome::Ready {
+                sources,
+                facts,
+                plan,
+            } => (sources, facts, plan),
+            RenamePlanOutcome::Cancelled => {
+                self.store_batch(&batch);
+                return self.back_to_preview(batch, None, READ_CANCELLED.to_owned());
+            }
+            RenamePlanOutcome::Failed(cause) => {
+                self.store_batch(&batch);
+                return vec![
+                    self.say(Message::error(DETAILS_FAILED)),
+                    self.say(Message::info(cause)),
+                ];
+            }
+        };
         let before = batch.ready_plan().map(RenamePlan::pairs);
         let mut fresh = batch.clone();
         fresh.sources = sources;
         fresh.facts = Some(facts);
-        fresh.replan(self.clock.offset(), self.settings.portable_names);
-        let plan = match &fresh.plan {
-            Some(Ok(plan)) => plan.clone(),
-            Some(Err(error)) => {
-                let line = format!("Cannot rename: {}", error.line());
-                return vec![self.say(Message::error(line))];
-            }
-            None => return Vec::new(),
+        fresh.state = PlanState::Ready(fresh_plan);
+        let plan = match fresh.state {
+            PlanState::Ready(ref plan) => match plan.as_ref() {
+                Ok(plan) => plan.clone(),
+                Err(error) => {
+                    let line = format!("Cannot rename: {}", error.line());
+                    self.store_batch(&batch);
+                    return vec![self.say(Message::error(line))];
+                }
+            },
+            _ => return Vec::new(),
         };
         if plan.problems() > 0 {
             let first = plan.problems_first().first().map(|row| row.index);
@@ -1161,6 +1496,10 @@ impl App {
     /// Closes every dialog of a batch, from the top.
     fn close_batch(&mut self, id: u64) -> Vec<Effect> {
         let mut effects = Vec::new();
+        // A details read still running ends with its batch.
+        if let Some(mut batch) = self.rename_batch_of(id) {
+            effects.extend(self.rename_cancel_read(&mut batch));
+        }
         let lowest = self.opens.iter().position(|open| match &open.purpose {
             Purpose::Organize(wants) => match wants.as_ref() {
                 Wants::Rename(wants) => wants.batch().id == id,
@@ -1196,6 +1535,9 @@ impl App {
 
     /// Enter on a row of the preview: what can be done to it.
     fn show_row(&mut self, batch: Batch, index: usize) -> Vec<Effect> {
+        if let Some(line) = batch.not_ready_line() {
+            return vec![self.say(Message::status(line))];
+        }
         let Some(row) = batch.ready_plan().and_then(|plan| plan.row(index)) else {
             return Vec::new();
         };
@@ -1253,6 +1595,9 @@ impl App {
     /// The field a row's new name is typed in, the old extension's dot
     /// left before the cursor as in the one-entry prompt.
     fn edit_row(&mut self, batch: Batch, index: usize) -> Vec<Effect> {
+        if let Some(line) = batch.not_ready_line() {
+            return vec![self.say(Message::status(line))];
+        }
         let Some(row) = batch.ready_plan().and_then(|plan| plan.row(index)) else {
             return Vec::new();
         };
@@ -1284,38 +1629,34 @@ impl App {
         }
         batch.choices.skipped.remove(&index);
         batch.choices.edit(index, name);
-        batch.replan(self.clock.offset(), self.settings.portable_names);
-        let line = batch
-            .ready_plan()
-            .and_then(|plan| plan.row(index))
-            .map(RenameRow::line)
-            .unwrap_or_default();
-        self.back_to_preview(batch, Some(index), line)
+        let mut effects = self.rename_replan(&mut batch, Announce::Row(index));
+        effects.extend(self.back_to_preview(batch, Some(index), String::new()));
+        effects
     }
 
     /// Space, or Skip this row: skipped, or taken back; the row's new
-    /// words said once.
+    /// words said once, when the plan comes.
     fn toggle_row(&mut self, mut batch: Batch, index: usize) -> Vec<Effect> {
+        if let Some(line) = batch.not_ready_line() {
+            return vec![self.say(Message::status(line))];
+        }
         let edited = batch.choices.edited.contains_key(&index);
         if edited {
             batch.choices.reset(index);
         } else {
             batch.choices.toggle_skip(index);
         }
-        batch.replan(self.clock.offset(), self.settings.portable_names);
-        let line = batch
-            .ready_plan()
-            .and_then(|plan| plan.row(index))
-            .map(RenameRow::line)
-            .unwrap_or_default();
-        self.back_to_preview(batch, Some(index), line)
+        let mut effects = self.rename_replan(&mut batch, Announce::Row(index));
+        effects.extend(self.back_to_preview(batch, Some(index), String::new()));
+        effects
     }
 
     /// Next or Previous problem in the preview, opening it when the rules
     /// list is on top.
     fn step_problem(&mut self, batch: Batch, forward: bool) -> Vec<Effect> {
         let Some(plan) = batch.ready_plan().cloned() else {
-            return vec![self.say(Message::status(batch.count_line()))];
+            let line = batch.not_ready_line().unwrap_or_else(|| batch.count_line());
+            return vec![self.say(Message::status(line))];
         };
         let rows = self.preview_rows(&batch, &plan);
         let at = self
@@ -1344,6 +1685,9 @@ impl App {
 
     /// One row's old and new names in full, hidden characters spelled out.
     fn say_row_both(&mut self, batch: &Batch, index: usize) -> Vec<Effect> {
+        if let Some(line) = batch.not_ready_line() {
+            return vec![self.say(Message::status(line))];
+        }
         let Some(row) = batch.ready_plan().and_then(|plan| plan.row(index)) else {
             return Vec::new();
         };
@@ -1565,15 +1909,18 @@ impl App {
     /// The placeholders as a list in words; Enter puts one in the template.
     fn show_placeholders(&mut self, draft: Draft, text: String) -> Vec<Effect> {
         let mut rows = vec![ListRow::new("type", "Type the template")];
-        // Metadata placeholders were cut from this alpha and no values
-        // are fed, so they are not offered; one typed by hand still says
-        // its problem in words (lane AS).
-        rows.extend(
-            PLACEHOLDERS
-                .iter()
-                .filter(|(name, _)| !name.starts_with("{meta:"))
-                .map(|(name, words)| ListRow::new(*name, format!("{name}: {words}"))),
-        );
+        // The details are read before the plan now (lane SF, ruling 8):
+        // the engine's rows, and the one real field above the generic
+        // one, whose made-up key plans as each row's problem.
+        for (name, words) in PLACEHOLDERS {
+            if name.starts_with("{meta:") {
+                rows.push(ListRow::new(
+                    TAKEN_SECOND,
+                    format!("{TAKEN_SECOND}: {TAKEN_SECOND_WORDS}"),
+                ));
+            }
+            rows.push(ListRow::new(name, format!("{name}: {words}")));
+        }
         let title = if text.is_empty() {
             "Template, put in:".to_owned()
         } else {
@@ -2020,7 +2367,7 @@ impl App {
                 }) else {
                     return Vec::new();
                 };
-                let part = draft.rule.part();
+                let part = tidy_part(&tidy, draft.rule.part());
                 draft.rule = Rule::Tidy { tidy, part };
                 self.keep_rule(draft)
             }
@@ -2063,13 +2410,16 @@ impl App {
     /// rules list closing ends the batch and says nothing was renamed.
     pub(super) fn rename_escape(&mut self, wants: RenameWants) -> Vec<Effect> {
         match wants {
-            RenameWants::Rules(batch) => {
+            RenameWants::Rules(mut batch) => {
+                // A details read still running ends with its batch.
+                let mut effects = self.rename_cancel_read(&mut batch);
                 if let Some(buffer) = batch.buffer {
                     self.request(Request::RenameBatch(Box::new(RenameAsk::DropBuffer {
                         place: buffer,
                     })));
                 }
-                vec![self.say(Message::info("Nothing renamed."))]
+                effects.push(self.say(Message::info("Nothing renamed.")));
+                effects
             }
             RenameWants::Confirm(_) => vec![self.say(Message::info("Nothing renamed yet."))],
             RenameWants::EditorDone(_) => vec![self.say(Message::info(
@@ -2083,9 +2433,17 @@ impl App {
     /// What the runtime answered a [`crate::rename_batch::RenameAsk`]; a
     /// note for a batch whose dialogs are closed is dropped.
     pub(super) fn rename_note(&mut self, note: RenameNote) -> Vec<Effect> {
+        // A details read leaves the Jobs line first, on every path: before
+        // the batch is looked for and before the round is checked.
+        let mut effects = Vec::new();
+        if let RenameNote::Planned { job: Some(job), .. } = &note {
+            self.jobs.finish(*job);
+            effects.push(Effect::Redraw(Redraw::JobsLine));
+        }
         let id = match &note {
             RenameNote::Opened { batch, .. }
-            | RenameNote::Rechecked { batch, .. }
+            | RenameNote::Planned { batch, .. }
+            | RenameNote::DetailsRead { batch, .. }
             | RenameNote::BufferWritten { batch, .. }
             | RenameNote::BufferRead { batch, .. } => *batch,
             RenameNote::PresetsNotSaved(cause) => {
@@ -2093,20 +2451,41 @@ impl App {
                 return vec![self.say(Message::error(line))];
             }
         };
-        let Some(mut batch) = self
-            .opens
-            .iter()
-            .rev()
-            .find_map(|open| match &open.purpose {
-                Purpose::Organize(wants) => match wants.as_ref() {
-                    Wants::Rename(wants) if wants.batch().id == id => Some(wants.batch().clone()),
-                    _ => None,
-                },
-                _ => None,
-            })
-        else {
-            return Vec::new();
+        let Some(mut batch) = self.rename_batch_of(id) else {
+            return effects;
         };
+        if let RenameNote::Planned {
+            round,
+            job,
+            recheck,
+            outcome,
+            ..
+        } = note
+        {
+            if batch.details_job == job {
+                batch.details_job = None;
+            }
+            if recheck {
+                effects.extend(self.rename_rechecked(batch, round, outcome));
+            } else {
+                effects.extend(self.rename_planned(batch, round, outcome));
+            }
+            return effects;
+        }
+        if let RenameNote::DetailsRead {
+            round, done, total, ..
+        } = note
+        {
+            if round == batch.round && matches!(batch.state, PlanState::ReadingDetails { .. }) {
+                batch.state = PlanState::ReadingDetails { done, total };
+                if let Some(job) = batch.details_job {
+                    self.jobs.update(job, details_line(done, total));
+                }
+                self.store_batch(&batch);
+                effects.push(Effect::Redraw(Redraw::All));
+            }
+            return effects;
+        }
         match note {
             RenameNote::Opened {
                 facts,
@@ -2114,8 +2493,7 @@ impl App {
                 last,
                 ..
             } => {
-                batch.facts = Some(facts);
-                let mut effects = Vec::new();
+                batch.facts = Some(Arc::new(facts));
                 match presets {
                     Ok(presets) => batch.presets = presets,
                     Err(cause) => effects.push(self.say(Message::warning(cause))),
@@ -2124,19 +2502,13 @@ impl App {
                 let mut lead = None;
                 if untouched && let Some(last) = last.filter(|r| r.rule_count() > 0) {
                     batch.recipe = last;
-                    lead = Some("The last rules used:");
+                    lead = Some("The last rules used:".to_owned());
                 }
-                batch.replan(self.clock.offset(), self.settings.portable_names);
+                effects.extend(self.rename_replan(&mut batch, Announce::Count(lead)));
                 self.store_batch(&batch);
-                let line = match lead {
-                    Some(lead) => format!("{lead} {}", batch.count_line()),
-                    None => batch.count_line(),
-                };
-                effects.push(Effect::Redraw(diroxide_core::Redraw::All));
-                effects.push(self.say(Message::status(line)));
+                effects.push(Effect::Redraw(Redraw::All));
                 effects
             }
-            RenameNote::Rechecked { sources, facts, .. } => self.rechecked(batch, sources, facts),
             RenameNote::BufferWritten { result, .. } => match result {
                 Ok(place) => self.open_editor(batch, place),
                 Err(cause) => {
@@ -2145,8 +2517,53 @@ impl App {
                 }
             },
             RenameNote::BufferRead { result, .. } => self.buffer_read(batch, result),
-            RenameNote::PresetsNotSaved(_) => Vec::new(),
+            RenameNote::Planned { .. }
+            | RenameNote::DetailsRead { .. }
+            | RenameNote::PresetsNotSaved(_) => Vec::new(),
         }
+    }
+
+    /// A plan's answer: stored and said once when it is of the batch's
+    /// round; dropped, unsaid, when it is late (safety rule 2).
+    fn rename_planned(
+        &mut self,
+        mut batch: Batch,
+        round: u64,
+        outcome: RenamePlanOutcome,
+    ) -> Vec<Effect> {
+        if round != batch.round {
+            return Vec::new();
+        }
+        let mut lines = Vec::new();
+        match outcome {
+            RenamePlanOutcome::Ready { plan, .. } => {
+                batch.state = PlanState::Ready(plan);
+                let line = match &batch.announce {
+                    Announce::Count(Some(lead)) => format!("{lead} {}", batch.count_line()),
+                    Announce::Count(None) => batch.count_line(),
+                    Announce::Row(index) => batch
+                        .ready_plan()
+                        .and_then(|plan| plan.row(*index))
+                        .map_or_else(|| batch.count_line(), RenameRow::line),
+                };
+                lines.push(Message::status(line));
+            }
+            RenamePlanOutcome::Cancelled => {
+                batch.state = PlanState::Cancelled;
+                lines.push(Message::status(READ_CANCELLED));
+            }
+            RenamePlanOutcome::Failed(cause) => {
+                batch.state = PlanState::Failed(cause.clone());
+                lines.push(Message::error(DETAILS_FAILED));
+                lines.push(Message::info(cause));
+            }
+        }
+        self.store_batch(&batch);
+        let mut effects = vec![Effect::Redraw(Redraw::All)];
+        for line in lines {
+            effects.push(self.say(line));
+        }
+        effects
     }
 }
 
