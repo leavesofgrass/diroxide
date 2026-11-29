@@ -218,6 +218,7 @@ pub fn grammar_names() -> Vec<String> {
 /// most the deadline plus the parse of one line within the line limits,
 /// never more.
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(feature = "syntax-set"), allow(dead_code))]
 pub(crate) struct Budget {
     pub max_bytes: u64,
     pub max_lines: u64,
@@ -242,6 +243,7 @@ impl Budget {
 
     /// Whether a line is longer than the grammar is given: by bytes
     /// first, so the count of characters runs only on a long line.
+    #[cfg(feature = "syntax-set")]
     fn too_long(&self, line: &str) -> bool {
         line.len() as u64 > self.max_line_bytes
             || (line.len() as u64 > self.max_line_chars

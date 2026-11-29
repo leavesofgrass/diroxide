@@ -673,13 +673,13 @@ fn fz6_probe_line_growth() {
             for piece in WORST_PIECES {
                 let line = piece.repeat((bytes / piece.len()).max(1));
                 // The second of two runs: the grammar is warm.
-                let _ = highlight_with(language, &[line.clone()], unbounded, &|| false);
+                let _ = highlight_with(language, std::slice::from_ref(&line), unbounded, &|| false);
                 let started = Instant::now();
                 let _ = highlight_with(language, &[line], unbounded, &|| false);
                 worst.push((started.elapsed(), format!("{} {piece:?}", language.name())));
             }
         }
-        worst.sort_by(|a, b| b.0.cmp(&a.0));
+        worst.sort_by_key(|w| std::cmp::Reverse(w.0));
         for (took, what) in worst.iter().take(4) {
             eprintln!("FZ6 growth: {bytes} B, {took:?}, {what}");
         }
@@ -711,8 +711,15 @@ fn fz6_probe_one_input() {
     let _ = load_syntax_set();
     let started = Instant::now();
     let _ = structure_symbols(language, &lines);
-    eprintln!("FZ6 input: {} symbols {:?}", language.name(), started.elapsed());
-    let mut budget = Budget::of(&Caps::default(), Instant::now() + Duration::from_secs(3_600));
+    eprintln!(
+        "FZ6 input: {} symbols {:?}",
+        language.name(),
+        started.elapsed()
+    );
+    let mut budget = Budget::of(
+        &Caps::default(),
+        Instant::now() + Duration::from_secs(3_600),
+    );
     budget.max_line_bytes = 64;
     for round in 0..2 {
         let started = Instant::now();
@@ -722,7 +729,11 @@ fn fz6_probe_one_input() {
     for (n, line) in lines.iter().enumerate() {
         let started = Instant::now();
         let _ = highlight_with(language, std::slice::from_ref(line), budget, &|| false);
-        eprintln!("FZ6 input: line {n}, {} B, {:?}", line.len(), started.elapsed());
+        eprintln!(
+            "FZ6 input: line {n}, {} B, {:?}",
+            line.len(),
+            started.elapsed()
+        );
     }
 }
 
@@ -841,7 +852,7 @@ fn fz6_probe_slowest_inputs() {
             }
         }
     }
-    worst.sort_by(|a, b| b.0.cmp(&a.0));
+    worst.sort_by_key(|w| std::cmp::Reverse(w.0));
     for (took, language, what) in worst.iter().take(40) {
         eprintln!("FZ6: {took:?} {language} {what}");
     }
