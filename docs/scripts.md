@@ -1,6 +1,6 @@
-# Scripts
+# Save as script
 
-This guide covers Save as script: writing a plan, or a saved task, as a file you can read, keep and start yourself. It says what it can save, the three forms, what each form does and does not do, the switch that keeps a script from doing anything until you ask, what is refused and why, and where the file goes.
+This guide covers Save as script, which is not the same as [script commands](script-commands.md), the scripts you write to add commands to diroxide. Save as script writes a plan, or a saved task, as a file you can read, keep and start yourself. This guide says what it can save, the three forms, what each form does and does not do, the switch that keeps a script from doing anything until you ask, what is refused and why, and where the file goes.
 
 The short version: Save as script writes a new text file and nothing more. diroxide never runs it, and never writes over a file that is there. A shell script or a PowerShell script lists its steps when you start it, and does them only when you start it with its run switch. A plan that trashes, or that replaces a file, is saved as a diro command line only, never as a shell's own remove or copy over. Every script stops, in words, where a name is taken.
 
@@ -42,7 +42,7 @@ Each line is quoted for the shell that fits the paths: PowerShell for Windows pa
 
 ### A shell script, and a PowerShell script
 
-These are scripts that do the steps themselves, with `cp`, `mv` and the like in the shell form, and .NET's own file calls in the PowerShell form. Both change nothing unless you start them with the run switch. Their first lines say what the script does with its counts, the plan it came from, the day it was written and the diroxide version, and how to start it.
+These are scripts that do the steps themselves, with `cp`, `mv` and the like in the shell form, and .NET's own file calls in the PowerShell form. They do the steps of the plan as it was on your screen, so a row you left out stays out. They do not compare again. Both change nothing unless you start them with the run switch. Their first lines say what the script does with its counts, the plan it came from, the day it was written and the diroxide version, and how to start it.
 
 - Started with no argument, the script lists its steps and ends "Dry run: 2 steps, nothing changed."
 - Started with `--run` for a shell script, or `-Run` for a PowerShell script, it does them. It ends "Done: 2 steps."
@@ -95,6 +95,7 @@ diroxide writes the file and stops. It never starts it, and nothing in the app s
 
 ## See also
 
+- [Script commands](script-commands.md)
 - [Tasks](tasks.md)
 - [Synchronize](synchronize.md)
 - [Batch rename](rename.md)
