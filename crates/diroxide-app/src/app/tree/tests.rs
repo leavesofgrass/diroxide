@@ -38,6 +38,19 @@ fn folders() -> FakeProvider {
 }
 
 fn started_with(fake: &FakeProvider, per_panel: bool) -> (App, Runtime) {
+    let (app, runtime, _) = started_saying(fake, |options| {
+        if per_panel {
+            options.settings.tree.mode = TreeMode::PerPanel;
+        }
+    });
+    (app, runtime)
+}
+
+/// Started with the options changed first; also what the start said.
+fn started_saying(
+    fake: &FakeProvider,
+    change: impl FnOnce(&mut AppOptions),
+) -> (App, Runtime, Vec<String>) {
     let mut registry = Registry::new();
     registry.set_local(Arc::new(fake.clone()));
     let mut options = AppOptions::new(local("/set/tree/work"), local("/set/sync/there"));
@@ -46,14 +59,12 @@ fn started_with(fake: &FakeProvider, per_panel: bool) -> (App, Runtime) {
         UtcOffset::UTC,
     ));
     options.settings.dialog_settle_ms = 0;
-    if per_panel {
-        options.settings.tree.mode = TreeMode::PerPanel;
-    }
+    change(&mut options);
     let mut app = App::new(options);
     let mut runtime = Runtime::new(Arc::new(registry)).with_trash_bin(Arc::new(fake.trash_list()));
     let start = app.start();
-    runtime.run_until_idle(&mut app, start);
-    (app, runtime)
+    let lines = said(runtime.run_until_idle(&mut app, start));
+    (app, runtime, lines)
 }
 
 fn started(fake: &FakeProvider) -> (App, Runtime) {
@@ -352,4 +363,25 @@ fn the_tree_commands_say_the_tree_is_off_while_it_is() {
     let lines = run(&mut app, &mut runtime, ids::TREE_FOCUS);
     assert!(app.in_tree());
     assert_eq!(lines, ["work, level 4, expanded, 2 folders"]);
+}
+
+/// `tree.show` on: the shared start turns the tree on, quietly, and its
+/// first reads are taken, so the rows are there before any key.
+#[test]
+fn tree_show_turns_the_tree_on_at_the_start() {
+    let fake = folders();
+    let (mut app, mut runtime, at_start) = started_saying(&fake, |options| {
+        options.settings.tree.show = true;
+    });
+    assert!(app.tree_shown());
+    assert!(!app.in_tree());
+    assert_eq!(focused_row(&app), "work, level 4, expanded, 2 folders");
+    // Nothing of the tree is said at the start: no "Folder tree on".
+    assert!(
+        !at_start.iter().any(|line| line.starts_with("Folder tree")),
+        "{at_start:?}"
+    );
+    // Turning it off is one line; the start's guard does not run again.
+    let lines = run(&mut app, &mut runtime, ids::VIEW_TREE);
+    assert_eq!(lines, [TREE_OFF]);
 }

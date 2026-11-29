@@ -31,8 +31,9 @@
 //!   the focused folder, through the ordinary plan and its question.
 //!
 //! The tree opens no dialog of its own, so it hosts none under `Wants`.
-//! The settings are read at the tree's first use ([`App::tree_start`]):
-//! `tree.mode` each time the tree is turned on, `tree.show` once.
+//! The settings are read when the app starts ([`App::tree_start`], called
+//! by the shared start): `tree.mode` each time the tree is turned on,
+//! `tree.show` once.
 
 use diroxide_config::settings::TreeMode;
 use diroxide_core::format::count;
@@ -116,8 +117,9 @@ impl App {
     }
 
     /// The tree's first use: `tree.show` turns it on, once, quietly (the
-    /// panels' own start lines are what is heard). Called by the tree's
-    /// hooks until the shared start calls it (a contract request).
+    /// panels' own start lines are what is heard). Called by the shared
+    /// start; the tree's hooks call it too, and the `begun` flag keeps it
+    /// to one run.
     pub(crate) fn tree_start(&mut self) -> Vec<Effect> {
         if self.tree.begun {
             return Vec::new();

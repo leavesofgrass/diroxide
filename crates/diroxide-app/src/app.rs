@@ -1537,6 +1537,9 @@ impl App {
         self.components_start();
         self.watched_start();
         self.tasks_start();
+        // `tree.show`: the tree on from the start, quietly; its first read
+        // is queued here and taken after the batch, as the others are.
+        effects.extend(self.tree_start());
         for side in Side::BOTH {
             let place = self.panel(side).place().clone();
             let focus = self.restored_focus(side);
