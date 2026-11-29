@@ -520,7 +520,15 @@ mod tests {
             rows: vec![stream("Zone.Identifier", false), stream("summary", true)],
         };
         let title = windows.title("f1.txt");
-        assert_eq!(title, "Streams of f1.txt: 2, 1 by the system");
+        // The count of the system's items follows the platform's own rule
+        // for a name as well as the listed mark (ruling R30): off Windows
+        // a name without the `user.` lead, such as these two made-up
+        // stream names, is the system's.
+        let by_system = if cfg!(windows) { 1 } else { 2 };
+        assert_eq!(
+            title,
+            format!("Streams of f1.txt: 2, {by_system} by the system")
+        );
         cells(&title, 37);
         let attributes = ExtendedListing {
             rows: vec![
