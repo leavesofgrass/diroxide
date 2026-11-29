@@ -59,6 +59,28 @@ impl ActPlan {
     pub fn copies(&self) -> usize {
         self.plan.steps.len()
     }
+
+    /// What [`delete_plan`] would delete for good, read the same way and
+    /// planning nothing (alpha 6, lane FA, the lead's ruling 9): each
+    /// marked copy with the kept copy the engine chose for it, in the
+    /// plan's order, and the copies left out, each in words ("Not
+    /// deleted, gone: 1 copy"). The count of the pairs is the number the
+    /// owner types. Nothing is changed; the run's byte compare still
+    /// comes later, in the plan's own run.
+    pub fn delete_preview(
+        engine: &Engine,
+        result: &DupResult,
+        selection: &Selection,
+        control: &JobControl,
+    ) -> Result<(Vec<(Place, Place)>, Vec<LeftOut>), OpsError> {
+        let mut left = BTreeMap::new();
+        let pairs = pairs(engine, result, selection, control, &mut left)?;
+        let listed = pairs
+            .into_iter()
+            .map(|pair| (pair.marked, pair.kept))
+            .collect();
+        Ok((listed, left_out_rows("Not deleted", left)))
+    }
 }
 
 /// Why a marked copy is left out before the run.
@@ -666,5 +688,66 @@ mod tests {
         assert!(fake.exists(&p("/keep/a.txt")), "one copy always stays");
         assert!(!fake.exists(&p("/copies/a.txt")));
         assert_eq!(fake.trashed(), 0, "for good: nothing in the trash");
+    }
+
+    /// The places a delete plan removes, each with its kept copy.
+    fn deleted_pairs(plan: &Plan) -> Vec<(Place, Place)> {
+        plan.steps
+            .iter()
+            .filter_map(|step| match step {
+                Step::Deduplicate { place, kept, .. } => Some((place.clone(), kept.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_delete_preview_lists_what_the_plan_deletes_and_changes_nothing() {
+        let fake = tree();
+        // A copy gone since the search is left out in words, by both.
+        let engine = engine(&fake);
+        let (result, selection) = found(&fake);
+        fake.vanish(&p("/copies/again/a.txt"));
+        let before = fake.snapshot();
+        let (listed, left) =
+            ActPlan::delete_preview(&engine, &result, &selection, &JobControl::new()).unwrap();
+        assert_eq!(fake.snapshot(), before, "the preview changes nothing");
+        assert_eq!(listed, vec![(p("/copies/a.txt"), p("/keep/a.txt"))]);
+        let left: Vec<&str> = left.iter().map(|l| l.why.as_str()).collect();
+        assert_eq!(left, ["Not deleted, gone: 1 copy"]);
+        assert_eq!(left[0].chars().count(), 25);
+        // The plan for the preview's count deletes exactly those places.
+        let act = with_env(&fake, |env| {
+            delete_plan(
+                &engine,
+                &request(),
+                &result,
+                &selection,
+                listed.len() as u64,
+                &JobControl::new(),
+                env,
+            )
+        })
+        .unwrap();
+        assert_eq!(deleted_pairs(&act.plan), listed);
+        assert_eq!(act.copies(), listed.len());
+        assert_eq!(act.left_out_lines(), left);
+        // The selection's own count is not the number: it counts the
+        // copy that is gone.
+        assert_eq!(selection.marked.len(), 2);
+    }
+
+    #[test]
+    fn the_delete_preview_refuses_a_group_left_with_no_copy() {
+        let fake = tree();
+        let engine = engine(&fake);
+        let (result, mut selection) = found(&fake);
+        let choice = &mut selection.choices[0];
+        choice.mark.append(&mut choice.keep);
+        let refused = ActPlan::delete_preview(&engine, &result, &selection, &JobControl::new());
+        assert_eq!(
+            refused.unwrap_err(),
+            OpsError::Refused("Refused: group 1 would keep no copy".to_owned())
+        );
     }
 }
