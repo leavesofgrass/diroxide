@@ -195,6 +195,8 @@ pub fn help_text() -> String {
         "diro rename --in FOLDER RULE  rename a folder's entries; --filter picks",
         "diro dups PATH...         find duplicate files, the count first",
         "diro sync HERE THERE      compare two folders, then copy by the plan",
+        "diro task list            list the saved tasks, the name first",
+        "diro task run NAME        plan a saved task, show it, ask, then run it",
         "diro -                    the NUL-separated paths on standard input as a list",
         "diro --version            print the version",
         "diro --help               print this help",
