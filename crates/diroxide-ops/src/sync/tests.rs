@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use diroxide_core::format::within_cells;
-use diroxide_core::{EntryKind, JobId, JobKind, Side, Timestamp};
+use diroxide_core::{EntryKind, JobId, JobKind, JobOrigin, Side, Timestamp};
 use diroxide_vfs::{Registry, VfsError};
 
 use super::*;
@@ -104,6 +104,7 @@ fn env<'a>(engine: &'a Engine, job: u64, control: &'a JobControl, sink: &'a Scri
         control,
         sink,
         hooks_asked: true,
+        origin: JobOrigin::User,
     }
 }
 
@@ -803,6 +804,30 @@ fn nothing_to_do_is_refused() {
         run_sync(&plan, &env(&engine, 1, &control, &sink)),
         Err(OpsError::NoChange)
     ));
+}
+
+/// A synchronize a saved task started says so in its undo record, and so
+/// in its journal (lane TK's finding, alpha 6).
+#[test]
+fn a_task_started_synchronize_keeps_its_origin() {
+    let fake = mixed();
+    let plan = plan_sync(&compare(&fake), SyncMode::UpdateThere);
+    let engine = engine(&fake);
+    let control = JobControl::new();
+    let sink = Script::default();
+    let origin = JobOrigin::Task("photos-to-nas".to_owned());
+    let by_task = SyncEnv {
+        origin: origin.clone(),
+        ..env(&engine, 6, &control, &sink)
+    };
+    let report = run_sync(&plan, &by_task).unwrap();
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    assert_eq!(report.undo.origin, origin);
+    let other = mixed();
+    let by_hand = plan_sync(&compare(&other), SyncMode::UpdateThere);
+    let engine = crate::testing::engine(&other);
+    let report = run_sync(&by_hand, &env(&engine, 7, &control, &sink)).unwrap();
+    assert_eq!(report.undo.origin, JobOrigin::User);
 }
 
 #[test]

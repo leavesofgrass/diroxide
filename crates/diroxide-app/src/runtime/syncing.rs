@@ -123,6 +123,7 @@ impl Runtime {
                         control: &control,
                         sink: &sink,
                         hooks_asked: true,
+                        origin: diroxide_core::JobOrigin::User,
                     };
                     let report = match run_sync(&plan, &env) {
                         Ok(report) => report,

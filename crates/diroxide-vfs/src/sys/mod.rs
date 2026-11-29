@@ -74,6 +74,9 @@ mod xdg_apps;
 
 #[cfg(windows)]
 pub use owner_pipe::{OwnerPipe, PipeStream, plain_pipe_name};
+// The running account's security id, for the trust door (lane P6B).
+#[cfg(windows)]
+pub(crate) use owner_pipe::own_sid;
 #[cfg(unix)]
 pub(crate) use unix::*;
 #[cfg(windows)]
