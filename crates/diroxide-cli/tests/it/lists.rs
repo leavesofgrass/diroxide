@@ -200,12 +200,10 @@ fn the_standard_input_list_opens_with_its_start_line_and_the_cursor_on_a_path() 
         .iter()
         .position(|l| l.starts_with("work"))
         .unwrap_or_else(|| panic!("{said:#?}"));
-    // Today's order: the list's start line is said before the panel's
-    // arrival line. It should be after it (alpha 5's left item, ruling
-    // R44): the order is made in the app's start (`App::start`,
-    // `app/searching.rs`), the stage 5 lane's to fix. When it is fixed
-    // this assertion flips to `arrival < list`.
-    assert!(list < arrival, "{said:#?}");
+    // The list's start line is said after the panel's arrival line
+    // (alpha 5's left item): the list opens once the active panel has
+    // listed or failed (`app/nav.rs`).
+    assert!(arrival < list, "{said:#?}");
     assert!(within_cells(&said[list], "2 paths from standard input"));
     cursor_on(&s, "notes.txt");
 }
