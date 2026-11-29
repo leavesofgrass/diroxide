@@ -573,6 +573,29 @@ impl<'a> Search<'a> {
             let place = file.place.clone();
             let size = file.size;
             let base = self.ticker.progress.bytes_done;
+            // The hash cache (ruling R21): a hit needs the place, size,
+            // time and identity all equal; the full hash only.
+            let facts = (
+                size,
+                file.modified,
+                file.identity
+                    .as_ref()
+                    .map(|(_, volume, inode)| (*volume, *inode)),
+            );
+            let hasher_name = self.env.hasher.name();
+            let cached = self.env.cache.and_then(|cache| {
+                cache
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get(&place, facts, hasher_name)
+            });
+            if let Some(digest) = cached {
+                self.files[at].full = Some(digest);
+                self.ticker.progress.bytes_done = base + size;
+                self.ticker.progress.files_done += 1;
+                self.ticker.tick();
+                continue;
+            }
             self.ticker.progress.current = place.name().map(str::to_owned);
             let ticker = &mut self.ticker;
             let control = self.control;
@@ -589,7 +612,16 @@ impl<'a> Search<'a> {
                 },
             );
             match result {
-                Ok(digest) => self.files[at].full = Some(digest),
+                Ok(digest) => {
+                    if let Some(cache) = self.env.cache {
+                        let hashed_at = Timestamp::from_system_time(std::time::SystemTime::now());
+                        cache
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .put(&place, facts, hasher_name, &digest, hashed_at);
+                    }
+                    self.files[at].full = Some(digest);
+                }
                 Err(error) => self.unreadable(place, &error)?,
             }
             self.ticker.progress.bytes_done = base + size;
@@ -849,4 +881,89 @@ pub(super) fn same_bytes(
         },
     )?;
     Ok(equality.is_same())
+}
+
+/// Pause reaches every step of the search (alpha 6, lane XL's commit
+/// 36): the walk, the quick check, the full hash and the byte compare
+/// each hold while the job's control is paused, said once each way, and
+/// go on after Resume.
+#[cfg(test)]
+mod pause_tests {
+    use std::sync::Mutex;
+
+    use super::super::{
+        DupEnv, DupOptions, DupProgress, DupSink, DupStage, Sha256Hasher, find_duplicates,
+    };
+    use crate::engine::JobControl;
+    use crate::fake::FakeProvider;
+    use crate::pace::FakePacer;
+    use crate::testing::p;
+
+    /// Pauses the job the first time it hears `stage`, and resumes it
+    /// when it hears the pause said.
+    struct PauseAt {
+        stage: DupStage,
+        control: JobControl,
+        heard: Mutex<Vec<DupProgress>>,
+    }
+
+    impl DupSink for PauseAt {
+        fn progress(&self, progress: &DupProgress) {
+            let mut heard = self.heard.lock().unwrap();
+            let first = !heard.iter().any(|h| h.stage == self.stage);
+            heard.push(progress.clone());
+            if progress.paused {
+                self.control.resume();
+            } else if progress.stage == self.stage && first {
+                self.control.pause();
+            }
+        }
+    }
+
+    #[test]
+    fn pause_holds_the_walk_both_hash_passes_and_the_compare() {
+        let fake = FakeProvider::new();
+        for name in ["/z/a", "/z/b", "/z/sub/c"] {
+            fake.add_file(&p(name), b"ten bytes!");
+        }
+        let mut registry = diroxide_vfs::Registry::new();
+        registry.set_local(std::sync::Arc::new(fake.clone()));
+        // A block of 1 byte sends 10-byte files on to the full hash.
+        let options = DupOptions {
+            partial_block: 1,
+            byte_compare: true,
+            ..DupOptions::default()
+        };
+        for stage in [
+            DupStage::Listing,
+            DupStage::QuickCheck,
+            DupStage::Hashing,
+            DupStage::Comparing,
+        ] {
+            let control = JobControl::new();
+            let sink = PauseAt {
+                stage,
+                control: control.clone(),
+                heard: Mutex::new(Vec::new()),
+            };
+            let pacer = FakePacer::new();
+            let env = DupEnv {
+                registry: &registry,
+                sink: &sink,
+                hasher: &Sha256Hasher,
+                pacer: &pacer,
+                cache: None,
+            };
+            let result = find_duplicates(&[p("/z")], &options, &control, &env).unwrap();
+            assert_eq!(result.groups.len(), 1, "{stage:?}");
+            assert_eq!(result.groups[0].files.len(), 3, "{stage:?}");
+            let heard = sink.heard.lock().unwrap();
+            let paused: Vec<&DupProgress> = heard.iter().filter(|h| h.paused).collect();
+            assert_eq!(paused.len(), 1, "said once on the way in, {stage:?}");
+            assert_eq!(paused[0].stage, stage);
+            let line = paused[0].describe();
+            assert!(line.starts_with("Duplicates paused at "), "{line}");
+            assert!(line.chars().count() <= 40, "{line}");
+        }
+    }
 }
