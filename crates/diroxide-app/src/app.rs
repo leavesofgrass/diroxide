@@ -1033,6 +1033,8 @@ pub struct App {
     opens: Vec<Open>,
     jobs: JobTable,
     undo: UndoLog,
+    /// The extended-attribute editor's jobs (lane XA, ruling R37).
+    extended: extended::ExtendedState,
     status: String,
     /// The status lines said since the frontend last took them.
     status_log: Vec<String>,
@@ -1435,6 +1437,7 @@ impl App {
             opens: Vec::new(),
             jobs: JobTable::new(),
             undo,
+            extended: extended::ExtendedState::default(),
             status: String::new(),
             status_log: Vec::new(),
             quit: false,
