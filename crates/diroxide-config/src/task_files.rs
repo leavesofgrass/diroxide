@@ -331,7 +331,9 @@ pub struct SavedTask {
 ///   saved.");
 /// - with `was` as the task this caller read, an edit: a file that is
 ///   gone, cannot be read, or no longer holds that task ("Task
-///   photos-to-nas changed on disk; nothing was saved.").
+///   photos-to-nas changed on disk; nothing was saved."), or a new name,
+///   since an edit never renames a task ("Task photos-to-nas not saved: a
+///   name cannot change; save it as a new task.").
 ///
 /// A new file holds only the keys that differ from a task's defaults,
 /// with `name` and `kind` always, and is written whole under a temporary
@@ -395,6 +397,12 @@ pub fn save_task(
             });
         }
         Some(was) => {
+            let old = was.name.trim();
+            if old != stem {
+                return Err(format!(
+                    "Task {old} not saved: a name cannot change; save it as a new task."
+                ));
+            }
             let changed = || format!("Task {stem} changed on disk; nothing was saved.");
             let text = match read_text(&path, &file) {
                 ReadText::Text(text) => text,
@@ -757,6 +765,25 @@ mod tests {
             task.name = name.to_owned();
             assert!(save_task(&paths, &task, None).is_ok(), "{name}");
         }
+    }
+
+    /// The review's finding 14: an edit that changes the name is refused
+    /// in its own words, and neither file is touched.
+    #[test]
+    fn an_edit_never_renames_a_task() {
+        let dir = scratch();
+        let paths = Paths::new(dir.path().join("config"), dir.path().join("state"));
+        let photos = read_task(PHOTOS, "photos-to-nas").unwrap();
+        let path = save_task(&paths, &photos, None).unwrap().path;
+        let before = fs::read_to_string(&path).unwrap();
+        let mut renamed = photos.clone();
+        renamed.name = "photos-to-usb".to_owned();
+        assert_eq!(
+            save_task(&paths, &renamed, Some(&photos)).unwrap_err(),
+            "Task photos-to-nas not saved: a name cannot change; save it as a new task."
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), before);
+        assert!(!task_path(&paths, "photos-to-usb").exists());
     }
 
     /// A new task's text, as the writer makes it.
