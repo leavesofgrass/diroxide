@@ -2328,7 +2328,9 @@ fn every_purpose_is_opened_or_said_why_not() {
 /// and file times fixed so the words are the same on every run.
 #[test]
 fn the_new_lists_dump_to_their_goldens() {
-    let goldens: [(&str, &str); 8] = [
+    let goldens: [(&str, &str); 9] = [
+        // Alpha 6's Tasks list: one task, no run yet.
+        ("TasksList", "tasks-list"),
         ("Details", "details-list"),
         ("ConvertRecipes", "convert-recipes"),
         ("VerifyReport", "verify-report"),

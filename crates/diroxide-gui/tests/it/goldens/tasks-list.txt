@@ -1,0 +1,10 @@
+Window "work - diroxide"
+  GenericContainer ""
+    GenericContainer ""
+      GenericContainer ""
+        Label "work, 9 items, in <dir>" live=polite
+      Dialog "Tasks: 1 saved, newest Photos to nas"
+        GenericContainer ""
+          Label "Up and Down choose a task, Enter lists what it can do, Escape closes."
+        ListBox "Tasks: 1 saved, newest Photos to nas"
+          ListBoxOption "Photos to nas, synchronize, mirror there" 1 of 1 FOCUS

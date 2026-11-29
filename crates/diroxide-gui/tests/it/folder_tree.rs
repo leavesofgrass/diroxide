@@ -620,6 +620,40 @@ fn a_tree_before_its_first_read_says_reading() {
     rig.assert_inside(&fake);
 }
 
+/// The tree's list box as a screen reader's walk finds it, held against
+/// its golden: on the made-up places of fixed depth, so the levels hold
+/// on every system; the volume's name (`D:\` or `/`) written `<top>`.
+#[test]
+fn the_folder_tree_dumps_to_its_golden() {
+    let (mut rig, fake) = tree_window(|_| {});
+    into_tree(&mut rig);
+    rig.assert_inside(&fake);
+    let unused = crate::rig::fixture(&[], &[]);
+    let text = crate::goldens::dump(&rig, unused.path());
+    let mut lines = text.lines();
+    let mut kept = Vec::new();
+    let mut depth = None;
+    for line in lines.by_ref() {
+        let indent = line.len() - line.trim_start().len();
+        match depth {
+            None if line.trim_start().starts_with("ListBox \"Folder tree\"") => {
+                depth = Some(indent);
+                kept.push(line[indent..].to_owned());
+            }
+            Some(at) if indent > at => kept.push(line[at..].to_owned()),
+            Some(_) => break,
+            None => {}
+        }
+    }
+    let text = kept
+        .join("\n")
+        .replace("\"D:/, ", "\"<top>, ")
+        .replace("\"/, ", "\"<top>, ")
+        + "\n";
+    assert!(!text.contains("D:"), "{text}");
+    crate::goldens::check("folder-tree", &text);
+}
+
 #[test]
 fn the_guard_refuses_a_place_outside_the_fake() {
     let real = crate::rig::fixture(&["secret-name.txt"], &[]);
