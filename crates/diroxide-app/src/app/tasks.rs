@@ -76,6 +76,12 @@ pub(super) enum TasksWants {
         /// The folder the script goes in.
         folder: Place,
     },
+    /// The task form: Enter changes a row, or saves.
+    Form(Box<form::FormState>),
+    /// A word for one of the form's rows.
+    FormChoice(Box<form::FormState>, form::Field),
+    /// Text for one of the form's rows.
+    FormText(Box<form::FormState>, form::Field),
     /// Save as script: the file name, typed.
     ScriptName {
         /// Where the plan comes from.
@@ -97,6 +103,9 @@ impl TasksWants {
             TasksWants::Run(_) => "TaskRun",
             TasksWants::Name(_) => "TaskName",
             TasksWants::Places(_) => "TaskPlaces",
+            TasksWants::Form(_) => "TaskForm",
+            TasksWants::FormChoice(..) => "TaskFormChoice",
+            TasksWants::FormText(..) => "TaskFormText",
             TasksWants::ScriptForms { .. } => "ScriptForms",
             TasksWants::ScriptName { .. } => "ScriptName",
         }
@@ -107,6 +116,7 @@ impl TasksWants {
 const RUN: &str = "run";
 const DRY_RUN: &str = "dry-run";
 const EDIT: &str = "edit";
+const EDIT_FILE: &str = "edit-file";
 const SCRIPT: &str = "script";
 const RUNS: &str = "runs";
 const SCHEDULE: &str = "schedule";
@@ -379,7 +389,8 @@ impl App {
             rows.push(ListRow::new(RUN, "Run").with_details(["shows the plan, then asks"]));
             rows.push(ListRow::new(DRY_RUN, "Dry run").with_details(["changes nothing"]));
         }
-        rows.push(ListRow::new(EDIT, "Edit").with_details(["the task file"]));
+        rows.push(ListRow::new(EDIT, "Edit").with_details(["the task form"]));
+        rows.push(ListRow::new(EDIT_FILE, "Edit file").with_details(["in the editor"]));
         if row.watched_on.is_none() {
             rows.push(ListRow::new(SCRIPT, "Save as script"));
             rows.push(ListRow::new(RUNS, "Runs").with_details(["newest first"]));
@@ -398,7 +409,8 @@ impl App {
         effects.extend(match action {
             RUN => self.plan_saved_task(&row.name, PlanFor::Run),
             DRY_RUN => self.plan_saved_task(&row.name, PlanFor::DryRun),
-            EDIT => self.edit_task_file(&row),
+            EDIT => self.edit_task_form(row.task.clone()),
+            EDIT_FILE => self.edit_task_file(&row),
             SCRIPT => self.script_forms(ScriptFrom::Task(row.name.clone())),
             RUNS => self.ask_task_runs(&row.name),
             SCHEDULE => {
@@ -507,15 +519,19 @@ impl App {
         effects
     }
 
-    /// New task: the task form is not built in this cut; a task is made
-    /// by Save as task and edited as a file.
-    fn new_task(&mut self, command: &Command) -> Vec<Effect> {
-        self.not_built(&command.id)
+    /// New task: the task form, a synchronize of the panels' folders.
+    fn new_task(&mut self, _command: &Command) -> Vec<Effect> {
+        if !self.dialogs.is_empty() && self.top_tasks().is_none() {
+            return vec![self.say(Message::status("Close this dialog first."))];
+        }
+        let mut effects = self.close_all();
+        effects.extend(self.new_task_form());
+        effects
     }
 
-    /// Edit task: the focused task's file in the editor.
+    /// Edit task: the task form over the focused task.
     fn edit_task(&mut self, _command: &Command) -> Vec<Effect> {
-        self.with_focused_task(|app, row| app.edit_task_file(&row))
+        self.with_focused_task(|app, row| app.edit_task_form(row.task))
     }
 
     /// The task's file opened in the editor.
@@ -710,6 +726,15 @@ impl App {
                 Some(row) => self.script_form_chosen(from, folder, &row),
                 None => Vec::new(),
             },
+            TasksWants::Form(state) => match row {
+                Some(row) => self.task_form_row(*state, &row),
+                None => Vec::new(),
+            },
+            TasksWants::FormChoice(state, field) => match row {
+                Some(row) => self.task_form_choice(*state, field, &row),
+                None => Vec::new(),
+            },
+            TasksWants::FormText(state, field) => self.task_form_text(*state, field, text),
             TasksWants::Approve(_) | TasksWants::Run(_) => Vec::new(),
         }
     }
@@ -729,8 +754,12 @@ impl App {
             TasksWants::Approve(_) | TasksWants::Run(_) => {
                 vec![self.say(Message::info(words::NOTHING_RUN))]
             }
-            TasksWants::Name(_) | TasksWants::Places(_) => {
+            TasksWants::Name(_) | TasksWants::Places(_) | TasksWants::Form(_) => {
                 vec![self.say(Message::info("No task was saved."))]
+            }
+            // Escape on a row's word or text keeps the row as it was.
+            TasksWants::FormChoice(state, field) | TasksWants::FormText(state, field) => {
+                self.open_task_form(*state, Some(field))
             }
             TasksWants::ScriptForms { .. } | TasksWants::ScriptName { .. } => {
                 vec![self.say(Message::info("No script was saved."))]
@@ -864,5 +893,6 @@ impl App {
     }
 }
 
+mod form;
 #[cfg(test)]
 mod tests;

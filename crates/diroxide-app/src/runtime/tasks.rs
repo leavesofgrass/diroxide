@@ -420,6 +420,32 @@ impl Runtime {
                     result,
                 }));
             }),
+            TasksAsk::SaveForm { task, was } => self.worker(move |shared| {
+                let around = Surroundings::of_this_computer(&paths.config_dir, &paths.state_dir);
+                let file = TaskConfig::file_name(&task.name);
+                let checked = if task.kind.runs_per_file() {
+                    let written = [(file.clone(), (*task).clone())];
+                    let problems = diroxide_ops::hot::check_tasks(&written, &around).problems;
+                    if problems.is_empty() {
+                        Ok(())
+                    } else {
+                        Err(problems
+                            .iter()
+                            .map(|problem| problem.line())
+                            .collect::<Vec<_>>()
+                            .join(" "))
+                    }
+                } else {
+                    checked(&task, &file, &around).map(|_| ())
+                };
+                let result = checked.and_then(|()| {
+                    diroxide_config::task_files::save_task(&paths, &task, was.as_deref())
+                });
+                shared.send(note(TasksNote::Saved {
+                    name: task.name.clone(),
+                    result,
+                }));
+            }),
             TasksAsk::Script {
                 from,
                 form,

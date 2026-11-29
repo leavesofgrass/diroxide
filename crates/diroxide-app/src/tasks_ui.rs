@@ -128,6 +128,14 @@ pub enum TasksAsk {
     },
     /// Writes a new task's file (`save_task` with no task read).
     Save(Box<TaskConfig>),
+    /// Writes the task form's task: checked first when it is a one-plan
+    /// task, then `save_task`, an edit with the task as read.
+    SaveForm {
+        /// The task as the form has it.
+        task: Box<TaskConfig>,
+        /// The task as read, for an edit.
+        was: Option<Box<TaskConfig>>,
+    },
     /// Writes a script into a folder of this computer (ruling R24).
     Script {
         /// Where its plan comes from.

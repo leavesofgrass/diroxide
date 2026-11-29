@@ -339,6 +339,7 @@ fn the_tasks_list_names_each_task_first_and_a_refusal_first_of_all() {
             "Run",
             "Dry run",
             "Edit",
+            "Edit file",
             "Save as script",
             "Runs",
             "Schedule line",
@@ -558,4 +559,81 @@ fn save_as_script_writes_a_new_file_in_the_panel_folder_only() {
         bench.fake.contents(&local("/photos/photos.txt")).unwrap(),
         text
     );
+}
+
+#[test]
+fn the_task_form_makes_a_task_and_edits_one_keeping_its_comments() {
+    let fake = folders();
+    let mut bench = started(&fake);
+    bench.run(ids::TASKS_NEW);
+    assert_eq!(bench.top(), Some("TaskForm"));
+    let labels = bench.labels();
+    assert_eq!(labels[0], "Name: none");
+    cells(&labels[2], "Kind: synchronize", 17);
+    cells(&labels[3], "Places: these folders", 21);
+    assert!(labels[4].starts_with("Here: "), "{labels:?}");
+    cells(&labels[6], "Mode: update there", 18);
+    assert_eq!(labels.last().map(String::as_str), Some("Save task"));
+
+    // The name, a space offered back as a hyphen.
+    bench.enter("name");
+    assert_eq!(bench.top(), Some("TaskFormText"));
+    let typed = bench.type_in("photos to nas");
+    assert!(
+        typed.contains(&words::hyphens("photos-to-nas")),
+        "{typed:?}"
+    );
+    assert_eq!(bench.top(), Some("TaskForm"));
+    // The mode, from a list of words.
+    bench.enter("mode");
+    assert_eq!(bench.top(), Some("TaskFormChoice"));
+    bench.enter("m:MirrorThere");
+    assert!(bench.labels().contains(&"Mode: mirror there".to_owned()));
+    // Escape on a row keeps the form.
+    bench.enter("about");
+    let effects = bench.answer(crate::dialog::Answer::Cancel);
+    said(bench.runtime.run_until_idle(&mut bench.app, effects));
+    assert_eq!(bench.top(), Some("TaskForm"));
+    let said = bench.enter("save");
+    assert!(
+        said.contains(&"Saved task Photos to nas.".to_owned()),
+        "{said:?}"
+    );
+    let path = diroxide_config::task_files::task_path(&bench.paths, "photos-to-nas");
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains("mode = \"mirror-there\""), "{text}");
+    assert!(
+        bench.fake.exists(&local("/nas/old.txt")),
+        "saving runs nothing"
+    );
+
+    // An edit keeps the owner's comments and never renames.
+    fs::write(&path, format!("# Kept by the owner.\n{text}")).unwrap();
+    bench.run(ids::TASKS_LIST);
+    bench.enter("photos-to-nas");
+    bench.enter("edit");
+    assert_eq!(bench.top(), Some("TaskForm"));
+    bench.enter("about");
+    bench.type_in("Photos kept on the nas.");
+    let said = bench.enter("save");
+    assert!(
+        said.contains(&"Saved task Photos to nas.".to_owned()),
+        "{said:?}"
+    );
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.starts_with("# Kept by the owner."), "{text}");
+    assert!(text.contains("Photos kept on the nas."), "{text}");
+
+    // A task the engine cannot run is refused in words, nothing saved.
+    bench.run(ids::TASKS_NEW);
+    bench.enter("name");
+    bench.type_in("tidy");
+    bench.enter("kind");
+    bench.enter("k:Trash");
+    let said = bench.enter("save");
+    assert!(
+        said.iter().any(|line| line.starts_with("Task tidy")),
+        "{said:?}"
+    );
+    assert!(!diroxide_config::task_files::task_path(&bench.paths, "tidy").exists());
 }
