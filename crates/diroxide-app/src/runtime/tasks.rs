@@ -18,7 +18,7 @@ use std::sync::Arc;
 use diroxide_vfs::{OpContext, VfsError, WriteMode};
 
 use diroxide_config::{Paths, TaskConfig};
-use diroxide_core::filter::{Filter, FilterOptions, Lookup, Unknown};
+use diroxide_core::filter::{Expr, Field, Filter, FilterOptions, Flag, Lookup, Test, Unknown};
 use diroxide_core::{Clock, Entry, Place, PlaceKind};
 use diroxide_filetype::TypeRegistry;
 use diroxide_ops::Engine;
@@ -129,10 +129,29 @@ impl AppTaskFilter {
         let groups = types.group_names();
         let filter = Filter::parse_with_groups(text, &FilterOptions::default(), &groups)
             .map_err(|error| format!("Task {name}: filter needs care: {error}."))?;
+        // The entries a task lists carry no labels, so a label term would
+        // read as "no label" and `not label keep` would take every file:
+        // never planned as if the term were not there.
+        if names_a_label(filter.expr()) {
+            return Err(words::FILTER_NAMES_A_LABEL.to_owned());
+        }
         Ok(Self {
             evaluator: filter.evaluator(clock),
             types,
         })
+    }
+}
+
+/// Whether a filter tests a label anywhere: `label NAME` or `labeled`.
+fn names_a_label(expr: &Expr) -> bool {
+    match expr {
+        Expr::Test { test, .. } => {
+            test.field() == Some(Field::Label) || matches!(test, Test::Flag(Flag::Labeled))
+        }
+        Expr::Not(inner) => names_a_label(inner),
+        Expr::And(parts) | Expr::Or(parts) => parts.iter().any(names_a_label),
+        // A shape this lane does not know is taken to name one.
+        _ => true,
     }
 }
 

@@ -241,6 +241,14 @@ pub enum TasksNote {
 pub mod words {
     use diroxide_core::format::count;
 
+    /// A task's filter tests a label, which a task's listing cannot see
+    /// (33 cells).
+    pub const FILTER_NAMES_A_LABEL: &str = "Refused: the filter names a label";
+
+    /// A rename's rules read file details, which a task cannot read yet
+    /// (39 cells).
+    pub const RENAME_NEEDS_DETAILS: &str = "Refused: this rename needs file details";
+
     /// The runtime has no config folder (28 cells).
     pub const NO_FOLDER: &str = "Tasks need the config folder";
 

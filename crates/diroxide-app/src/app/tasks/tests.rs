@@ -214,6 +214,16 @@ fn every_line_of_the_app_fits_the_display_with_its_meaning_first() {
     cells(&words::run_question(title), "Run task Photos to nas?", 23);
     cells(&words::removes(3), "Removes 3 items", 15);
     cells(
+        words::FILTER_NAMES_A_LABEL,
+        "Refused: the filter names a label",
+        33,
+    );
+    cells(
+        words::RENAME_NEEDS_DETAILS,
+        "Refused: this rename needs file details",
+        39,
+    );
+    cells(
         &words::count_line(3, Some(title)),
         "Tasks: 3 saved, newest Photos to nas",
         36,
@@ -673,4 +683,29 @@ fn the_task_form_makes_a_task_and_edits_one_keeping_its_comments() {
         "{said:?}"
     );
     assert!(!diroxide_config::task_files::task_path(&bench.paths, "tidy").exists());
+}
+
+#[test]
+fn a_trash_task_whose_filter_names_a_label_is_refused_before_any_listing() {
+    let fake = folders();
+    let mut bench = started(&fake);
+    bench.write_task(
+        "tidy",
+        &format!(
+            "name = \"tidy\"\nkind = \"trash\"\nhere = {}\nfilter = \"not label keep\"\n\n[trigger]\nkind = \"manual\"\n",
+            lit("/photos")
+        ),
+    );
+    for action in ["dry-run", "run"] {
+        bench.run(ids::TASKS_LIST);
+        bench.enter("tidy");
+        let said = bench.enter(action);
+        assert_eq!(said, [words::FILTER_NAMES_A_LABEL], "{action}");
+        assert!(
+            bench.app.dialogs.is_empty(),
+            "nothing listed, nothing asked"
+        );
+    }
+    assert!(bench.fake.exists(&local("/photos/a.jpg")));
+    assert!(!bench.fake.in_trash(&local("/photos/a.jpg")));
 }
