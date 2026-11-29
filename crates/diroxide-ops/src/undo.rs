@@ -162,14 +162,40 @@ impl UndoRecord {
             && self.extended.is_empty()
     }
 
+    /// The trashed places a move had filled before they went to the trash,
+    /// in the order trashed: a swap's aside name (the original renamed
+    /// aside, the new file renamed into its place, the aside one trashed
+    /// last; ruling R16). A reversed move takes its entry from there, so
+    /// it is restored before the moves are reversed.
+    ///
+    /// The record keeps its lists apart, so which came first is read from
+    /// what the job left: where a move filled a place and the job left an
+    /// entry there, the trash came first (a replace: the old file trashed,
+    /// the moved one put there), and its restore stays after the moves. A
+    /// record with nothing left (older records, an interrupted job) keeps
+    /// that order for every place.
+    fn trashed_after_a_move(&self) -> Vec<&Place> {
+        if self.left.is_empty() {
+            return Vec::new();
+        }
+        self.trashed
+            .iter()
+            .filter(|place| self.moves.iter().any(|(_, to)| to == *place))
+            .filter(|place| !self.left.iter().any(|left| &left.place == *place))
+            .collect()
+    }
+
     /// The plan that undoes this record: extended items written back,
     /// newest first; attribute changes put back and
     /// links changed in one step pointed back, newest first; then the
-    /// files it made go, newest first, to the trash; then its moves
-    /// backwards, in reverse order; then the folders it made, removed if
-    /// still empty, deepest first; then restores from the trash. `folders`
-    /// says which created places were folders. The undo-time checks (a
-    /// changed copy is kept, a non-empty folder stays) are the engine's.
+    /// files it made go, newest first, to the trash; then the places a
+    /// move filled and the trash then took are restored
+    /// ([`UndoRecord::trashed_after_a_move`]), since a reversed move needs
+    /// them; then its moves backwards, in reverse order; then the folders
+    /// it made, removed if still empty, deepest first; then the other
+    /// restores from the trash. `folders` says which created places were
+    /// folders. The undo-time checks (a changed copy is kept, a non-empty
+    /// folder stays) are the engine's.
     ///
     /// A file that replaced another (made at a place whose old file went
     /// to the trash) is first renamed out of the way to a temporary name,
@@ -221,14 +247,23 @@ impl UndoRecord {
                 });
             }
         }
+        let early = self.trashed_after_a_move();
+        steps.extend(early.iter().map(|place| Step::Restore {
+            place: (*place).clone(),
+        }));
         steps.extend(self.moves.iter().rev().map(|(from, to)| Step::Move {
             from: to.clone(),
             to: from.clone(),
         }));
         steps.extend(emptied);
-        steps.extend(self.trashed.iter().map(|place| Step::Restore {
-            place: place.clone(),
-        }));
+        steps.extend(
+            self.trashed
+                .iter()
+                .filter(|place| !early.contains(place))
+                .map(|place| Step::Restore {
+                    place: place.clone(),
+                }),
+        );
         steps.extend(set_aside.into_iter().map(|place| Step::Trash { place }));
         let mut plan = Plan::new(job, JobKind::Undo, steps, ConflictPolicy::Skip);
         plan.facts.origin = JobOrigin::Undo;
@@ -420,6 +455,103 @@ mod tests {
         assert!(old.extended.is_empty());
         // And a record without extended items still writes alpha 4's shape.
         assert!(!serde_json::to_string(&old).unwrap().contains("extended"));
+    }
+
+    /// Runs a plan over the fake provider, then undoes it.
+    fn run_then_undo(
+        fake: &crate::fake::FakeProvider,
+        plan: &Plan,
+    ) -> (crate::engine::JobReport, crate::engine::JobReport) {
+        use crate::engine::JobControl;
+        use crate::testing::{Script, engine};
+        let engine = engine(fake);
+        let report = engine.run(plan, &JobControl::new(), &Script::default());
+        assert!(report.failed.is_empty(), "{report:?}");
+        let mut log = UndoLog::default();
+        log.record(report.undo.clone());
+        let undo = engine
+            .undo_last(
+                &mut log,
+                JobId::new(plan.job.get() + 1),
+                &JobControl::new(),
+                &Script::default(),
+            )
+            .unwrap();
+        (report, undo)
+    }
+
+    /// Ruling R16's swap, three steps in one plan: the original renamed
+    /// aside, the staged copy renamed into its place, the aside one to the
+    /// trash last. Undo restores the aside one before the moves go back,
+    /// so the original's name holds the old file again (lane RT's
+    /// finding).
+    #[test]
+    fn undo_of_a_three_step_swap_puts_the_original_back() {
+        use crate::testing::p;
+        let fake = crate::fake::FakeProvider::new();
+        fake.add_file(&p("/m/song.mp3"), b"old tags");
+        fake.add_file(&p("/m/song.mp3.staged"), b"new tags");
+        let plan = Plan::new(
+            JobId::new(1),
+            JobKind::EditTags,
+            vec![
+                Step::Rename {
+                    from: p("/m/song.mp3"),
+                    to: p("/m/song.mp3.aside"),
+                },
+                Step::Rename {
+                    from: p("/m/song.mp3.staged"),
+                    to: p("/m/song.mp3"),
+                },
+                Step::Trash {
+                    place: p("/m/song.mp3.aside"),
+                },
+            ],
+            ConflictPolicy::Skip,
+        );
+        let (report, undo) = run_then_undo(&fake, &plan);
+        assert_eq!(report.undo.trashed, [p("/m/song.mp3.aside")]);
+        let steps = report.undo.undo_plan(JobId::new(2), &[]).steps;
+        assert_eq!(
+            steps.first(),
+            Some(&Step::Restore {
+                place: p("/m/song.mp3.aside")
+            }),
+            "{steps:?}"
+        );
+        assert!(undo.failed.is_empty(), "{undo:?}");
+        assert_eq!(fake.contents(&p("/m/song.mp3")).unwrap(), b"old tags");
+        assert_eq!(
+            fake.contents(&p("/m/song.mp3.staged")).unwrap(),
+            b"new tags"
+        );
+        assert!(!fake.exists(&p("/m/song.mp3.aside")));
+    }
+
+    /// A move that replaced a file (the old one trashed, then the moved
+    /// one put at its name) is undone in the old order: the move back
+    /// first, then the restore, so both files are where they were.
+    #[test]
+    fn undo_of_a_replacing_move_restores_after_the_move_back() {
+        use crate::testing::p;
+        let fake = crate::fake::FakeProvider::new();
+        fake.add_file(&p("/a/x.txt"), b"moved");
+        fake.add_file(&p("/b/x.txt"), b"replaced");
+        let plan = Plan::new(
+            JobId::new(4),
+            JobKind::Move,
+            vec![Step::Move {
+                from: p("/a/x.txt"),
+                to: p("/b/x.txt"),
+            }],
+            ConflictPolicy::Overwrite,
+        );
+        let (report, undo) = run_then_undo(&fake, &plan);
+        assert_eq!(report.undo.trashed, [p("/b/x.txt")]);
+        assert!(!report.undo.left.is_empty(), "{:?}", report.undo);
+        assert!(undo.failed.is_empty(), "{undo:?}");
+        assert_eq!(fake.contents(&p("/a/x.txt")).unwrap(), b"moved");
+        assert_eq!(fake.contents(&p("/b/x.txt")).unwrap(), b"replaced");
     }
 
     #[test]
