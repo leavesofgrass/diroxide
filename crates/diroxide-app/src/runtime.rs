@@ -924,13 +924,20 @@ impl Runtime {
     }
 
     /// The editor F4 starts: the `editor` setting, the launcher's chosen
-    /// editor, textweaver when found, then the launcher's own.
+    /// editor, textweaver when found, then the launcher's own. In a
+    /// terminal (the launcher waits) on Linux and macOS, textweaver, a
+    /// window program, is passed over unless chosen, and the launcher's
+    /// own terminal editor starts (alpha 6, lane VF). On Windows the
+    /// launcher's own is a window program too, so nothing changes there.
     fn editor_program(&self) -> OsString {
         if let Some(editor) = self.editor.clone() {
             return editor;
         }
         if let Some(editor) = self.launcher.chosen_editor() {
             return editor;
+        }
+        if self.launcher.waits() && !cfg!(windows) {
+            return self.launcher.editor();
         }
         let textweaver = self.editor_lookup.as_ref().and_then(|tools| {
             match tools.find(crate::quickview::TEXTWEAVER) {
@@ -3651,17 +3658,19 @@ mod tests {
             })));
             runtime.poll();
         };
-        // Found, nothing chosen: textweaver, with the file.
-        let recorder = Arc::new(Recorder::default());
+        // Found, nothing chosen, in the window (the launcher does not
+        // wait): textweaver, with the file. The terminal's rule is in
+        // `a_terminal_passes_over_textweaver_unless_it_is_chosen`.
+        let window = Arc::new(Starter::default());
         let mut runtime = Runtime::with_local()
-            .with_launcher(recorder.clone())
+            .with_launcher(window.clone())
             .with_editor_lookup(found());
         spawn(&mut runtime);
         // The setting comes first.
         runtime.set_editor("myeditor");
         spawn(&mut runtime);
         // Windows names it with PATHEXT's ending, in PATHEXT's case.
-        let used: Vec<String> = lock(&recorder.programs)
+        let used: Vec<String> = lock(&window.programs)
             .iter()
             .map(|p| p.program.to_string_lossy().to_lowercase())
             .collect();
@@ -3701,6 +3710,74 @@ mod tests {
                 OsString::from("testeditor")
             );
         }
+    }
+
+    /// Alpha 6, lane VF: in a terminal (the launcher waits) on Linux and
+    /// macOS, F4 passes over textweaver, a window program the terminal
+    /// would wait for, and starts the launcher's own terminal editor,
+    /// unless the owner chose an editor. On Windows nothing changes: the
+    /// launcher's own there is a window program too. No editor starts:
+    /// the launchers record.
+    #[test]
+    fn a_terminal_passes_over_textweaver_unless_it_is_chosen() {
+        let folder = tempfile::tempdir().unwrap();
+        let name = if cfg!(windows) { "tw.exe" } else { "tw" };
+        let tw = folder.path().join(name);
+        std::fs::write(&tw, b"").unwrap();
+        let path_var = Some(folder.path().as_os_str().to_owned());
+        let found = || diroxide_tools::ToolRegistry::builtin().with_path(path_var.clone());
+        let here = Place::parse(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let file = here.join("Cargo.toml").unwrap();
+        let spawn = |runtime: &mut Runtime| {
+            runtime.request(Request::Spawn(Box::new(Spawn {
+                kind: SpawnKind::Editor(file.clone()),
+                folder: here.clone(),
+                other: here.clone(),
+                cursor: None,
+                selection: Vec::new(),
+            })));
+            runtime.poll();
+        };
+        let tw_name = tw.to_string_lossy().to_lowercase();
+        let lower = |programs: &Mutex<Vec<Program>>| -> Vec<String> {
+            lock(programs)
+                .iter()
+                .map(|p| p.program.to_string_lossy().to_lowercase())
+                .collect()
+        };
+        // The terminal, textweaver found, nothing chosen.
+        let terminal = Arc::new(Recorder::default());
+        assert!(terminal.waits());
+        let mut runtime = Runtime::with_local()
+            .with_launcher(terminal.clone())
+            .with_editor_lookup(found());
+        spawn(&mut runtime);
+        // The owner's own choice by the setting starts in a terminal too,
+        // textweaver among them.
+        runtime.set_editor(&tw.to_string_lossy());
+        spawn(&mut runtime);
+        let used = lower(&terminal.programs);
+        if cfg!(windows) {
+            assert_eq!(used, [tw_name.as_str(), tw_name.as_str()]);
+        } else {
+            assert_eq!(used, ["testeditor", tw_name.as_str()]);
+        }
+        // $VISUAL or $EDITOR in a terminal: the chosen one, everywhere.
+        let chosen = Arc::new(Chosen(Recorder::default()));
+        assert!(chosen.waits());
+        let mut runtime = Runtime::with_local()
+            .with_launcher(chosen.clone())
+            .with_editor_lookup(found());
+        spawn(&mut runtime);
+        assert_eq!(lower(&chosen.0.programs), ["enveditor"]);
+        // The window (the launcher does not wait): textweaver, everywhere.
+        let window = Arc::new(Starter::default());
+        assert!(!window.waits());
+        let mut runtime = Runtime::with_local()
+            .with_launcher(window.clone())
+            .with_editor_lookup(found());
+        spawn(&mut runtime);
+        assert_eq!(lower(&window.programs), [tw_name.as_str()]);
     }
 
     #[test]
