@@ -17,7 +17,8 @@ use diroxide_vfs::Capabilities;
 use diroxide_vfs::names::{NameIssue, NameRules, check_name_with, numbered_name};
 
 use super::compile::{CompiledRecipe, RecipeError, Subject, ValueProblem};
-use super::rule::Recipe;
+use super::rule::{Recipe, UnicodeForm};
+use super::text;
 
 /// One entry to rename: its place and what its provider said of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -313,6 +314,13 @@ pub enum RowState {
     /// Allowed, but said in the confirmation: hidden characters, a
     /// leading space, a shell character, a case twin.
     NeedsCare(NameIssue),
+    /// Allowed, but said in the confirmation: only the Unicode form
+    /// changes, so the two names look and read the same and only their
+    /// bytes differ.
+    FormOnly {
+        /// The form the new name is in, when it is in exactly one.
+        to: Option<UnicodeForm>,
+    },
 }
 
 impl RowState {
@@ -336,7 +344,15 @@ impl RowState {
 
     /// Whether the row will be renamed.
     pub fn renames(&self) -> bool {
-        matches!(self, RowState::Changes | RowState::NeedsCare(_))
+        matches!(
+            self,
+            RowState::Changes | RowState::NeedsCare(_) | RowState::FormOnly { .. }
+        )
+    }
+
+    /// Whether the row will be renamed but is said in the confirmation.
+    pub fn needs_care(&self) -> bool {
+        matches!(self, RowState::NeedsCare(_) | RowState::FormOnly { .. })
     }
 
     /// The order rows are listed in: problems, care, changes, the rest.
@@ -345,7 +361,7 @@ impl RowState {
             RowState::ConflictWithRow { .. }
             | RowState::ConflictOnDisk { .. }
             | RowState::NotAllowed(_) => 0,
-            RowState::NeedsCare(_) => 1,
+            RowState::NeedsCare(_) | RowState::FormOnly { .. } => 1,
             RowState::Changes => 2,
             RowState::Unchanged => 3,
             RowState::Skipped => 4,
@@ -442,6 +458,10 @@ impl RenameRow {
             }
             RowState::NotAllowed(blocker) => format!("Problem, {}{more}: {old}", blocker.words()),
             RowState::NeedsCare(issue) => format!("Care, {}: {becomes}", issue.describe()),
+            RowState::FormOnly { to: Some(form) } => {
+                format!("Care, form only, to {}: {becomes}", form.short())
+            }
+            RowState::FormOnly { to: None } => format!("Care, form only: {becomes}"),
         }
     }
 }
@@ -541,7 +561,7 @@ impl RenamePlan {
     pub fn needs_care(&self) -> usize {
         self.rows
             .iter()
-            .filter(|row| matches!(row.state, RowState::NeedsCare(_)))
+            .filter(|row| row.state.needs_care())
             .count()
     }
 
@@ -1043,6 +1063,10 @@ pub fn plan_rename_with(
             state.clone()
         } else if let Some(issue) = draft.care.first() {
             RowState::NeedsCare(issue.clone())
+        } else if text::form_only_change(&draft.old, &draft.new) {
+            RowState::FormOnly {
+                to: text::form_of(&draft.new),
+            }
         } else {
             RowState::Changes
         };

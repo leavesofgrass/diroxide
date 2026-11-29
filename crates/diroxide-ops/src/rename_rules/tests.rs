@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use diroxide_core::{Entry, EntryKind, JobId, Place, Timestamp, UtcOffset};
+use diroxide_core::{Entry, EntryKind, JobId, JobOrigin, Place, Timestamp, UtcOffset};
 use diroxide_vfs::names::NameRules;
 use proptest::prelude::*;
 
@@ -129,6 +129,107 @@ fn insert_remove_tidy_and_case_edit_their_part() {
         new_names(&plan(&["the_big-day.TXT"], &title)),
         ["The_Big-Day.TXT"]
     );
+}
+
+#[test]
+fn plain_letters_and_the_unicode_form_preview_like_any_rule() {
+    let plain = Recipe::of(vec![Rule::Tidy {
+        tidy: Tidy::PlainLetters,
+        part: Part::Stem,
+    }]);
+    let plan = plan(&["Café Müller.mp3", "plain.txt"], &plain);
+    assert_eq!(new_names(&plan), ["Cafe Muller.mp3", "plain.txt"]);
+    assert_eq!(
+        plan.rows()[0].line(),
+        "Café Müller.mp3 becomes Cafe Muller.mp3"
+    );
+    assert_eq!(plan.rows()[1].line(), "Same name: plain.txt");
+    assert_eq!(plan.count_line(), "1 of 2 files will change. No problems.");
+
+    // A name that changes only in form is a Care row, said first.
+    let composed = Recipe::of(vec![Rule::Tidy {
+        tidy: Tidy::UnicodeForm {
+            form: UnicodeForm::Composed,
+        },
+        part: Part::Name,
+    }]);
+    let plan = self::plan(&["cafe\u{301}.txt", "ascii.txt"], &composed);
+    assert_eq!(plan.rows()[0].new, "caf\u{e9}.txt");
+    let line = plan.rows()[0].line();
+    assert_eq!(
+        line,
+        "Care, form only, to NFC: cafe\u{301}.txt becomes caf\u{e9}.txt"
+    );
+    assert!(line.starts_with("Care, form only, to NFC: "));
+    assert_eq!(cells("Care, form only, to NFC: "), 25);
+    assert_eq!(plan.needs_care(), 1);
+    assert!(plan.rows()[0].state.renames());
+    assert_eq!(plan.count_line(), "1 needs care. 1 of 2 will change.");
+    assert_eq!(cells(&plan.count_line()), 33);
+    assert_eq!(plan.problems_first()[0].index, 0);
+    assert_eq!(plan.question(), "Rename 1 file in a, 1 needs care?");
+    assert_eq!(plan.rows()[1].line(), "Same name: ascii.txt");
+
+    let decomposed = Recipe::of(vec![Rule::Tidy {
+        tidy: Tidy::UnicodeForm {
+            form: UnicodeForm::Decomposed,
+        },
+        part: Part::Stem,
+    }]);
+    let plan = self::plan(&["caf\u{e9}.txt"], &decomposed);
+    assert_eq!(plan.rows()[0].new, "cafe\u{301}.txt");
+    assert!(
+        plan.rows()[0]
+            .line()
+            .starts_with("Care, form only, to NFD: ")
+    );
+
+    // The labels and summaries, with their cells.
+    assert_eq!(PLAIN_LETTERS_LABEL, "Plain letters for accented ones");
+    assert_eq!(cells(PLAIN_LETTERS_LABEL), 31);
+    assert_eq!(
+        UnicodeForm::Composed.label(),
+        "Unicode form: composed (NFC)"
+    );
+    assert_eq!(cells(&UnicodeForm::Composed.label()), 28);
+    assert_eq!(
+        UnicodeForm::Decomposed.label(),
+        "Unicode form: decomposed (NFD)"
+    );
+    assert_eq!(cells(&UnicodeForm::Decomposed.label()), 30);
+    let summary = Rule::Tidy {
+        tidy: Tidy::PlainLetters,
+        part: Part::Stem,
+    }
+    .describe();
+    assert_eq!(summary, "Plain letters for accented ones, in the name");
+    let summary = Rule::Tidy {
+        tidy: Tidy::UnicodeForm {
+            form: UnicodeForm::Composed,
+        },
+        part: Part::Name,
+    }
+    .describe();
+    assert_eq!(summary, "Unicode form: composed (NFC), in the whole name");
+
+    // Both travel in a preset as TOML.
+    let both = Recipe::of(vec![
+        Rule::Tidy {
+            tidy: Tidy::PlainLetters,
+            part: Part::Stem,
+        },
+        Rule::Tidy {
+            tidy: Tidy::UnicodeForm {
+                form: UnicodeForm::Decomposed,
+            },
+            part: Part::Name,
+        },
+    ]);
+    let text = both.to_toml().unwrap();
+    assert!(text.contains("tidy = \"plain-letters\""), "{text}");
+    assert!(text.contains("tidy = \"unicode-form\""), "{text}");
+    assert!(text.contains("form = \"decomposed\""), "{text}");
+    assert_eq!(Recipe::from_toml(&text).unwrap(), both);
 }
 
 #[test]
@@ -792,6 +893,7 @@ fn run(
         sink: &sink,
         lookup: None,
         offset: UtcOffset::UTC,
+        origin: JobOrigin::User,
     };
     let report = run_rename(&plan, &env);
     (plan, report, engine)
@@ -869,6 +971,7 @@ fn a_folder_that_changed_since_the_preview_refuses_the_run() {
         sink: &sink,
         lookup: None,
         offset: UtcOffset::UTC,
+        origin: JobOrigin::User,
     };
     let refused = run_rename(&plan, &env).unwrap_err();
     assert_eq!(
@@ -877,6 +980,39 @@ fn a_folder_that_changed_since_the_preview_refuses_the_run() {
     );
     assert_eq!(fake.contents(&p("/a/b.txt")).unwrap(), b"new");
     assert_eq!(fake.contents(&p("/a/a.txt")).unwrap(), b"a.txt");
+}
+
+#[test]
+fn a_rename_a_task_started_says_so_in_its_journal_and_undo_record() {
+    let (fake, sources) = fake_folder(&["a.txt"], FakeSwitches::default());
+    let root = tempfile::tempdir().unwrap();
+    let engine = testing::engine(&fake).with_journal(crate::Journal::new(root.path()));
+    let control = JobControl::new();
+    let recipe = Recipe::of(vec![Rule::replace("a", "b")]);
+    let plan = plan_rename(
+        &sources,
+        &recipe,
+        &read_context(&engine, &sources, &control),
+    )
+    .unwrap();
+    let sink = Script::default();
+    let origin = JobOrigin::Task("photos-to-nas".into());
+    let env = RenameEnv {
+        engine: &engine,
+        job: JobId::new(11),
+        control: &control,
+        sink: &sink,
+        lookup: None,
+        offset: UtcOffset::UTC,
+        origin: origin.clone(),
+    };
+    let report = run_rename(&plan, &env).unwrap();
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    assert_eq!(report.undo.origin, origin);
+    let records = crate::Journal::new(root.path()).records();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].origin, origin);
+    assert_eq!(records[0].job, Some(JobId::new(11)));
 }
 
 proptest! {
@@ -900,7 +1036,7 @@ proptest! {
         let plan = plan_rename_with(&sources, &Recipe::default(), &context, &choices).unwrap();
         prop_assert_eq!(plan.problems(), 0);
         let sink = Script::default();
-        let env = RenameEnv { engine: &engine, job: JobId::new(5), control: &control, sink: &sink, lookup: None, offset: UtcOffset::UTC };
+        let env = RenameEnv { engine: &engine, job: JobId::new(5), control: &control, sink: &sink, lookup: None, offset: UtcOffset::UTC, origin: JobOrigin::User };
         if plan.renaming() == 0 {
             prop_assert!(run_rename(&plan, &env).is_err());
             return Ok(());
