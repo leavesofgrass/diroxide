@@ -550,6 +550,25 @@ impl App {
         }
     }
 
+    /// For Save as task (lane KA, ruling R27); changes nothing: the plan
+    /// of the synchronize plan view nearest the top, when one is open.
+    pub(super) fn open_sync_plan(&self) -> Option<&SyncPlan> {
+        self.opens
+            .iter()
+            .rev()
+            .find_map(|open| match &open.purpose {
+                Purpose::Organize(wants) => match wants.as_ref() {
+                    Wants::Sync(
+                        SyncWants::Plan(view)
+                        | SyncWants::RowActions(view, _)
+                        | SyncWants::Confirm(view, _),
+                    ) => Some(&view.plan),
+                    _ => None,
+                },
+                _ => None,
+            })
+    }
+
     /// Replaces the top dialog's list and purpose, keeping the focus on
     /// the same row, or near where it was.
     fn replace_sync_top(&mut self, list: ListModel, wants: SyncWants) {
