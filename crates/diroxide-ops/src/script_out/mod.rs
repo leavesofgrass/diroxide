@@ -2,13 +2,12 @@
 //! command line, a POSIX shell script or a PowerShell script, every path
 //! quoted for its shell or refused in words before anything is written.
 //!
-//! Reserved by the contract step (lane P6): the shapes the app (lane KA)
-//! and the command line (lane CL) call, [`write_script`] returning the
-//! engine's own [`OpsError::NotBuilt`] until lane SW fills it. Lane SW owns
-//! this folder and may add, rename or reshape anything inside it; the
-//! crate's `lib.rs` names only the module.
+//! Built so far: the quoting, refusal first (`quote.rs`, spike S6's
+//! rules). [`posix_word`], [`powershell_word`] and
+//! [`powershell_native_word`] quote one checked text. [`write_script`]
+//! still returns the engine's [`OpsError::NotBuilt`].
 //!
-//! Rules that bind lane SW here: a saved script changes nothing unless it
+//! Rules that bind this module: a saved script changes nothing unless it
 //! is started with its run switch (question 161); never an escape
 //! sequence, a variable, a bare drive letter or `..` in what is written;
 //! a trash plan is saved in the `diro` form only, or as a script whose
@@ -16,10 +15,64 @@
 //! write a shell's own remove, its first comment line "Deletes for good."
 //! (ruling R10).
 
+#[cfg(test)]
+mod corpus;
+#[allow(dead_code)]
+mod quote;
+#[cfg(test)]
+mod quote_tests;
+
+use std::fmt;
+
+pub use quote::{
+    posix_word, powershell_native_word, powershell_word, quote_posix, quote_powershell,
+};
+
 use crate::error::OpsError;
 use crate::plan::Plan;
 use crate::rename_rules::RenamePlan;
 use crate::sync::SyncPlan;
+
+/// Why no script was written, in words: the first line meaning first and
+/// inside 40 cells ("No script: 1 name has a hidden character"), then one
+/// line for each name it is about, spelled out, or the next step.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ScriptRefusal {
+    /// The first line.
+    pub line: String,
+    /// The names, spelled out, or what to do instead.
+    pub details: Vec<String>,
+}
+
+impl ScriptRefusal {
+    pub(crate) fn new(line: String, details: Vec<String>) -> Self {
+        Self { line, details }
+    }
+
+    /// Every line, the first first.
+    pub fn lines(&self) -> Vec<String> {
+        std::iter::once(self.line.clone())
+            .chain(self.details.iter().cloned())
+            .collect()
+    }
+}
+
+impl fmt::Display for ScriptRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.line)
+    }
+}
+
+impl std::error::Error for ScriptRefusal {}
+
+impl From<ScriptRefusal> for OpsError {
+    /// The refusal as the engine's refusal: its lines in one sentence each,
+    /// joined by a space, the first line first.
+    fn from(refusal: ScriptRefusal) -> Self {
+        OpsError::Refused(refusal.lines().join(" "))
+    }
+}
 
 /// The form a script is written in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -83,20 +136,4 @@ pub struct Script {
 pub fn write_script(source: &ScriptSource<'_>, form: ScriptForm) -> Result<Script, OpsError> {
     let _ = (source, form);
     Err(OpsError::NotBuilt("save as script".to_owned()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The forms' words fit 40 cells, and the stub says it is not built.
-    #[test]
-    fn the_forms_are_words_and_the_writer_is_reserved() {
-        for (form, cells) in ScriptForm::ALL.iter().zip([19, 31, 19]) {
-            assert_eq!(form.words().chars().count(), cells, "{}", form.words());
-        }
-        let error =
-            write_script(&ScriptSource::Task("photos-to-nas"), ScriptForm::Diro).unwrap_err();
-        assert_eq!(error.to_string(), "save as script jobs are not built yet");
-    }
 }
