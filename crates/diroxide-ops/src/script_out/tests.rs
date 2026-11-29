@@ -474,6 +474,27 @@ fn a_task_is_its_diro_command_line() {
     cells(&refusal.line, "No diro form for a copy or move plan", 36);
 }
 
+/// A deduplicate plan has no script in any form (ruling R20), and no form
+/// sends the owner to another form that would refuse it too.
+#[test]
+fn a_deduplicate_plan_has_no_script_in_any_form() {
+    let dedup = plan(vec![Step::Deduplicate {
+        place: posix("/a/copy"),
+        kept: posix("/a/kept"),
+        request: None,
+    }]);
+    let refusal = refuse(&ScriptSource::Plan(&dedup), ScriptForm::Diro);
+    cells(&refusal.line, "No script: the plan replaces copies", 35);
+    assert_eq!(refusal.details, ["Run the plan in diroxide instead."]);
+    for form in [ScriptForm::Posix, ScriptForm::PowerShell] {
+        let refusal = refuse(&ScriptSource::Plan(&dedup), form);
+        let line = format!("{}: it replaces copies", prefix(form));
+        assert_eq!(refusal.line, line);
+        assert!(line.chars().count() <= 40, "{line}");
+        assert_eq!(refusal.details, ["Run the plan in diroxide instead."]);
+    }
+}
+
 fn fake_tree(no_trash: bool) -> FakeProvider {
     let fake = FakeProvider::new();
     fake.switches_mut().no_trash = no_trash;

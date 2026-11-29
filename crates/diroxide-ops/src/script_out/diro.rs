@@ -236,6 +236,18 @@ fn plan_refusal(plan: &Plan) -> ScriptRefusal {
     {
         return no_trash_form();
     }
+    // A deduplicate plan has no script in any form (ruling R20), so the
+    // advice below, to choose a shell script, would be wrong for it.
+    if plan
+        .steps
+        .iter()
+        .any(|step| matches!(step, Step::Deduplicate { .. }))
+    {
+        return ScriptRefusal::new(
+            "No script: the plan replaces copies".to_owned(),
+            vec!["Run the plan in diroxide instead.".to_owned()],
+        );
+    }
     ScriptRefusal::new(
         "No diro form for a copy or move plan".to_owned(),
         vec!["Choose a shell script or a PowerShell script.".to_owned()],
