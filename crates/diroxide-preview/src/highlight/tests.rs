@@ -455,3 +455,405 @@ fn code_symbols_come_from_the_grammar_in_file_order() {
         "from pulldown-cmark"
     );
 }
+
+/// FZ6: the budget is kept inside the parse, whoever calls it. Proved by
+/// counting what the grammar was given, never by a clock: no line over
+/// the line limit, no more bytes or lines than the caps, every line
+/// still there as plain text.
+#[cfg(feature = "syntax-set")]
+#[test]
+fn the_grammar_is_never_given_more_than_the_budget() {
+    let caps = Caps {
+        max_bytes: 4_096,
+        max_lines: 50,
+        max_line_chars: 100,
+        deadline: Duration::from_secs(3_600),
+    };
+    let budget = Budget::of(&caps, Instant::now());
+    let mut lines: Vec<String> = vec!["a: b".to_owned(); 20];
+    lines.push("- ".repeat(5_000));
+    lines.push("\u{e9}".repeat(100));
+    lines.extend(vec!["key: value".to_owned(); 200]);
+    let (out, work) = highlight_with(Language::Yaml, &lines, budget, &|| false).unwrap();
+    assert_eq!(
+        out.runs.len(),
+        lines.len(),
+        "every line is kept, plain or not"
+    );
+    assert_eq!(work.lines_too_long, 1, "the long line stays plain");
+    assert!(out.runs[20].is_empty());
+    assert!(work.longest_fed <= 100, "{work:?}");
+    assert_eq!(
+        work.longest_fed, 100,
+        "100 accented letters are 100 characters"
+    );
+    assert!(work.bytes_fed <= 4_096, "{work:?}");
+    assert!(work.lines_fed <= 50, "{work:?}");
+    assert_eq!(work.lines_fed, 50, "the lines cap is reached first");
+    assert!(
+        out.runs[..20].iter().any(|r| !r.is_empty()),
+        "the start has colors"
+    );
+    assert!(
+        out.runs[60..].iter().all(Vec::is_empty),
+        "past the caps, plain"
+    );
+}
+
+/// FZ6: the setting may ask for longer lines, but the grammar is never
+/// given one over [`MAX_FED_LINE_CHARS`].
+#[cfg(feature = "syntax-set")]
+#[test]
+fn no_setting_gives_the_grammar_a_line_past_the_ceiling() {
+    let caps = Caps {
+        max_line_chars: 100_000,
+        ..Caps::default()
+    };
+    let budget = Budget::of(&caps, Instant::now());
+    assert_eq!(budget.max_line_chars, MAX_FED_LINE_CHARS);
+    let lines = vec![
+        "x".repeat(MAX_FED_LINE_CHARS as usize),
+        "x".repeat(MAX_FED_LINE_CHARS as usize + 1),
+    ];
+    let (out, work) = highlight_with(Language::Markdown, &lines, budget, &|| false).unwrap();
+    assert_eq!(out.runs.len(), 2);
+    assert_eq!(work.lines_fed, 1);
+    assert_eq!(work.lines_too_long, 1);
+    assert_eq!(work.longest_fed, MAX_FED_LINE_CHARS);
+}
+
+/// FZ6: the direct call keeps the default caps too, so the fuzz target
+/// and the tests are bounded the way the viewer is.
+#[cfg(feature = "syntax-set")]
+#[test]
+fn the_direct_call_keeps_the_default_caps() {
+    let long = "(".repeat(50_000);
+    let lines = vec!["fn main() {}".to_owned(), long, "let x = 1;".to_owned()];
+    let out = highlight_lines(Language::Rust, &lines, None).unwrap();
+    assert_eq!(out.runs.len(), 3);
+    assert!(out.runs[1].is_empty(), "the long line is plain");
+    assert!(!out.runs[0].is_empty() && !out.runs[2].is_empty());
+}
+
+/// FZ6: a deadline already passed stops before the first line, so the
+/// check runs before every line, not every two hundred.
+#[cfg(feature = "syntax-set")]
+#[test]
+fn a_passed_deadline_stops_before_the_first_line() {
+    let _ = load_syntax_set();
+    let lines = vec!["x = 1".to_owned(); 3];
+    let now = Instant::now();
+    let past = now.checked_sub(Duration::from_secs(1)).unwrap_or(now);
+    let refusal = highlight_lines(Language::Python, &lines, Some(past)).unwrap_err();
+    assert_eq!(refusal.line(), "Highlighting stopped: took too long");
+    assert!(refusal.line().chars().count() <= 40);
+    // The cancel, too, is asked before every line.
+    let calls = std::cell::Cell::new(0u32);
+    let budget = Budget::of(&Caps::default(), Instant::now());
+    let (out, work) = highlight_with(Language::Python, &lines, budget, &|| {
+        calls.set(calls.get() + 1);
+        calls.get() > 1
+    })
+    .unwrap();
+    assert_eq!(work.lines_fed, 1, "cancelled before the second line");
+    assert_eq!(out.runs.len(), 1);
+}
+
+/// FZ6: the worst lines built, at the product's ceiling, in every
+/// language: at the ceiling they are given to the grammar, one byte over
+/// they stay plain. Counted work, no clock; the times are in the probes.
+#[cfg(feature = "syntax-set")]
+#[test]
+fn the_worst_lines_built_stop_at_the_ceiling() {
+    let budget = Budget::of(
+        &Caps::default(),
+        Instant::now() + Duration::from_secs(3_600),
+    );
+    assert_eq!(budget.max_line_bytes, 500);
+    assert_eq!(budget.max_line_chars, 500);
+    for language in Language::ALL {
+        for piece in WORST_PIECES {
+            let at = piece.repeat(500 / piece.len());
+            let mut over = at.clone();
+            while over.len() <= 500 {
+                over.push_str(piece);
+            }
+            let lines = vec![at.clone(), over, "\u{e9}".repeat(300)];
+            let (out, work) = highlight_with(language, &lines, budget, &|| false)
+                .unwrap_or_else(|r| panic!("{} {piece:?}: {}", language.name(), r.line()));
+            assert_eq!(out.runs.len(), 3, "every line kept");
+            assert!(work.longest_fed_bytes <= 500, "{work:?}");
+            assert_eq!(work.lines_fed, 1, "{} {piece:?}: {work:?}", language.name());
+            assert_eq!(work.lines_too_long, 2, "600 bytes in 300 letters is over");
+            assert!(out.runs[1].is_empty() && out.runs[2].is_empty());
+        }
+    }
+}
+
+/// FZ6 (R17): a fence naming a language off the allow-list reaches the
+/// grammar without its name; one on the list keeps it. The text is
+/// unchanged; only the grammar's copy is.
+#[cfg(feature = "syntax-set")]
+#[test]
+fn fences_off_the_allow_list_reach_the_grammar_unnamed() {
+    let lines: Vec<String> = [
+        "# Title",
+        "```js",
+        "var a = 1;",
+        "```",
+        "~~~~ c extra",
+        "```js inside, not a fence end",
+        "~~~~",
+        "```rust",
+        "fn main() {}",
+        "```",
+        "```",
+        "plain",
+        "```",
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect();
+    let budget = Budget::of(
+        &Caps::default(),
+        Instant::now() + Duration::from_secs(3_600),
+    );
+    let (out, work) = highlight_with(Language::Markdown, &lines, budget, &|| false).unwrap();
+    assert_eq!(
+        work.fences_unnamed, 2,
+        "js and c, not rust, not the line inside"
+    );
+    assert_eq!(out.runs.len(), lines.len());
+    for (line, runs) in lines.iter().zip(&out.runs) {
+        assert!(runs_fit(line, runs), "{line:?} {runs:?}");
+    }
+    let mut open = None;
+    let (fed, unnamed) = markdown_fed("  ```js  ", &mut open);
+    assert!(unnamed);
+    assert_eq!(fed, "  ```    ", "the same length, in spaces");
+    let (fed, unnamed) = markdown_fed("```js", &mut open);
+    assert!(!unnamed && fed == "```js", "inside a block it is text");
+    let (_, _) = markdown_fed("```", &mut open);
+    assert!(open.is_none(), "closed");
+    assert_eq!(fence_of("    ```js"), None, "four spaces is indented code");
+    assert_eq!(fence_of("`` x"), None);
+    assert_eq!(
+        fence_of("``` a`b"),
+        None,
+        "a backtick fence's info has none"
+    );
+}
+
+/// FZ6: the nine grammars are warmed at load, before any deadline starts,
+/// so a grammar's first use is never counted against one.
+#[cfg(feature = "syntax-set")]
+#[test]
+fn the_load_warms_all_nine_grammars_before_any_deadline() {
+    let _ = load_syntax_set();
+    assert_eq!(engine::warmed(), Some(Language::ALL.len()));
+}
+
+/// FZ6's probe of how one line's cost grows with its length, for the
+/// slowest pieces the first probe found. Run by hand.
+#[cfg(feature = "syntax-set")]
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn fz6_probe_line_growth() {
+    let _ = load_syntax_set();
+    let unbounded = Budget {
+        max_bytes: u64::MAX,
+        max_lines: u64::MAX,
+        max_line_chars: u64::MAX,
+        max_line_bytes: u64::MAX,
+        deadline: None,
+    };
+    for bytes in [250usize, 400, 500, 750, 1_000] {
+        let mut worst: Vec<(Duration, String)> = Vec::new();
+        for language in Language::ALL {
+            for piece in WORST_PIECES {
+                let line = piece.repeat((bytes / piece.len()).max(1));
+                // The second of two runs: the grammar is warm.
+                let _ = highlight_with(language, std::slice::from_ref(&line), unbounded, &|| false);
+                let started = Instant::now();
+                let _ = highlight_with(language, &[line], unbounded, &|| false);
+                worst.push((started.elapsed(), format!("{} {piece:?}", language.name())));
+            }
+        }
+        worst.sort_by_key(|w| std::cmp::Reverse(w.0));
+        for (took, what) in worst.iter().take(4) {
+            eprintln!("FZ6 growth: {bytes} B, {took:?}, {what}");
+        }
+    }
+}
+
+/// The pieces whose repetition makes the slowest lines, from the first
+/// probe, with their neighbors.
+#[cfg(feature = "syntax-set")]
+const WORST_PIECES: [&str; 24] = [
+    "`", "``", "~", "~~", "`a", "~a", " ", "  ", "\t", "\r", "a", "\u{e9}", "fn", "x", "a.", "a_",
+    "0x", "*", "_", "**", "a=\"", "<a ", "${", "\\",
+];
+
+/// FZ6's probe of one fuzz input, named by `DIRO_FZ6_INPUT`: where its
+/// time goes, the symbols' scan apart from the grammar. Run by hand.
+#[cfg(feature = "syntax-set")]
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn fz6_probe_one_input() {
+    let Ok(path) = std::env::var("DIRO_FZ6_INPUT") else {
+        return;
+    };
+    let data = std::fs::read(path).unwrap();
+    let (&pick, rest) = data.split_first().unwrap();
+    let language = Language::ALL[usize::from(pick) % Language::ALL.len()];
+    let text = String::from_utf8_lossy(rest);
+    let lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let _ = load_syntax_set();
+    let started = Instant::now();
+    let _ = structure_symbols(language, &lines);
+    eprintln!(
+        "FZ6 input: {} symbols {:?}",
+        language.name(),
+        started.elapsed()
+    );
+    let mut budget = Budget::of(
+        &Caps::default(),
+        Instant::now() + Duration::from_secs(3_600),
+    );
+    budget.max_line_bytes = 64;
+    for round in 0..2 {
+        let started = Instant::now();
+        let (_, work) = highlight_with(language, &lines, budget, &|| false).unwrap();
+        eprintln!("FZ6 input: round {round} {:?} {work:?}", started.elapsed());
+    }
+    for (n, line) in lines.iter().enumerate() {
+        let started = Instant::now();
+        let _ = highlight_with(language, std::slice::from_ref(line), budget, &|| false);
+        eprintln!(
+            "FZ6 input: line {n}, {} B, {:?}",
+            line.len(),
+            started.elapsed()
+        );
+    }
+}
+
+/// FZ6's probe of first use: the syntax set's load, then Markdown, then a
+/// Markdown file whose fences name twelve languages, then each again.
+/// Run alone, in a fresh process, by hand.
+#[cfg(feature = "syntax-set")]
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn fz6_probe_first_use() {
+    let started = Instant::now();
+    let _ = load_syntax_set();
+    eprintln!("FZ6 first use: load {:?}", started.elapsed());
+    let fences: Vec<String> = [
+        "js",
+        "c",
+        "cpp",
+        "java",
+        "go",
+        "sql",
+        "php",
+        "ruby",
+        "typescript",
+        "haskell",
+        "perl",
+        "latex",
+    ]
+    .iter()
+    .flat_map(|l| {
+        [
+            format!("```{l}"),
+            "a = b(1, \"x\") // y".to_owned(),
+            "```".to_owned(),
+        ]
+    })
+    .collect();
+    let plain = vec!["# Plain".to_owned(), "Some *text* and `code`.".to_owned()];
+    let script = vec![
+        "<html><head><style>body { margin: 0; }</style>".to_owned(),
+        "<script>var a = () => [1].map(x => x * 2);</script>".to_owned(),
+        "</head></html>".to_owned(),
+    ];
+    let unbounded = Budget {
+        max_bytes: u64::MAX,
+        max_lines: u64::MAX,
+        max_line_chars: u64::MAX,
+        max_line_bytes: u64::MAX,
+        deadline: None,
+    };
+    for (name, language, lines) in [
+        ("plain Markdown", Language::Markdown, &plain),
+        ("plain Markdown again", Language::Markdown, &plain),
+        ("Markdown, 12 fences", Language::Markdown, &fences),
+        ("Markdown, 12 fences again", Language::Markdown, &fences),
+        ("HTML, style and script", Language::Html, &script),
+        ("HTML again", Language::Html, &script),
+    ] {
+        let started = Instant::now();
+        let _ = highlight_with(language, lines, unbounded, &|| false);
+        eprintln!("FZ6 first use: {name} {:?}", started.elapsed());
+    }
+}
+
+/// FZ6's probe: the slowest constructed inputs per language, printed
+/// with their times. Not a check; run by hand with `--ignored
+/// --no-capture` in a release build.
+#[cfg(feature = "syntax-set")]
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn fz6_probe_slowest_inputs() {
+    let pieces = [
+        "(", ")", "[", "]", "{", "}", "<", ">", "\"", "'", "`", "\\", "/", "*", "#", "?", ":", ";",
+        ",", ".", "=", "!", "-", "+", "|", "&", "$", "%", "@", "~", "^", " ", "\t", "a", "fn",
+        "def", "let", "0", "1", "x", "//", "/*", "*/", "<!--", "-->", "```", "#!", "\u{e9}", "\r",
+        "a ", "- ", ": ", "a:", "${", "$(", "\\\"", "'a", "<a", "a=", "a.", "0.", "0x", "_", "a_",
+        "a-", "# ", "* ", "[a", "](", "![", "<a ", "a=\"", "url(", "@media", "r#", "\"\\", "'\\",
+        "${a", "$((", "<<", "<<<", "a:\n", "  ", "* a", "**", "__", "~~",
+    ];
+    let _ = load_syntax_set();
+    let mut worst: Vec<(Duration, String, String)> = Vec::new();
+    for language in Language::ALL {
+        for piece in pieces {
+            for shape in ["one line", "lines of 80"] {
+                let n = 4_000 / piece.len().max(1);
+                let text = piece.repeat(n);
+                let lines: Vec<String> = if shape == "one line" {
+                    vec![text.replace('\n', " ")]
+                } else {
+                    let chars: Vec<char> = text.chars().collect();
+                    chars.chunks(80).map(|c| c.iter().collect()).collect()
+                };
+                // Unbounded, as the fuzz target called it before FZ6: every
+                // line given whole, no deadline.
+                let unbounded = Budget {
+                    max_bytes: u64::MAX,
+                    max_lines: u64::MAX,
+                    max_line_chars: u64::MAX,
+                    max_line_bytes: u64::MAX,
+                    deadline: None,
+                };
+                let started = Instant::now();
+                let _ = highlight_with(language, &lines, unbounded, &|| false);
+                let before = started.elapsed();
+                let started = Instant::now();
+                let _ = highlight_lines(
+                    language,
+                    &lines,
+                    Some(Instant::now() + Duration::from_secs(1)),
+                );
+                let after = started.elapsed();
+                worst.push((
+                    before,
+                    language.name().to_owned(),
+                    format!("{piece:?} x{n}, {shape}, after {after:?}"),
+                ));
+            }
+        }
+    }
+    worst.sort_by_key(|w| std::cmp::Reverse(w.0));
+    for (took, language, what) in worst.iter().take(40) {
+        eprintln!("FZ6: {took:?} {language} {what}");
+    }
+}

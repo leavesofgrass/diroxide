@@ -1,0 +1,4 @@
+O<!DOCTYPE html>
+<html><head><style>body { margin: 0; color: #222; }</style>
+<script>var a = function () { return [1, 2, 3].map(x => x * 2); }; class B extends C { get x() { return `t${a}`; } }</script>
+</head><body><p onclick="alert(1)" style="color: red">x</p><h1 <h1 <h1 <h1 <h1 <h1 <h1 <h1</body></html>

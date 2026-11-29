@@ -1,0 +1,22 @@
+Z# Fences
+
+```js
+var a = function () { return [1, 2, 3].map(x => x * 2); };
+```
+
+```c
+int main(void) { return 0; }
+```
+
+~~~~ sql extra words
+SELECT a FROM t;
+```js inside the block, not its end
+~~~~
+
+```rust
+fn main() {}
+```
+
+```python
+x = 1
+```
