@@ -1,6 +1,6 @@
 # The details view
 
-This guide covers the details view: Alt+Enter on a file, folder or archive, the facts it lists and the order they come in, the Privacy and Checksum rows, Show all with ExifTool, and the three commands that take a file's details without opening the list: Say details, Copy details and Copy all details.
+This guide covers the details view: Alt+Enter on a file, folder or archive, the facts it lists and the order they come in, the Privacy and Checksum rows, Show all with ExifTool, and the three commands that take a file's details without opening the list: Say details, Copy details and Copy all details. It also covers the extended-attribute editor, which lists the small named items a file system keeps beside a file and adds, changes and removes them.
 
 The short version: Details lists every fact diroxide has about the focused entry, one fact on each row, its label first, in a fixed order. The list opens at once with what the panel already knows. The facts from inside the file arrive a moment later and join the list, and the focus stays on the row you were on.
 
@@ -79,6 +79,61 @@ Both put the details on the clipboard, one fact a line, with the title first: "D
 
 Say details, Copy details and Copy all details have no key. They are in the File menu and the palette, and you can give any of them a key in `keymap.toml` ([Customizing keys](customizing-keys.md)) or a button in a bank.
 
+## Extended attributes
+
+An extended attribute is a small named item that the file system keeps beside a file: a note, a label from another program, or on Windows a stream such as the mark that says a file was downloaded. Windows calls them streams. The editor lists them for one file, and adds, changes and removes them.
+
+Extended attributes is in the File menu and in the palette, with no key of its own. It acts on the focused entry. With several marked it says "Several marked; showing the focused one." first.
+
+### What can change, and what protects it
+
+An item is a part of the file as the system sees it, so a change here is a change to the file's own data. What protects you:
+
+- A system item is never changed. The system decides which names are its own, and the editor asks the same question. On Linux every name that does not start with `user.` counts. A row for one says "read only".
+- Add never replaces an item. A name that is there already is refused.
+- Only plain text is edited. Plain text is valid text with no line break, no tab, no other hidden or control character, and no byte order mark at the start. Anything else is shown as bytes, read only, and cannot be edited.
+- An item over 1,048,576 bytes is never changed or removed, because Undo could not keep it.
+- Remove asks first, and the question starts on No.
+- Every change is checked again against a fresh reading just before it runs. If another program changed the item in between, nothing is done.
+- Each change is one job with one Undo.
+
+What is not protected: a removed or changed item is not in the trash. Undo is the only way back.
+
+### The list
+
+You hear "Reading attributes of f1.txt" while it is read. Then the list opens, named by what it holds: "Extended attributes of f1.txt: 3". On Windows, where every item is a stream: "Streams of f1.txt: 2, 1 by the system". With none, the name ends in the word none.
+
+Each row puts the name first, then what the item is:
+
+- "user.note, text, 12 bytes": plain text you can edit.
+- "user.icon, bytes, 4 bytes, read only": not plain text.
+- "security.selinux, system, read only": the system's own.
+- "user.big, too large, 5.0 MB, read only": over the size limit.
+
+The last row is "Add attribute". A place that keeps no extended items, such as a remote place or a FAT or exFAT drive, says "Extended items: not available here".
+
+### An item's value
+
+Enter on a row shows the item's value in a list of its own. A text value is one row: "Value: hello there!". An empty one is "Value: empty". A system item says why it is read only first.
+
+Bytes are shown after "Bytes, read only: 4 bytes", in lines of 16 bytes as hexadecimal pairs, at most the first 4,096 bytes, and a last line says how many more there are: "904 more bytes not shown". The Zone.Identifier stream that Windows puts on a downloaded file holds line breaks, so it is shown as bytes and its value cannot be edited.
+
+After the value come the actions that are allowed: "Edit value" for plain text, and "Remove attribute" for anything that is not a system item and not too large. Escape goes back to the list.
+
+### Add, Edit value and Remove
+
+- **Add attribute.** A field asks for the new item's name, and then another for its value. A name is refused before anything is written when it is empty ("No name typed; nothing was added."), longer than 255 bytes ("Name too long: over 255 bytes"), holds a hidden character or a private-use character, a colon ("Name has a colon: user.a:b"), a slash or a backslash, or is a system name ("System name, refused: security.selinux"). A name that is there already says "Already there: user.note. Use Edit value". A value that is not plain text says "Not text; only text values are written."
+- **Edit value.** The field holds the present value, so you hear what you are replacing before you type. The same value says "Same value; nothing was changed." A system item says "System item, read only: security.selinux", and bytes say "Bytes, read only: user.icon".
+- **Remove attribute.** The question is "Remove user.note from f1.txt?" and starts on No. The listing under it says "The old value is kept for Undo." Escape says the item stays, as in "user.icon stays."
+
+A change says what is starting, "Changing user.note on f1.txt", and what it did: "Changed user.note on f1.txt.", "Added user.note to f1.txt." or "Removed user.note from f1.txt." If the item changed in between: "Changed since read; not done: user.note". If it is gone: "Gone: user.gone. Nothing was changed." The list reads again, so it shows the new state.
+
+Add attribute, Edit attribute value and Remove attribute are also commands in the palette, which work while the list or a value is open. They have no keys. Without a list open, they say "Open Extended attributes first."
+
+### Undo
+
+Close the list, then press Ctrl+Z in the panel. It puts the old value back, or the removed item, or removes the added one: "Undid attribute edit: 1 item is back".
+
 ## From a shell
 
 `diro info` prints a file's details as plain lines, for scripts and for a Braille display. The first line is the name, a colon and the one-line summary that Say details says, such as "PNG, 4 by 3, 8-bit RGBA" with the size after it. Then each detail comes one a line, label first, in the order above.
@@ -99,6 +154,10 @@ The exit codes are 0 when every file was read, 1 when a file could not be, and 2
 - "You can" is advice: it is what the system answers now for this account, and another program using the file can still stop a change.
 - On macOS the access list is not read in this alpha: "Access list: not read on this system". macOS, a system with SELinux turned on and a real Windows account that is not the owner were not tried.
 - Nothing about the order of rows, "Read 9 more details" or how Show all pans on a Braille display has been heard yet.
+- The extended-attribute editor is opened from the File menu or the palette, not from a row of the details list.
+- Only plain text is edited, and an item over 1,048,576 bytes is not changed. Several marked entries open the editor for the focused one only.
+- A long text value is one long row, the word Value first; nothing cuts it.
+- The editor was tried on Windows only, and only through a stand-in for the file system. Linux and macOS attributes, real NTFS streams, a FAT or exFAT drive, a remote place and a screen reader were not tried.
 
 ## See also
 
@@ -110,6 +169,7 @@ The exit codes are 0 when every file was read, 1 when a file could not be, and 2
 - [File types and groups](file-types.md), for "Type:" and "File group:"
 - [Tools and diro doctor](tools.md), for ExifTool and ffprobe
 - [The quick view](quick-view.md)
+- [Operations and undo](operations.md), for Undo
 - [Privacy](privacy.md)
 - [Known limits](known-limits.md)
 - [The documentation index](README.md)
