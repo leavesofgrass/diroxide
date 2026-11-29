@@ -6,8 +6,11 @@ Window "work - diroxide"
         Label "Finding duplicates in <dir>/work. 1 group, 2 files, 14 bytes to free." live=polite
       Dialog "Duplicates, 1 group"
         GenericContainer ""
-          Label "Enter on a group lists its copies, where Enter marks or keeps one. Choose copies to keep marks all but one in each group. Trash the marked asks first. One copy of each group always stays."
+          Label "Enter on a group lists its copies, where Enter marks or keeps one. Choose copies to keep marks all but one in each group. Moving the marked to the trash can be undone. Links and delete for good list what they do and ask first; delete for good has no undo. One copy of each group always stays."
         ListBox "Duplicates, 1 group"
-          ListBoxOption "Group 1 of 1, 2 copies, 14 bytes each, 14 bytes to free, none marked" 1 of 3 FOCUS
-          ListBoxOption "Choose copies to keep" 2 of 3
-          ListBoxOption "Trash the marked: none marked yet" 3 of 3
+          ListBoxOption "Group 1 of 1, 2 copies, 14 bytes each, 14 bytes to free, none marked" 1 of 6 FOCUS
+          ListBoxOption "Choose copies to keep" 2 of 6
+          ListBoxOption "Move the marked to the trash, none marked yet" 3 of 6
+          ListBoxOption "Replace the marked with hard links" 4 of 6
+          ListBoxOption "Replace the marked with symbolic links" 5 of 6
+          ListBoxOption "Delete the marked for good" 6 of 6

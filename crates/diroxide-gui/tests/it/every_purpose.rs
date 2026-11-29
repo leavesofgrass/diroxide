@@ -49,8 +49,10 @@ const UNREACHABLE: &[(&str, &str)] = &[];
 /// alpha 5's 37: batch rename's 17, compare and synchronize's 6,
 /// duplicates' 7 and the lists' 7 (lane AS added FlatCopy, the
 /// keep-folders question); and alpha 6's 22: saved tasks and scripts'
-/// 11, the extended-attribute editor's 6, tags and labels as text's 5.
-const PURPOSES: usize = 175;
+/// 11, the extended-attribute editor's 6, tags and labels as text's 5,
+/// and the duplicates' follow-ups' 4 (lane FA: the link's kind and
+/// question, the delete for good's question and its typed count).
+const PURPOSES: usize = 179;
 
 /// The purposes whose scenario may say "not made on this system", each
 /// for its reason: a symbolic link needs Developer Mode on Windows; the
@@ -718,6 +720,7 @@ fn tags_scenarios() -> Vec<(&'static str, &'static str, Open)> {
                 },
                 now,
             );
+            rig.settle();
             rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("LabelsChange"));
             Some(rig)
         }),
@@ -1005,11 +1008,112 @@ fn dups_scenarios() -> Vec<(&'static str, &'static str, Open)> {
             rig.run("dups.keep");
             rig.press("enter");
             rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("DupsGroups"));
-            choose(&mut rig, "Trash the marked");
+            choose(&mut rig, "Move the marked to the trash");
             rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("DupsTrash"));
             Some(rig)
         }),
+        ("DupsLinkKind", "Which kind of link", |root| {
+            let mut rig = dups_marked(root);
+            rig.run("dups.link");
+            rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("DupsLinkKind"));
+            Some(rig)
+        }),
+        // The question only: no scenario answers Yes to a link.
+        ("DupsLink", "Link 1 copy", |root| {
+            let mut rig = dups_marked(root);
+            answer(&mut rig, "hard");
+            rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("DupsLink"));
+            Some(rig)
+        }),
+        // The question only: no scenario answers Yes to it.
+        ("DupsForGood", "Delete 1 file for good", |root| {
+            let mut rig = dups_marked(root);
+            answer(&mut rig, "for-good");
+            rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("DupsForGood"));
+            Some(rig)
+        }),
+        // The field only: nothing is typed into it.
+        ("DupsForGoodCount", "Type 1 to delete", |root| {
+            Some(dups_for_good_count(root))
+        }),
     ]
+}
+
+/// The delete for good's typed-count field (lane FA), on the lead's
+/// ruling the one scenario that answers Yes to DupsForGood: that Yes
+/// only opens the field. Over the test's own folder, the trash a double
+/// that holds one made-up item, never the owner's. Nothing is typed.
+fn dups_for_good_count(root: &Path) -> Rig {
+    let work = root.join("work");
+    std::fs::create_dir_all(work.join("Photos")).unwrap();
+    std::fs::write(work.join("copy-one.txt"), b"the same words").unwrap();
+    std::fs::write(work.join("Photos").join("copy-two.txt"), b"the same words").unwrap();
+    let gone = diroxide_core::Place::parse(work.join("gone.txt").to_str().unwrap()).unwrap();
+    let mut rig = window_over(root, Doubles::default(), Some(OneItemBin::holding(gone)));
+    rig.run("dups.find");
+    rig.press("enter");
+    choose(&mut rig, "Find now");
+    rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("DupsGroups"));
+    rig.run("dups.keep");
+    rig.press("enter");
+    rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("DupsGroups"));
+    answer(&mut rig, "for-good");
+    rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("DupsForGood"));
+    let Some((dialog, _)) = rig.f.app().dialog() else {
+        return rig;
+    };
+    let now = rig.now;
+    rig.f.event(
+        &mut HostOf(&mut rig.h),
+        AppEvent::Answer {
+            dialog,
+            answer: Answer::Yes,
+        },
+        now,
+    );
+    // The window draws the field, as after any step.
+    rig.settle();
+    rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("DupsForGoodCount"));
+    rig
+}
+
+/// The typed-count field says what to type, takes nothing, and Escape
+/// leaves it with both copies still on the disk.
+#[test]
+fn the_delete_for_good_count_field_deletes_nothing_on_escape() {
+    let root = tempfile::Builder::new()
+        .prefix("gui-it-for-good-")
+        .tempdir()
+        .unwrap();
+    let mut rig = dups_for_good_count(root.path());
+    assert_eq!(rig.f.app().dialog_purpose(), Some("DupsForGoodCount"));
+    let (name, role, control) = checked(&rig).unwrap();
+    assert_eq!(name, "Type 1 to delete 1 file for good");
+    assert_eq!(control, name);
+    assert_eq!(control.chars().count(), 32);
+    assert_eq!(role, Role::TextInput);
+    rig.press("escape");
+    rig.settle();
+    let work = root.path().join("work");
+    assert!(work.join("copy-one.txt").exists());
+    assert!(work.join("Photos").join("copy-two.txt").exists());
+    assert!(
+        rig.spoken()
+            .iter()
+            .any(|s| s.contains("Nothing deleted for good.")),
+        "{:?}",
+        rig.spoken()
+    );
+}
+
+/// The duplicates' groups with the copies to go marked by the keep rule
+/// (lane FA): the action rows act on them.
+fn dups_marked(root: &Path) -> Rig {
+    let mut rig = dups_groups(root);
+    rig.run("dups.keep");
+    rig.press("enter");
+    rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("DupsGroups"));
+    rig
 }
 
 /// A collection, Trip, holding notes.txt (lane LA).

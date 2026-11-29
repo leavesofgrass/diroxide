@@ -223,8 +223,9 @@ pub fn side_word(side: Side) -> &'static str {
 }
 
 /// A panel's tab after what it shows, a comma first: ", tab 2 of 3", with
-/// the lock when one holds (", tab 2 of 3, locked"); empty with one tab,
-/// so a panel of one tab says nothing of tabs (the app's rule, lane TB).
+/// the lock when one holds (", tab 2 of 3, locked"); a lone tab says its
+/// lock alone (", locked", lane VF), and a lone free tab nothing, so a
+/// panel of one tab says nothing of tabs (the app's rule, lane TB).
 pub fn tab_after(app: &App, side: Side) -> String {
     app.tab_title_words(side)
         .map(|tab| format!(", {tab}"))
