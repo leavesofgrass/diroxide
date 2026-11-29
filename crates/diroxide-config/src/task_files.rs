@@ -97,6 +97,19 @@ fn is_plain(stem: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+/// Whether a stem is a name Windows keeps for a device (`con`, `nul`,
+/// `com1`), in any case: `tasks/con.toml` would be a device on older
+/// Windows, so the writer never makes one.
+fn is_device_name(stem: &str) -> bool {
+    let lower = stem.to_ascii_lowercase();
+    matches!(lower.as_str(), "con" | "prn" | "aux" | "nul")
+        || ["com", "lpt"].iter().any(|prefix| {
+            lower
+                .strip_prefix(prefix)
+                .is_some_and(|n| n.len() == 1 && (b'1'..=b'9').contains(&n.as_bytes()[0]))
+        })
+}
+
 /// The line a key is first written on in `text`, counted from 1: the
 /// first line whose text starts with the key and an equals sign.
 fn line_of_key(text: &str, key: &str) -> Option<usize> {
@@ -311,7 +324,8 @@ pub struct SavedTask {
 /// the file's path (alpha 6, ruling R3). Every refusal is a sentence that
 /// names the task first, and nothing is written:
 ///
-/// - a name that is not a plain stem (letters, digits, `-` and `_`);
+/// - a name that is not a plain stem (letters, digits, `-` and `_`), or
+///   is one Windows keeps for a device (`con`, `nul`, `com1`);
 /// - with `was` as `None`, a new task: any file of that name, which
 ///   holds another task ("Task photos-to-nas exists already; nothing was
 ///   saved.");
@@ -336,6 +350,11 @@ pub fn save_task(
     if !is_plain(stem) {
         return Err(format!(
             "Task {stem} not saved: a task's name may hold only letters, digits, - and _."
+        ));
+    }
+    if is_device_name(stem) {
+        return Err(format!(
+            "Task {stem} not saved: Windows keeps that name for a device."
         ));
     }
     let path = task_path(paths, stem);
@@ -713,6 +732,31 @@ mod tests {
                 .unwrap_err()
                 .starts_with("Task Photos to nas not saved: a task's name may hold only")
         );
+    }
+
+    /// The review's finding 13: a name Windows keeps for a device is
+    /// refused in words, in any case; a name that only starts like one
+    /// is not.
+    #[test]
+    fn a_device_name_is_never_written() {
+        let dir = scratch();
+        let paths = Paths::new(dir.path().join("config"), dir.path().join("state"));
+        let photos = read_task(PHOTOS, "photos-to-nas").unwrap();
+        for name in ["con", "NUL", "Aux", "prn", "com1", "LPT9"] {
+            let mut task = photos.clone();
+            task.name = name.to_owned();
+            let said = save_task(&paths, &task, None).unwrap_err();
+            assert_eq!(
+                said,
+                format!("Task {name} not saved: Windows keeps that name for a device.")
+            );
+            assert!(!task_path(&paths, name).exists());
+        }
+        for name in ["console", "com10", "com0", "nul-scans", "lpt"] {
+            let mut task = photos.clone();
+            task.name = name.to_owned();
+            assert!(save_task(&paths, &task, None).is_ok(), "{name}");
+        }
     }
 
     /// A new task's text, as the writer makes it.
