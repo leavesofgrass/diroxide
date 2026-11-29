@@ -1131,6 +1131,98 @@ fn a_cancelled_read_at_the_yes_renames_nothing_and_shows_the_preview() {
     assert_eq!(f.names(), PHOTOS);
 }
 
+/// Ruling 2: a batch rename's job goes through the queue already. Over a
+/// made-up host served by the fake, with the queue paused, the job waits
+/// after the Yes, nothing is renamed, and it runs when the queue goes on;
+/// one Undo brings every name back.
+#[test]
+fn a_batch_rename_waits_in_the_queue_and_runs_when_it_goes_on() {
+    use diroxide_ops::FakeProvider;
+    use diroxide_vfs::Registry;
+    let remote = |path: &str| Place::parse(&format!("sftp://build{path}")).unwrap();
+    let fake = FakeProvider::new();
+    fake.add_folder(&remote("/photos"));
+    for name in PHOTOS {
+        fake.add_file(&remote(&format!("/photos/{name}")), name.as_bytes());
+    }
+    let mut registry = Registry::new();
+    registry.set_local(Arc::new(FakeProvider::new()));
+    registry.register("sftp", Arc::new(fake.clone()));
+    let mut options = AppOptions::new(remote("/photos"), remote("/"));
+    options.settings.dialog_settle_ms = 0;
+    let mut app = App::new(options);
+    app.set_tool_runner(Arc::new(diroxide_vfs::NoTools));
+    let mut runtime = Runtime::new(Arc::new(registry)).with_trash_bin(Arc::new(fake.trash_list()));
+    let start = app.start();
+    runtime.run_until_idle(&mut app, start);
+    let run = |app: &mut App, runtime: &mut Runtime, id: CommandId| {
+        let effects = app.dispatch(&Command::new(id));
+        announced(runtime.run_until_idle(app, effects))
+    };
+    run(&mut app, &mut runtime, ids::SELECT_ALL);
+    run(&mut app, &mut runtime, ids::JOBS_PAUSE_QUEUE);
+    run(&mut app, &mut runtime, ids::BATCH_RENAME);
+    let enter = |app: &mut App, runtime: &mut Runtime, row: &str| {
+        match app.dialogs.last_mut() {
+            Some((_, Dialog::Choose { list, .. })) => assert!(list.focus_id(row)),
+            _ => panic!("no list"),
+        }
+        let effects = app.dispatch(&Command::new(ids::ACCEPT));
+        announced(runtime.run_until_idle(app, effects))
+    };
+    let answer = |app: &mut App, runtime: &mut Runtime, text: &str| {
+        match app.dialogs.last_mut() {
+            Some((_, Dialog::Edit { field, .. })) => field.set_text(text),
+            _ => panic!("no field"),
+        }
+        let effects = app.dispatch(&Command::new(ids::ACCEPT));
+        announced(runtime.run_until_idle(app, effects))
+    };
+    enter(&mut app, &mut runtime, "add");
+    enter(&mut app, &mut runtime, "replace");
+    answer(&mut app, &mut runtime, "IMG_");
+    answer(&mut app, &mut runtime, "trip-");
+    enter(&mut app, &mut runtime, "apply");
+    let effects = app.handle(AppEvent::Key(Key::parse("y").unwrap()));
+    runtime.run_until_idle(&mut app, effects);
+    // It waits: on the Jobs list, nothing renamed.
+    let job = app.jobs.ids()[0];
+    assert!(app.jobs.waits(job), "the job waits in the queue");
+    let row = app.jobs.row_of(job).unwrap();
+    assert_eq!(row, "Waiting 1 of 1: rename 3 items");
+    assert_eq!(row.chars().count(), 30);
+    assert!(fake.exists(&remote("/photos/IMG_0001.jpg")));
+    // One source changes while the job waits: the engine's own check of
+    // that entry decides, and it is not renamed.
+    fake.vanish(&remote("/photos/IMG_0002.jpg"));
+    fake.add_file(&remote("/photos/IMG_0002.jpg"), b"changed while it waited");
+    // The queue goes on: it runs, one job, one undo.
+    let said = run(&mut app, &mut runtime, ids::JOBS_RESUME_QUEUE);
+    assert!(
+        said.contains(&"Rename started: 3 items".to_owned()),
+        "{said:?}"
+    );
+    // The changed source is not renamed, and the line says so once, the
+    // counts first, then the engine's reason.
+    let line = "2 renamed, 1 not: it changed since the plan: another entry has its name";
+    assert_eq!(said.iter().filter(|s| *s == line).count(), 1, "{said:?}");
+    assert!(!said.iter().any(|s| s.starts_with("Renamed ")), "{said:?}");
+    assert!(diroxide_core::format::within_cells(
+        line,
+        "2 renamed, 1 not"
+    ));
+    assert_eq!(
+        fake.contents(&remote("/photos/IMG_0002.jpg")).unwrap(),
+        b"changed while it waited"
+    );
+    assert!(!fake.exists(&remote("/photos/trip-0002.jpg")));
+    assert!(fake.exists(&remote("/photos/trip-0001.jpg")));
+    assert!(!fake.exists(&remote("/photos/IMG_0001.jpg")));
+    run(&mut app, &mut runtime, ids::UNDO);
+    assert!(fake.exists(&remote("/photos/IMG_0001.jpg")));
+    assert!(fake.exists(&remote("/photos/IMG_0003.jpg")));
+}
+
 // ----- The two new rules in the Tidy list (lane SF, ruling 11) -----
 
 #[test]
