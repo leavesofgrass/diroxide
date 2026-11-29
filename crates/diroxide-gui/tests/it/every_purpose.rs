@@ -749,6 +749,7 @@ fn rename_rules(root: &Path) -> Rig {
     mark(&mut rig, &["a.txt", "b.txt"]);
     rig.run("rename.batch");
     rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("RenameRules"));
+    planned(&mut rig);
     rig
 }
 
@@ -762,7 +763,26 @@ fn rename_with_rule(root: &Path) -> Rig {
     rig.type_text("c");
     rig.press("enter");
     rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("RenameRules"));
+    planned(&mut rig);
     rig
+}
+
+/// Settles until the batch rename's plan has arrived (lane SF: every
+/// plan is made on a worker): no row and no name of the open dialog says
+/// "Planning" any more.
+fn planned(rig: &mut Rig) {
+    rig.settle_until(|rig| {
+        !rig.dialog_walk()
+            .iter()
+            .any(|(_, name)| name.starts_with("Planning"))
+    });
+}
+
+/// The rename preview, its plan arrived.
+fn preview(rig: &mut Rig) {
+    answer(rig, "count");
+    rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("RenamePreview"));
+    planned(rig);
 }
 
 /// Batch rename (alpha 5, lane RA): the rules list, its prompts and
@@ -812,18 +832,18 @@ fn rename_scenarios() -> Vec<(&'static str, &'static str, Open)> {
         }),
         ("RenamePreview", "", |root| {
             let mut rig = rename_with_rule(root);
-            answer(&mut rig, "count");
+            preview(&mut rig);
             Some(rig)
         }),
         ("RenameRow", "", |root| {
             let mut rig = rename_with_rule(root);
-            answer(&mut rig, "count");
+            preview(&mut rig);
             answer(&mut rig, "0");
             Some(rig)
         }),
         ("RenameRowName", "", |root| {
             let mut rig = rename_with_rule(root);
-            answer(&mut rig, "count");
+            preview(&mut rig);
             answer(&mut rig, "0");
             answer(&mut rig, "edit");
             Some(rig)
@@ -1075,6 +1095,56 @@ fn dups_for_good_count(root: &Path) -> Rig {
     rig.settle();
     rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("DupsForGoodCount"));
     rig
+}
+
+/// The synchronize plan's and the rules list's new rows (lane SF) reach
+/// lane KA's first prompts: "Save as task" the task's name, "Save as
+/// script" the script's forms. Escape leaves each with nothing saved,
+/// and the plan or list still open with the same rows.
+#[test]
+fn the_save_rows_reach_the_first_prompt_and_escape_saves_nothing() {
+    type Make = fn(&Path) -> Rig;
+    let cases: [(&str, &str, Make); 4] = [
+        ("SyncPlan", "Save as task", |root| sync_plan(root)),
+        ("SyncPlan", "Save as script", |root| sync_plan(root)),
+        ("RenameRules", "Save as task", |root| rename_with_rule(root)),
+        ("RenameRules", "Save as script", |root| {
+            rename_with_rule(root)
+        }),
+    ];
+    for (purpose, row, make) in cases {
+        let root = tempfile::Builder::new()
+            .prefix("gui-it-save-row-")
+            .tempdir()
+            .unwrap();
+        let mut rig = make(root.path());
+        assert_eq!(rig.f.app().dialog_purpose(), Some(purpose));
+        let rows = |rig: &Rig| -> Vec<String> {
+            rig.dialog_walk()
+                .into_iter()
+                .filter(|(role, _)| *role == Role::ListBoxOption)
+                .map(|(_, name)| name)
+                .collect()
+        };
+        let before = rows(&rig);
+        choose(&mut rig, row);
+        let first = if row == "Save as task" {
+            "TaskName"
+        } else {
+            "ScriptForms"
+        };
+        rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some(first));
+        assert_eq!(rig.f.app().dialog_purpose(), Some(first), "{purpose} {row}");
+        rig.press("escape");
+        rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some(purpose));
+        assert_eq!(rig.f.app().dialog_purpose(), Some(purpose), "{row}");
+        assert_eq!(rows(&rig), before, "{purpose} {row}: the rows changed");
+        let tasks = root.path().join("config").join(Paths::TASKS);
+        assert!(
+            !tasks.exists() || std::fs::read_dir(&tasks).unwrap().next().is_none(),
+            "a task was saved"
+        );
+    }
 }
 
 /// The typed-count field says what to type, takes nothing, and Escape
@@ -2708,8 +2778,7 @@ fn space_on_a_row_is_said_once() {
         .tempdir()
         .unwrap();
     let mut rig = rename_with_rule(root.path());
-    answer(&mut rig, "count");
-    rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("RenamePreview"));
+    preview(&mut rig);
     rig.press("home");
     heard_once(
         &mut rig,
