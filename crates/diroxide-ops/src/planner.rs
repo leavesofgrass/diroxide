@@ -411,7 +411,11 @@ impl<'a> Planner<'a> {
 
     /// The move of `sources` into `folder`, its steps added to the plan;
     /// with `new_folder`, the folder is not there yet and is made first,
-    /// on its parent's drive. Whether every entry was counted whole.
+    /// with every missing folder above it, shallowest first, each a step
+    /// of its own (and so in the undo), on the drive of the nearest folder
+    /// that is there (alpha 6, lane XL's commit 32). A folder an earlier
+    /// group of the same plan makes is not made twice. Whether every entry
+    /// was counted whole.
     fn moving_into(
         &mut self,
         folder: &Place,
@@ -421,11 +425,28 @@ impl<'a> Planner<'a> {
         let folder = folder.clone();
         let dest_provider = self.provider(&folder)?;
         let dest_entry = if new_folder {
-            let parent = folder.parent().ok_or(OpsError::NoDestination)?;
-            let entry = self.folder(&parent)?;
-            self.plan.steps.push(Step::MakeFolder {
-                place: folder.clone(),
-            });
+            let mut missing = vec![folder.clone()];
+            let mut above = folder.parent().ok_or(OpsError::NoDestination)?;
+            let entry = loop {
+                match self.stat(&above) {
+                    Ok(entry) if entry.kind == EntryKind::Folder => break entry,
+                    Ok(_) => return Err(VfsError::NotAFolder.into()),
+                    Err(OpsError::Vfs(VfsError::NotFound)) => {
+                        missing.push(above.clone());
+                        above = above.parent().ok_or(OpsError::NoDestination)?;
+                    }
+                    Err(error) => return Err(error),
+                }
+            };
+            for place in missing.into_iter().rev() {
+                let planned =
+                    self.plan.steps.iter().any(
+                        |step| matches!(step, Step::MakeFolder { place: made } if *made == place),
+                    );
+                if !planned {
+                    self.plan.steps.push(Step::MakeFolder { place });
+                }
+            }
             entry
         } else {
             self.folder(&folder)?
@@ -1151,8 +1172,13 @@ impl Engine {
     /// does for moves: `copies` gives each source with the folder it goes
     /// into, and a missing folder is made to any depth, each a step in the
     /// plan and in the undo (alpha 6, lane XL's commit 32; Keep folders
-    /// from a flat view). Reserved by the contract step (lane P6): until
-    /// lane XL fills it, it says copies into several folders are not built.
+    /// from a flat view). A group whose folder is there is planned by the
+    /// copy planner, so merges, the same file, clones, names and room are
+    /// checked as for any copy; a group whose folder is not there gets its
+    /// missing folders made first, shallowest first, a folder made once
+    /// for the whole plan, then its sources copied in, the names and the
+    /// room checked against the nearest folder that is there. The
+    /// request's sources are not used.
     pub fn plan_copies(
         &self,
         request: &JobRequest,
@@ -1160,8 +1186,111 @@ impl Engine {
         control: &JobControl,
         sink: &dyn JobSink,
     ) -> Result<Plan, OpsError> {
-        let _ = (request, copies, control, sink);
-        Err(OpsError::NotBuilt("copies into several folders".to_owned()))
+        if request.kind != JobKind::Copy {
+            return Err(OpsError::NotBuilt(request.kind.verb().to_owned()));
+        }
+        if copies.is_empty() {
+            return Err(OpsError::NothingSelected);
+        }
+        let mut groups: Vec<(Place, Vec<Place>)> = Vec::new();
+        for (source, folder) in copies {
+            match groups.iter_mut().find(|(f, _)| f == folder) {
+                Some((_, sources)) => sources.push(source.clone()),
+                None => groups.push((folder.clone(), vec![source.clone()])),
+            }
+        }
+        // One request a group, for the copy planner, which reads its
+        // sources and destination from the request it is given.
+        let subs: Vec<JobRequest> = groups
+            .iter()
+            .map(|(folder, sources)| {
+                let mut sub = request.clone();
+                sub.sources = sources.clone();
+                sub.destination = Some(folder.clone());
+                sub
+            })
+            .collect();
+        let mut planner = Planner::new(self, request, control, sink);
+        for ((folder, sources), sub) in groups.iter().zip(&subs) {
+            let there = match planner.stat(folder) {
+                Ok(entry) if entry.kind == EntryKind::Folder => true,
+                Ok(_) => return Err(VfsError::NotAFolder.into()),
+                Err(OpsError::Vfs(VfsError::NotFound)) => false,
+                Err(error) => return Err(error),
+            };
+            if there {
+                planner.request = sub;
+                planner.copy(false)?;
+                continue;
+            }
+            let mut missing = vec![folder.clone()];
+            let mut above = folder.parent().ok_or(OpsError::NoDestination)?;
+            loop {
+                match planner.stat(&above) {
+                    Ok(entry) if entry.kind == EntryKind::Folder => break,
+                    Ok(_) => return Err(VfsError::NotAFolder.into()),
+                    Err(OpsError::Vfs(VfsError::NotFound)) => {
+                        missing.push(above.clone());
+                        above = above.parent().ok_or(OpsError::NoDestination)?;
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            for place in missing.into_iter().rev() {
+                let planned =
+                    planner.plan.steps.iter().any(
+                        |step| matches!(step, Step::MakeFolder { place: made } if *made == place),
+                    );
+                if !planned {
+                    planner.plan.steps.push(Step::MakeFolder { place });
+                }
+            }
+            let mut written = 0u64;
+            let mut files = Vec::new();
+            let mut targets = Vec::new();
+            for source in sources {
+                let name = Planner::name_of(source)?;
+                let provider = planner.provider(source)?;
+                let entry = provider.stat(source, &planner.ctx)?;
+                if planner.unreadable(source, &entry) {
+                    continue;
+                }
+                let target = folder.join(&name).map_err(VfsError::from)?;
+                if entry.kind == EntryKind::Folder && target.is_within(source) {
+                    return Err(OpsError::IntoItself(name));
+                }
+                let found = planner.walk(&*provider, source, entry)?;
+                for item in found {
+                    let to = Planner::target_of(&target, &item)?;
+                    if item.entry.kind != EntryKind::Folder && item.entry.kind != EntryKind::Link {
+                        let size = item.entry.size.unwrap_or(0);
+                        written += size;
+                        files.push((item.place.clone(), size));
+                    }
+                    targets.push(to.clone());
+                    planner.plan.facts.count(&item.place, &item.entry);
+                    planner.plan.expected.insert(item.place.clone(), item.entry);
+                    planner.plan.steps.push(Step::Copy {
+                        from: item.place,
+                        to,
+                    });
+                }
+            }
+            let dest_provider = planner.provider(&above)?;
+            let rules = NameRules::from_capabilities(&dest_provider.capabilities(&above));
+            planner.check_target_names(&rules, &targets);
+            planner.check_room(&*dest_provider, &above, written, &files);
+        }
+        planner.request = request;
+        let mut plan = planner.finish();
+        plan.facts.counted = true;
+        plan.facts.items = copies.len() as u64;
+        plan.facts.destination = request
+            .destination
+            .clone()
+            .or_else(|| groups.first().and_then(|(folder, _)| folder.parent()));
+        plan.facts.hook_warnings = self.before_hooks(&plan, control)?;
+        Ok(plan)
     }
 
     /// Plans links of a chosen kind (symbolic, junction or hard) for a
@@ -1892,5 +2021,160 @@ mod tests {
                 },
             ]
         );
+    }
+
+    // ----- alpha 6, lane XL's commit 32: copies into several folders,
+    // and missing folders made to any depth -----
+
+    fn keep_tree() -> FakeProvider {
+        let fake = FakeProvider::new();
+        fake.add_file(&p("/flat/a.jpg"), b"aaaa");
+        fake.add_file(&p("/flat/b.jpg"), b"bb");
+        fake.add_file(&p("/flat/c.jpg"), b"c");
+        fake.add_folder(&p("/keep/2026"));
+        fake
+    }
+
+    #[test]
+    fn copies_go_into_several_folders_and_missing_ones_are_made_deep() {
+        let fake = keep_tree();
+        let engine = engine(&fake);
+        let copies = vec![
+            (p("/flat/a.jpg"), p("/keep/2026")),
+            (p("/flat/b.jpg"), p("/keep/2025/10/trip")),
+            (p("/flat/c.jpg"), p("/keep/2025/10/home")),
+        ];
+        let request = JobRequest::new(JobId::new(31), JobKind::Copy, Vec::new()).to(p("/keep"));
+        let plan = engine
+            .plan_copies(&request, &copies, &JobControl::new(), &Script::default())
+            .unwrap();
+        assert_eq!(
+            steps(&plan),
+            [
+                format!("copy {} to {}", p("/flat/a.jpg"), p("/keep/2026/a.jpg")),
+                format!("make the folder {}", p("/keep/2025")),
+                format!("make the folder {}", p("/keep/2025/10")),
+                format!("make the folder {}", p("/keep/2025/10/trip")),
+                format!(
+                    "copy {} to {}",
+                    p("/flat/b.jpg"),
+                    p("/keep/2025/10/trip/b.jpg")
+                ),
+                format!("make the folder {}", p("/keep/2025/10/home")),
+                format!(
+                    "copy {} to {}",
+                    p("/flat/c.jpg"),
+                    p("/keep/2025/10/home/c.jpg")
+                ),
+            ],
+            "a folder two groups need is made once, shallowest first"
+        );
+        assert_eq!(plan.facts.items, 3);
+        assert_eq!(plan.facts.files, 3);
+        assert_eq!(plan.facts.bytes, 7);
+        assert_eq!(plan.facts.destination, Some(p("/keep")));
+        let summary = plan.summary();
+        assert!(summary.starts_with("Copy 3 items to "), "{summary}");
+        let report = engine.run(&plan, &JobControl::new(), &Script::default());
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        assert_eq!(
+            fake.contents(&p("/keep/2025/10/trip/b.jpg")).unwrap(),
+            b"bb"
+        );
+        assert_eq!(fake.contents(&p("/keep/2025/10/home/c.jpg")).unwrap(), b"c");
+        assert_eq!(fake.contents(&p("/flat/a.jpg")).unwrap(), b"aaaa");
+        // The undo takes the copies and every folder made, deepest first.
+        let undo = engine.plan_undo(&report.undo, JobId::new(32)).unwrap();
+        let folders: Vec<String> = undo
+            .steps
+            .iter()
+            .filter(|s| matches!(s, Step::RemoveEmptyFolder { .. }))
+            .map(|s| s.subject().to_string())
+            .collect();
+        assert_eq!(
+            folders,
+            [
+                p("/keep/2025/10/home").to_string(),
+                p("/keep/2025/10/trip").to_string(),
+                p("/keep/2025/10").to_string(),
+                p("/keep/2025").to_string(),
+            ]
+        );
+        let undone = engine.run(&undo, &JobControl::new(), &Script::default());
+        assert!(undone.failed.is_empty(), "{:?}", undone.failed);
+        assert!(!fake.exists(&p("/keep/2025")));
+        assert!(
+            fake.exists(&p("/keep/2026")),
+            "a folder that was there stays"
+        );
+    }
+
+    #[test]
+    fn copies_refuse_other_kinds_an_empty_list_and_a_file_as_folder() {
+        let fake = keep_tree();
+        let engine = engine(&fake);
+        let control = JobControl::new();
+        let quiet = Script::default();
+        let copy = JobRequest::new(JobId::new(33), JobKind::Copy, Vec::new());
+        assert_eq!(
+            engine.plan_copies(&copy, &[], &control, &quiet),
+            Err(OpsError::NothingSelected)
+        );
+        let moving = JobRequest::new(JobId::new(33), JobKind::Move, Vec::new());
+        assert!(matches!(
+            engine.plan_copies(&moving, &[(p("/flat/a.jpg"), p("/keep"))], &control, &quiet),
+            Err(OpsError::NotBuilt(_))
+        ));
+        let under_a_file = [(p("/flat/b.jpg"), p("/flat/a.jpg/x"))];
+        assert_eq!(
+            engine.plan_copies(&copy, &under_a_file, &control, &quiet),
+            Err(OpsError::Vfs(VfsError::NotAFolder.into()))
+        );
+        let into_itself = [(p("/flat"), p("/flat/deeper/still"))];
+        assert_eq!(
+            engine.plan_copies(&copy, &into_itself, &control, &quiet),
+            Err(OpsError::IntoItself("flat".into()))
+        );
+    }
+
+    #[test]
+    fn a_move_into_a_folder_makes_every_missing_folder_above_it() {
+        let fake = keep_tree();
+        let engine = engine(&fake);
+        let moves = vec![
+            (p("/flat/a.jpg"), p("/keep/2024/01/x")),
+            (p("/flat/b.jpg"), p("/keep/2024/01/y")),
+        ];
+        let request = JobRequest::new(JobId::new(34), JobKind::Move, Vec::new()).to(p("/keep"));
+        let plan = engine
+            .plan_moves(&request, &moves, &JobControl::new(), &Script::default())
+            .unwrap();
+        assert_eq!(
+            steps(&plan),
+            [
+                format!("make the folder {}", p("/keep/2024")),
+                format!("make the folder {}", p("/keep/2024/01")),
+                format!("make the folder {}", p("/keep/2024/01/x")),
+                format!(
+                    "move {} to {}",
+                    p("/flat/a.jpg"),
+                    p("/keep/2024/01/x/a.jpg")
+                ),
+                format!("make the folder {}", p("/keep/2024/01/y")),
+                format!(
+                    "move {} to {}",
+                    p("/flat/b.jpg"),
+                    p("/keep/2024/01/y/b.jpg")
+                ),
+            ]
+        );
+        let report = engine.run(&plan, &JobControl::new(), &Script::default());
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        assert_eq!(fake.contents(&p("/keep/2024/01/y/b.jpg")).unwrap(), b"bb");
+        let undo = engine.plan_undo(&report.undo, JobId::new(35)).unwrap();
+        let undone = engine.run(&undo, &JobControl::new(), &Script::default());
+        assert!(undone.failed.is_empty(), "{:?}", undone.failed);
+        assert!(!fake.exists(&p("/keep/2024")));
+        assert_eq!(fake.contents(&p("/flat/a.jpg")).unwrap(), b"aaaa");
     }
 }
