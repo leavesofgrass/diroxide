@@ -915,6 +915,263 @@ fn a_cancelled_run_leaves_the_jobs_line_and_changes_nothing() {
     assert_eq!(fake.snapshot(), files);
 }
 
+// ----- Synchronize where it never ran (lane SF, commit 64) -----
+
+/// The app over a registry the test makes, the panels on two places.
+fn started_on(
+    registry: Registry,
+    here: Place,
+    there: Place,
+    fake: &FakeProvider,
+) -> (App, Runtime) {
+    let mut options = AppOptions::new(here, there);
+    options.settings.dialog_settle_ms = 0;
+    let mut app = App::new(options);
+    let mut runtime = Runtime::new(Arc::new(registry)).with_trash_bin(Arc::new(fake.trash_list()));
+    let start = app.start();
+    runtime.run_until_idle(&mut app, start);
+    (app, runtime)
+}
+
+/// Synchronize now, then Yes: what the question's listing held, and
+/// what was heard after the Yes.
+fn run_plan(app: &mut App, runtime: &mut Runtime) -> (Vec<String>, Vec<String>) {
+    enter(app, runtime, RUN);
+    let listing = match app.dialogs.last() {
+        Some((_, Dialog::Confirm { listing, .. })) => listing.clone(),
+        _ => panic!("no question: {:?}", labels(app)),
+    };
+    let heard = run(app, runtime, ids::YES);
+    (listing, heard)
+}
+
+#[test]
+fn an_sftp_place_with_no_trash_updates_and_mirrors_every_row() {
+    let switches = diroxide_ops::FakeSwitches {
+        no_trash: true,
+        ..Default::default()
+    };
+    // Update the other panel.
+    let fake = remote_folders(switches.clone());
+    let (mut app, mut runtime) = started_remote(&fake);
+    planned(&mut app, &mut runtime);
+    let (listing, heard) = run_plan(&mut app, &mut runtime);
+    assert_eq!(heard[0], "Synchronize started: 2 items");
+    // What cannot be undone comes before the rows.
+    let note = "1 change cannot be undone: no trash there.";
+    cells(note, "1 change cannot be undone", 42);
+    assert_eq!(listing[0], note);
+    assert_eq!(
+        listing[1],
+        "Replace for good there: notes.txt, newer here, no trash there"
+    );
+    assert_eq!(fake.contents(&remote("/backup/plan.md")).unwrap(), b"plan");
+    assert_eq!(
+        fake.contents(&remote("/backup/notes.txt")).unwrap(),
+        b"new notes"
+    );
+    assert_eq!(app.undo.len(), 1);
+    // Mirror to the other panel: what cannot be undone is said before the
+    // rows, and the removal is for good.
+    let fake = remote_folders(switches);
+    let (mut app, mut runtime) = started_remote(&fake);
+    compared(&mut app, &mut runtime);
+    enter(&mut app, &mut runtime, SYNC);
+    enter(&mut app, &mut runtime, &mode_id(SyncMode::MirrorThere));
+    let (listing, heard) = run_plan(&mut app, &mut runtime);
+    let first_row = listing
+        .iter()
+        .position(|l| l.starts_with("Delete for good there: old.txt"))
+        .expect("the removal is listed");
+    assert!(first_row > 0, "a note before the rows: {listing:?}");
+    assert_eq!(heard[0], "Synchronize started: 3 items");
+    assert!(!fake.exists(&remote("/backup/old.txt")));
+    assert_eq!(fake.contents(&remote("/backup/plan.md")).unwrap(), b"plan");
+}
+
+/// The engine's reread meets a stat that fails with an error other than
+/// not found: the engine's own handling, not this lane's, is recorded.
+#[test]
+fn a_stat_that_fails_at_the_run_stops_for_an_answer_and_writes_nothing_over() {
+    let fake = remote_folders(diroxide_ops::FakeSwitches::default());
+    let (mut app, mut runtime) = started_remote(&fake);
+    planned(&mut app, &mut runtime);
+    fake.switches_mut()
+        .call_faults
+        .push(diroxide_ops::CallFault::new(
+            diroxide_ops::FakeCall::Stat,
+            remote("/backup/notes.txt"),
+            diroxide_vfs::VfsError::PermissionDenied,
+        ));
+    let (_, heard) = run_plan(&mut app, &mut runtime);
+    assert_eq!(
+        heard,
+        [
+            "Synchronize started: 2 items",
+            "Synchronizing waits for an answer",
+            "Could not synchronize notes.txt: permission was denied. Check the permissions, or use another folder.",
+        ]
+    );
+    assert_eq!(
+        fake.contents(&remote("/backup/notes.txt")).unwrap(),
+        b"old notes"
+    );
+}
+
+/// The fake cannot say a whole place is not writable (its capabilities
+/// always say writable; a contract request in the report), so this holds
+/// the nearest case: one file there that cannot be written. Its row
+/// fails in words, nothing is written over it, and the others are done.
+#[test]
+fn a_file_that_cannot_be_written_on_an_sftp_place_is_said_and_left() {
+    let switches = diroxide_ops::FakeSwitches {
+        read_only: vec![remote("/backup/notes.txt")],
+        ..Default::default()
+    };
+    let fake = remote_folders(switches);
+    let (mut app, mut runtime) = started_remote(&fake);
+    planned(&mut app, &mut runtime);
+    let (_, heard) = run_plan(&mut app, &mut runtime);
+    assert!(
+        heard.iter().any(|l| l.contains("notes.txt")),
+        "the row is said: {heard:?}"
+    );
+    assert_eq!(
+        fake.contents(&remote("/backup/notes.txt")).unwrap(),
+        b"old notes"
+    );
+    // The engine's error policy: the job waits for the owner's answer
+    // on that item, and nothing more is written until then.
+    assert_eq!(heard[1], "Synchronizing waits for an answer");
+    assert!(app.dialogs.last().is_some_and(|(_, d)| {
+        d.title()
+            .starts_with("Could not synchronize notes.txt: permission was denied.")
+    }));
+}
+
+#[test]
+fn a_plugins_place_compares_and_updates_by_the_same_facts() {
+    let fake = FakeProvider::new();
+    let at = |path: &str| Place::parse(&format!("demo://box{path}")).unwrap();
+    fake.add_folder(&at("/photos"));
+    fake.add_folder(&at("/backup"));
+    fake.add_file(&at("/photos/plan.md"), b"plan");
+    let mut registry = Registry::new();
+    registry.set_local(Arc::new(FakeProvider::new()));
+    registry.register("demo", Arc::new(fake.clone()));
+    let (mut app, mut runtime) = started_on(registry, at("/photos"), at("/backup"), &fake);
+    compared(&mut app, &mut runtime);
+    enter(&mut app, &mut runtime, SYNC);
+    enter(&mut app, &mut runtime, &mode_id(SyncMode::UpdateThere));
+    let (_, heard) = run_plan(&mut app, &mut runtime);
+    assert_eq!(heard[0], "Synchronize started: 1 item");
+    assert_eq!(fake.contents(&at("/backup/plan.md")).unwrap(), b"plan");
+}
+
+/// Here a local folder, there a folder inside an archive served by the
+/// fake: reading it works, writing into it is refused at every door.
+fn archive_bench() -> (App, Runtime, FakeProvider) {
+    let fake = folders();
+    let zip = local("/backup.zip").into_archive();
+    fake.add_folder(&zip);
+    fake.add_file(&zip.join("old.txt").unwrap(), b"old");
+    fake.add_file(&zip.join("notes.txt").unwrap(), b"zip notes");
+    let mut registry = Registry::new();
+    registry.set_local(Arc::new(fake.clone()));
+    registry.set_archive(Arc::new(fake.clone()));
+    let (app, runtime) = started_on(registry, local("/photos"), zip, &fake);
+    (app, runtime, fake)
+}
+
+#[test]
+fn a_mode_that_writes_into_an_archive_is_refused_before_any_plan() {
+    let (mut app, mut runtime, fake) = archive_bench();
+    let files = fake.snapshot();
+    compared(&mut app, &mut runtime);
+    enter(&mut app, &mut runtime, SYNC);
+    for mode in [
+        SyncMode::UpdateThere,
+        SyncMode::MirrorThere,
+        SyncMode::BothWays,
+    ] {
+        let said = enter(&mut app, &mut runtime, &mode_id(mode));
+        assert_eq!(said, ["No writing into an archive: backup.zip"], "{mode:?}");
+        assert_eq!(top(&app), Some("SyncModes"), "the modes stay");
+    }
+    cells(
+        "No writing into an archive: backup.zip",
+        "No writing into an archive",
+        38,
+    );
+    // A mode that only reads the archive plans.
+    enter(&mut app, &mut runtime, &mode_id(SyncMode::UpdateHere));
+    assert_eq!(top(&app), Some("SyncPlan"));
+    assert_eq!(fake.snapshot(), files);
+}
+
+#[test]
+fn a_row_turned_toward_an_archive_is_refused_at_both_doors() {
+    let (mut app, mut runtime, fake) = archive_bench();
+    compared(&mut app, &mut runtime);
+    enter(&mut app, &mut runtime, SYNC);
+    enter(&mut app, &mut runtime, &mode_id(SyncMode::UpdateHere));
+    let before = app.open_sync_plan().cloned().unwrap();
+    let files = fake.snapshot();
+    // The row's list.
+    let row = row_starting(&app, "Skip: plan.md");
+    enter(&mut app, &mut runtime, &row);
+    let said = enter(&mut app, &mut runtime, TOWARD_THERE);
+    assert_eq!(said, ["No writing into an archive: backup.zip"]);
+    assert_eq!(top(&app), Some("SyncPlan"));
+    // The command.
+    let row = row_starting(&app, "Skip: plan.md");
+    match app.dialogs.last_mut() {
+        Some((_, Dialog::Choose { list, .. })) => assert!(list.focus_id(&row)),
+        _ => panic!("no plan"),
+    }
+    let said = run(&mut app, &mut runtime, ids::SYNC_TOWARD_THERE);
+    assert_eq!(said, ["No writing into an archive: backup.zip"]);
+    assert_eq!(app.open_sync_plan(), Some(&before), "the row is as it was");
+    assert_eq!(fake.snapshot(), files);
+}
+
+#[test]
+fn a_panel_that_shows_a_list_is_refused_before_the_compare() {
+    use diroxide_plugins::listers::ListerView;
+    use diroxide_plugins::manifest::ListerSpec;
+    let fake = folders();
+    let (mut app, mut runtime) = started(&fake);
+    let view = ListerView {
+        plugin_id: "demo".into(),
+        plugin: "Demo".into(),
+        spec: ListerSpec {
+            id: "rows".into(),
+            name: "Rows".into(),
+            columns: Vec::new(),
+            activate: None,
+            actions: Vec::new(),
+        },
+        title: "Rows (Demo)".into(),
+        rows: Vec::new(),
+        panel: diroxide_plugins::panels::PanelChoice::Other,
+        total: None,
+        truncated: false,
+    };
+    let list = crate::plugins::lister::PanelList::new(
+        crate::plugins::lister::Lister::new(view),
+        "help",
+        10,
+    );
+    let other = app.active.other();
+    app.panel_mut(other).show_plugin_list(list);
+    for id in [ids::COMPARE_FOLDERS, ids::SYNCHRONIZE] {
+        let said = run(&mut app, &mut runtime, id);
+        assert_eq!(said, [LIST_REFUSED]);
+        assert!(app.dialogs.is_empty());
+    }
+    cells(LIST_REFUSED, LIST_REFUSED, 36);
+}
+
 #[test]
 fn the_differences_open_as_a_list_in_the_results_lister() {
     use crate::app::searching::ListKind;

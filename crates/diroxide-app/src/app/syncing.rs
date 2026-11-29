@@ -86,6 +86,46 @@ pub(super) struct ResultView {
     stale: bool,
 }
 
+/// Said when a panel shows a plugin's list: 36 cells (lane SF).
+pub(super) const LIST_REFUSED: &str = "Cannot compare: a panel shows a list";
+
+/// "No writing into an archive: backup.zip" (38 cells for that name).
+fn archive_refused(place: &Place) -> String {
+    format!("No writing into an archive: {}", place_leaf(place))
+}
+
+/// Which sides a mode writes: here (left) and there (right), as the
+/// engine's modes say.
+fn sync_writes(mode: SyncMode) -> (bool, bool) {
+    match mode {
+        SyncMode::UpdateThere | SyncMode::MirrorThere => (false, true),
+        SyncMode::UpdateHere | SyncMode::MirrorHere => (true, false),
+        _ => (true, true),
+    }
+}
+
+/// The refusal of a mode that writes into a side inside an archive.
+fn sync_archive_refusal(view: &ResultView, mode: SyncMode) -> Option<String> {
+    let result = &view.held.0;
+    let (here, there) = sync_writes(mode);
+    if here && result.left_facts.archive {
+        return Some(archive_refused(&view.setup.here));
+    }
+    if there && result.right_facts.archive {
+        return Some(archive_refused(&view.setup.there));
+    }
+    None
+}
+
+/// The refusal of turning a row to write into a side inside an archive.
+fn sync_row_archive_refusal(view: &PlanView, to: Side) -> Option<String> {
+    let (facts, place) = match to {
+        Side::Left => (&view.plan.left_facts, &view.plan.left),
+        Side::Right => (&view.plan.right_facts, &view.plan.right),
+    };
+    facts.archive.then(|| archive_refused(place))
+}
+
 /// Said when a compared folder changes, and when Synchronize now is
 /// refused for it: 30 cells.
 pub(super) const STALE: &str = "Result is old: folders changed";
@@ -548,6 +588,13 @@ impl App {
                 place_leaf(&here)
             ));
         }
+        // A plugin's list over a panel is rows that are not its folder
+        // (lane SF, ruling 7): refused before the compare.
+        if self.panel(side).plugin_list().is_some()
+            || self.panel(side.other()).plugin_list().is_some()
+        {
+            return Err(LIST_REFUSED.to_owned());
+        }
         // Hidden items start as this panel shows them, as duplicates do
         // (question 136); the row still switches them (lane AS).
         let mut options = CompareOptions::from_settings(&self.settings);
@@ -716,6 +763,10 @@ impl App {
                     effects.push(self.say(Message::status("Move to a row of the plan first.")));
                     return effects;
                 };
+                if let Some(line) = sync_row_archive_refusal(&view, to) {
+                    effects.push(self.say(Message::info(line)));
+                    return effects;
+                }
                 effects.extend(self.change_row(*view, index, |plan| plan.set_direction(index, to)));
             }
             (Some(_), _) => {
@@ -948,6 +999,13 @@ impl App {
 
     /// Enter on a mode: its plan, in place of the modes.
     fn mode_chosen(&mut self, view: ResultView, row: &str) -> Vec<Effect> {
+        // A mode that would write into an archive is refused before any
+        // plan opens; the modes stay (lane SF, ruling 6).
+        if let Some(mode) = mode_of(row)
+            && let Some(line) = sync_archive_refusal(&view, mode)
+        {
+            return vec![self.say(Message::info(line))];
+        }
         let mut effects = self.close_top();
         let Some(mode) = mode_of(row) else {
             // Compare only: back to the result.
@@ -1029,6 +1087,15 @@ impl App {
     /// again with the row's new line said.
     fn row_action_chosen(&mut self, view: PlanView, index: usize, row: &str) -> Vec<Effect> {
         let mut effects = self.close_top();
+        let toward = match row {
+            TOWARD_THERE => Some(Side::Right),
+            TOWARD_HERE => Some(Side::Left),
+            _ => None,
+        };
+        if let Some(line) = toward.and_then(|to| sync_row_archive_refusal(&view, to)) {
+            effects.push(self.say(Message::info(line)));
+            return effects;
+        }
         let change: fn(&mut SyncPlan, usize) -> Result<String, diroxide_ops::OpsError> = match row {
             TOGGLE => |plan, index| plan.toggle(index),
             TOWARD_THERE => |plan, index| plan.set_direction(index, Side::Right),
