@@ -1,0 +1,74 @@
+# The phone plugin (alpha 6; the plan's commit 3, spike S3): phones and
+# cameras over MTP, as places such as `mtp://device/storage/path`. A
+# workspace of its own, outside the main one (plan section 5.8, item 3),
+# as the SFTP, disk, git and encryption plugins are. Pure Rust, no C build:
+# spike S3 found no `cc`, `cmake`, `cxx` or `pkg-config` anywhere in
+# mtp-rs's tree (`cargo tree -i --target all`), and no libusb at run time.
+#
+#   cargo build --manifest-path plugins/diro-mtp/Cargo.toml
+#
+# The orchestrator's skeleton (commit 3): it answers the handshake and
+# nothing else, and lists no place, command, tool or permission. Lane MT
+# (stage 5) builds the reading and writing halves.
+[workspace]
+
+[package]
+name = "diro-mtp"
+description = "The phone plugin of diroxide: phones and cameras over MTP, as places."
+version = "0.1.0-alpha.5"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+homepage = "https://diroxide.app"
+publish = false
+
+[dependencies]
+diroxide-core = { path = "../../crates/diroxide-core", version = "0.1.0-alpha.5" }
+# The wire types, the session's lifecycle and the error kinds, shared with
+# the host so the two never drift (pure Rust).
+diroxide-plugins = { path = "../../crates/diroxide-plugins", version = "0.1.0-alpha.5" }
+# The envelopes' serialization, as the host's and the other plugins'.
+serde = "1.0.228"
+serde_json = "1.0.146"
+# MTP over USB/PTP on Linux and macOS (nusb, pure Rust), and over Windows
+# Portable Devices on Windows (the `windows` crate, pinned by mtp-rs
+# itself). The crate moves fast (37 breaking releases of 60, R35), so the
+# version is pinned exactly; a bump is a lane's work, with the virtual
+# device tests adjusted. Declared by the skeleton and not used yet: lane
+# MT calls it. The API is async and needs no runtime of its own.
+mtp-rs = { version = "=0.38.1", default-features = false }
+
+[dev-dependencies]
+# The crate's filesystem-backed virtual device (`open_virtual`), which
+# never enumerates USB: the tests' only phone. It is outside the crate's
+# version promise, so it is treated as test fixtures. Its `notify` watcher
+# comes in with it, for tests only.
+mtp-rs = { version = "=0.38.1", default-features = false, features = ["virtual-device"] }
+# `block_on`, to drive the async calls in a test without a runtime.
+futures = { version = "0.3", default-features = false, features = ["executor"] }
+tempfile = "3.27.0"
+
+[[bin]]
+name = "diro-mtp"
+path = "src/main.rs"
+
+[lints.rust]
+missing_docs = "deny"
+unsafe_code = "deny"
+rust_2018_idioms = { level = "warn", priority = -1 }
+unused_qualifications = "warn"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "warn"
+expect_used = "warn"
+
+# Lean debug builds that share a cache, as the main workspace's.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
+[profile.dev.package."*"]
+opt-level = 1
+debug = false
