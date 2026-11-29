@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use diroxide_core::{Entry, EntryKind, JobId, Place, Timestamp, UtcOffset};
+use diroxide_core::{Entry, EntryKind, JobId, JobOrigin, Place, Timestamp, UtcOffset};
 use diroxide_vfs::names::NameRules;
 use proptest::prelude::*;
 
@@ -893,6 +893,7 @@ fn run(
         sink: &sink,
         lookup: None,
         offset: UtcOffset::UTC,
+        origin: JobOrigin::User,
     };
     let report = run_rename(&plan, &env);
     (plan, report, engine)
@@ -970,6 +971,7 @@ fn a_folder_that_changed_since_the_preview_refuses_the_run() {
         sink: &sink,
         lookup: None,
         offset: UtcOffset::UTC,
+        origin: JobOrigin::User,
     };
     let refused = run_rename(&plan, &env).unwrap_err();
     assert_eq!(
@@ -978,6 +980,39 @@ fn a_folder_that_changed_since_the_preview_refuses_the_run() {
     );
     assert_eq!(fake.contents(&p("/a/b.txt")).unwrap(), b"new");
     assert_eq!(fake.contents(&p("/a/a.txt")).unwrap(), b"a.txt");
+}
+
+#[test]
+fn a_rename_a_task_started_says_so_in_its_journal_and_undo_record() {
+    let (fake, sources) = fake_folder(&["a.txt"], FakeSwitches::default());
+    let root = tempfile::tempdir().unwrap();
+    let engine = testing::engine(&fake).with_journal(crate::Journal::new(root.path()));
+    let control = JobControl::new();
+    let recipe = Recipe::of(vec![Rule::replace("a", "b")]);
+    let plan = plan_rename(
+        &sources,
+        &recipe,
+        &read_context(&engine, &sources, &control),
+    )
+    .unwrap();
+    let sink = Script::default();
+    let origin = JobOrigin::Task("photos-to-nas".into());
+    let env = RenameEnv {
+        engine: &engine,
+        job: JobId::new(11),
+        control: &control,
+        sink: &sink,
+        lookup: None,
+        offset: UtcOffset::UTC,
+        origin: origin.clone(),
+    };
+    let report = run_rename(&plan, &env).unwrap();
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    assert_eq!(report.undo.origin, origin);
+    let records = crate::Journal::new(root.path()).records();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].origin, origin);
+    assert_eq!(records[0].job, Some(JobId::new(11)));
 }
 
 proptest! {
@@ -1001,7 +1036,7 @@ proptest! {
         let plan = plan_rename_with(&sources, &Recipe::default(), &context, &choices).unwrap();
         prop_assert_eq!(plan.problems(), 0);
         let sink = Script::default();
-        let env = RenameEnv { engine: &engine, job: JobId::new(5), control: &control, sink: &sink, lookup: None, offset: UtcOffset::UTC };
+        let env = RenameEnv { engine: &engine, job: JobId::new(5), control: &control, sink: &sink, lookup: None, offset: UtcOffset::UTC, origin: JobOrigin::User };
         if plan.renaming() == 0 {
             prop_assert!(run_rename(&plan, &env).is_err());
             return Ok(());
