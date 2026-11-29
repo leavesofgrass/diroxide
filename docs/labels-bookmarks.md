@@ -1,6 +1,6 @@
 # Labels and bookmarks
 
-This guide covers the ways diroxide remembers things for you: labels on files, bookmarks on folders, the History list of places you visit, and a view saved for one folder. It also says where saved searches fit.
+This guide covers the ways diroxide remembers things for you: labels on files, including Edit labels as text, bookmarks on folders, the History list of places you visit, and a view saved for one folder. It also says where saved searches fit.
 
 What this guide says comes from the design and from the tests that check each sentence. Nothing in alpha 1 had been heard on a screen reader when this guide was written, because the listening tests come after the build, so the lines below are what diroxide is built to say. [The accessibility statement](accessibility.md) says what has been checked.
 
@@ -39,6 +39,44 @@ Labels list, in the palette and in the Edit menu, lists the labels: "Labels, 6 l
 - An item that was moved or removed says "gone since this list was made" in its row. Enter on it says "Missing: report.pdf. It was moved or removed." and the trash key takes its label off.
 - A label that no item has says "No item has the label urgent."
 - With no labels at all: "No labels. Set label makes one."
+
+### Edit labels as text
+
+Edit labels as text puts the labels of several files in your text editor, one line a file, so you can change them all with the tools you know. It is in the Edit menu under Labels and in the palette. It has no letter in the menu and no key; you can give it one in `keymap.toml`. It acts on the marked entries, or on the focused one when nothing is marked.
+
+The short version: you edit a plain list, then say you are done, and diroxide lists exactly what would change before it asks. The question starts on No. It changes only labels. A note or a field is never touched. One Undo puts every file's labels back.
+
+1. Choose Edit labels as text. diroxide writes a file named `labels-NUMBER.txt` in the state folder and starts your editor on it. It is the same way Batch rename's editor works.
+2. Each line is one file: its name, a colon, then its labels, separated by commas. For example, "report.pdf: Work, Urgent". A file with no label has its name and a colon only. Blank lines are ignored.
+3. Edit the labels. Take a label off a file by deleting it from the line. Put one on by typing its name. A name that is not a label yet makes a new label, with a color, as Set label does.
+4. Save and close the editor. diroxide asks "Done editing? No is the default. y or n". It asks whether or not the editor's program waited, since some do not. Answer Yes when you have saved and closed.
+5. On Yes, diroxide reads the lines back and says how many files change: "Labels read. 2 of 3 files will change." or "Labels read. No file will change."
+6. A listing shows each file that changes, its name first: "a.txt: adds Work; removes Urgent". Then the question: "Change labels on 2 files? No is the default. y or n".
+7. On Yes you hear "Labels changed on 2 items". Ctrl+Z undoes the whole change in one step: "Undid labels as text on 3 items", or with one file "Undid labels as text on a.txt".
+
+No or Escape on the last question says "Nothing changed; your edits are kept." Run Edit labels as text again on the same files and the editor opens the same buffer with your edits in it.
+
+#### What is left out, and why
+
+A comma ends a label in the text, so a file that carries a label with a comma in its name cannot be written there safely. It is left out, and you hear how many: "Left out for a comma in a label: 2 files". A file whose name holds a control character, a line break among them, is left out for the same reason, in a line that starts "Left out for a line break". If nothing is left, you hear "No file to list as text."
+
+Their labels stay as they were. Use Set label or Toggle label for those files.
+
+#### When a line is wrong
+
+diroxide matches each line to a file by the file's name followed by a colon, taking the longest name that fits, so a colon inside a name does not confuse it. Every file must be there exactly once. Otherwise nothing changes, and you hear the line that is wrong, then "Nothing changed; your edits are kept." The lines it says:
+
+- "Line 2: not one of the files"
+- "Line 2: a.txt is there twice"
+- "c.txt has no line"
+
+A label name that is not allowed, such as one over 30 characters, says its own words after the line number.
+
+#### What it cannot do
+
+- It never changes a note or a field, or the file itself.
+- New labels made this way stay in the Labels list after Undo, as with Set label.
+- The buffer was tried only with a stand-in for the editor. No real editor, and no screen reader, has been tried with it yet.
 
 ### Notes and fields
 
