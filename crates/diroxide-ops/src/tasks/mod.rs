@@ -37,6 +37,8 @@ mod plan;
 mod record;
 mod run;
 mod schedule;
+#[cfg(test)]
+mod tests;
 pub mod words;
 
 pub use check::{CheckedTask, Places, RECIPE_KEYS, SavedShape, TaskAction, TaskPlaces, recipe_of};
