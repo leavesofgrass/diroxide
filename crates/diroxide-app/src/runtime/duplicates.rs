@@ -104,6 +104,7 @@ fn run(shared: &Arc<Shared>, registry: &Registry, ask: DupsAsk, control: &JobCon
                 sink: &sink,
                 hasher: &hasher,
                 pacer: &pacer,
+                cache: None,
             };
             // Hidden files follow the setup inside the engine (question
             // 136): they are never hashed nor counted in the estimate.
@@ -127,6 +128,7 @@ fn run(shared: &Arc<Shared>, registry: &Registry, ask: DupsAsk, control: &JobCon
                 sink: &sink,
                 hasher: &hasher,
                 pacer: &pacer,
+                cache: None,
             };
             let selection = view.selection();
             let result = recheck_selection(&view.result, &selection, control, &env);

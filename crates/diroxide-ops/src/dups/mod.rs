@@ -136,6 +136,9 @@ pub struct DupEnv<'a> {
     /// The clock the progress interval is measured on, and the waits
     /// while paused.
     pub pacer: &'a dyn Pacer,
+    /// The hash cache the full hash reads and fills (ruling R21); `None`
+    /// when the setting `duplicates.hash_cache` is off.
+    pub cache: Option<&'a std::sync::Mutex<HashCache>>,
 }
 
 impl std::fmt::Debug for DupEnv<'_> {

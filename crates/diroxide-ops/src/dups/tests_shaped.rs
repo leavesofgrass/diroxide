@@ -125,6 +125,7 @@ fn run(shaped: &Shaped, roots: &[&str], options: &DupOptions) -> DupResult {
         sink: &QuietSink,
         hasher: &Sha256Hasher,
         pacer: &pacer,
+        cache: None,
     };
     let roots: Vec<_> = roots.iter().map(|r| p(r)).collect();
     find_duplicates(&roots, options, &JobControl::new(), &env).unwrap()

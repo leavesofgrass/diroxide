@@ -334,6 +334,7 @@ pub fn run_with(
         sink: &sink,
         hasher: &hasher,
         pacer: &pacer,
+        cache: None,
     };
     let result = match diroxide_ops::dups::find_duplicates(&roots, &options, control, &env) {
         Ok(result) => result,

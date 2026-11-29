@@ -58,6 +58,7 @@ use crate::undo::{LeftAs, UndoRecord};
 mod access;
 #[cfg(test)]
 mod access_tests;
+mod dedup;
 mod extended;
 #[cfg(test)]
 mod extended_tests;
@@ -968,6 +969,11 @@ impl<'a> Run<'a> {
             }
             Step::RestoreItem { item } => self.restore_item(item),
             Step::Purge { item } => self.purge_item(item),
+            Step::Deduplicate {
+                place,
+                kept,
+                request,
+            } => self.deduplicate(place, kept, request.as_ref()),
         }
     }
 

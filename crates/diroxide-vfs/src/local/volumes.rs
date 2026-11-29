@@ -48,6 +48,9 @@ pub(crate) struct VolumeFacts {
     pub(crate) read_only: bool,
     /// The longest name the file system takes.
     pub(crate) max_name: Option<usize>,
+    /// Whether the file system takes hard links, when the platform says
+    /// (Windows' `FILE_SUPPORTS_HARD_LINKS`; spike S5, ruling R15).
+    pub(crate) hard_links: Option<bool>,
 }
 
 /// One mounted file system on Unix.

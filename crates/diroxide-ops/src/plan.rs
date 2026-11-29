@@ -163,6 +163,21 @@ pub enum Step {
         /// The item, as the trash listed it.
         item: TrashedItem,
     },
+    /// Act on one marked duplicate (alpha 6, lane XL, ruling R20): the
+    /// kept copy and the marked one are read again and compared byte for
+    /// byte at run time (R12); then, with a `request`, a link to the kept
+    /// copy is made under a temporary name beside the marked one and only
+    /// then takes its place, the marked copy to the trash (R15); without
+    /// one, the marked copy is deleted for good.
+    Deduplicate {
+        /// The marked copy.
+        place: Place,
+        /// The copy kept.
+        kept: Place,
+        /// The link that takes the marked copy's place; `None` deletes it
+        /// for good.
+        request: Option<LinkRequest>,
+    },
 }
 
 impl Step {
@@ -181,7 +196,8 @@ impl Step {
             | Step::Remove { place }
             | Step::RemoveEmptyFolder { place }
             | Step::SetAttributes { place, .. }
-            | Step::SetExtended { place, .. } => place,
+            | Step::SetExtended { place, .. }
+            | Step::Deduplicate { place, .. } => place,
             Step::SplitPart { from, .. } | Step::JoinPart { from, .. } => from,
             Step::WriteChecksum { of, .. } => of,
             Step::RestoreItem { item } | Step::Purge { item } => &item.original,
@@ -205,7 +221,13 @@ impl Step {
             Step::SplitPart { to, .. } | Step::JoinPart { to, .. } => Some(to),
             Step::WriteChecksum { place, .. } => Some(place),
             Step::RestoreItem { item } => Some(&item.original),
-            Step::Trash { .. }
+            Step::Deduplicate {
+                place,
+                request: Some(_),
+                ..
+            } => Some(place),
+            Step::Deduplicate { request: None, .. }
+            | Step::Trash { .. }
             | Step::Remove { .. }
             | Step::RemoveEmptyFolder { .. }
             | Step::Purge { .. } => None,
@@ -223,6 +245,7 @@ impl Step {
                 | Step::RemoveEmptyFolder { .. }
                 | Step::Relink { .. }
                 | Step::Purge { .. }
+                | Step::Deduplicate { .. }
         )
     }
 
@@ -287,6 +310,25 @@ impl Step {
             }
             Step::Purge { item } => {
                 format!("delete {} from the trash for good", spell(&item.original))
+            }
+            // The act and the copy's name first, its folder and the kept
+            // copy after: "link in place: a.txt, in D:\m, to D:\k\a.txt".
+            Step::Deduplicate {
+                place,
+                kept,
+                request,
+            } => {
+                let act = if request.is_some() {
+                    "link in place"
+                } else {
+                    "delete for good"
+                };
+                let name = place
+                    .name()
+                    .map_or_else(|| spell(place), |n| spell_out(n).into_owned());
+                let folder = place.parent().map(|f| spell(&f)).unwrap_or_default();
+                let to = if request.is_some() { "to" } else { "copy of" };
+                format!("{act}: {name}, in {folder}, {to} {}", spell(kept))
             }
         }
     }

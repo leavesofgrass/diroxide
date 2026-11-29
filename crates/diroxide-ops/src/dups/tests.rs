@@ -83,6 +83,7 @@ fn run_with(
         sink,
         hasher,
         pacer: &pacer,
+        cache: None,
     };
     let roots: Vec<_> = roots.iter().map(|r| p(r)).collect();
     find_duplicates(&roots, options, &JobControl::new(), &env)
@@ -400,6 +401,7 @@ fn cancel_stops_the_search() {
         sink: &ears,
         hasher: &Sha256Hasher,
         pacer: &pacer,
+        cache: None,
     };
     let result = find_duplicates(&[p("/k")], &DupOptions::default(), &control, &env);
     assert_eq!(result, Err(DupError::Cancelled));
@@ -432,6 +434,7 @@ fn pause_is_said_once_each_way_and_the_search_goes_on() {
         sink: &ears,
         hasher: &Sha256Hasher,
         pacer: &pacer,
+        cache: None,
     };
     let result = find_duplicates(&[p("/z")], &DupOptions::default(), &control, &env).unwrap();
     assert_eq!(result.groups.len(), 1);
@@ -621,6 +624,7 @@ fn recheck(fake: &FakeProvider, result: &DupResult, selection: &Selection) -> Re
         sink: &QuietSink,
         hasher: &Sha256Hasher,
         pacer: &pacer,
+        cache: None,
     };
     recheck_selection(result, selection, &JobControl::new(), &env).unwrap()
 }
@@ -710,6 +714,7 @@ fn the_check_compares_bytes_when_the_search_did() {
         sink: &QuietSink,
         hasher: &Collider,
         pacer: &pacer,
+        cache: None,
     };
     let checked = recheck_selection(&result, &selection, &JobControl::new(), &env).unwrap();
     assert!(checked.safe.is_empty());
