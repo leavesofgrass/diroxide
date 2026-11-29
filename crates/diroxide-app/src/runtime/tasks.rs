@@ -18,7 +18,7 @@ use std::sync::Arc;
 use diroxide_vfs::{OpContext, VfsError, WriteMode};
 
 use diroxide_config::{Paths, TaskConfig};
-use diroxide_core::filter::{Expr, Field, Filter, FilterOptions, Flag, Lookup, Test, Unknown};
+use diroxide_core::filter::{Filter, FilterOptions, Lookup, Unknown};
 use diroxide_core::{Clock, Entry, Place, PlaceKind};
 use diroxide_filetype::TypeRegistry;
 use diroxide_ops::Engine;
@@ -80,6 +80,7 @@ fn preset_of(paths: &Paths, name: &str) -> Result<Option<Recipe>, String> {
 /// type registry's groups, so `group images` is the owner's own group.
 struct AppTaskFilter {
     evaluator: diroxide_core::filter::Evaluator,
+    filter: Filter,
     types: Arc<TypeRegistry>,
 }
 
@@ -115,6 +116,13 @@ impl TaskFilter for AppTaskFilter {
         let lookup = GroupLookup { types: &self.types };
         self.evaluator.matches(entry, &lookup)
     }
+
+    // It reads no labels (the trait's default), so the engine refuses a
+    // filter that names one; the filter it gives is the one read with
+    // the owner's groups.
+    fn parsed(&self) -> Option<&Filter> {
+        Some(&self.filter)
+    }
 }
 
 impl AppTaskFilter {
@@ -129,29 +137,11 @@ impl AppTaskFilter {
         let groups = types.group_names();
         let filter = Filter::parse_with_groups(text, &FilterOptions::default(), &groups)
             .map_err(|error| format!("Task {name}: filter needs care: {error}."))?;
-        // The entries a task lists carry no labels, so a label term would
-        // read as "no label" and `not label keep` would take every file:
-        // never planned as if the term were not there.
-        if names_a_label(filter.expr()) {
-            return Err(words::FILTER_NAMES_A_LABEL.to_owned());
-        }
         Ok(Self {
             evaluator: filter.evaluator(clock),
+            filter,
             types,
         })
-    }
-}
-
-/// Whether a filter tests a label anywhere: `label NAME` or `labeled`.
-fn names_a_label(expr: &Expr) -> bool {
-    match expr {
-        Expr::Test { test, .. } => {
-            test.field() == Some(Field::Label) || matches!(test, Test::Flag(Flag::Labeled))
-        }
-        Expr::Not(inner) => names_a_label(inner),
-        Expr::And(parts) | Expr::Or(parts) => parts.iter().any(names_a_label),
-        // A shape this lane does not know is taken to name one.
-        _ => true,
     }
 }
 
@@ -522,18 +512,8 @@ fn plan_one(
         Some(preset) => preset_of(paths, preset)?,
         None => None,
     };
-    // A `{meta:FIELD}` placeholder needs the file's details, which a task
-    // does not read yet: refused before anything is planned, so no name
-    // is ever made from a value that is not there.
-    if let diroxide_ops::tasks::TaskAction::Rename { recipe, .. } = &checked.action {
-        let reads_details = [preset.as_ref(), recipe.as_ref()]
-            .into_iter()
-            .flatten()
-            .any(|recipe| !recipe.meta_field_keys().is_empty());
-        if reads_details {
-            return Err(words::RENAME_NEEDS_DETAILS.to_owned());
-        }
-    }
+    // A label term and a `{meta:FIELD}` with no lookup are the engine's
+    // refusals now (plan_task), one rule for every caller.
     let filter = match &checked.filter {
         Some(text) => Some(AppTaskFilter::new(
             &checked.name,

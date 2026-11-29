@@ -720,6 +720,158 @@ fn an_unattended_run_where_there_is_no_trash_is_refused() {
     assert!(bench.fake.exists(&p("/right/extra.txt")));
 }
 
+/// A caller's filter that reads labels: an entry passes unless it
+/// carries `keep` (the fake gives none, so every file passes).
+struct KnowsLabels;
+
+impl TaskFilter for KnowsLabels {
+    fn passes(&self, entry: &diroxide_core::Entry) -> bool {
+        !entry.labels.iter().any(|label| label == "keep")
+    }
+
+    fn knows_labels(&self) -> bool {
+        true
+    }
+}
+
+/// A caller's filter that knows no labels, as the trait's default says.
+struct NoLabels;
+
+impl TaskFilter for NoLabels {
+    fn passes(&self, _entry: &diroxide_core::Entry) -> bool {
+        true
+    }
+}
+
+#[test]
+fn a_task_filter_that_names_a_label_is_refused_unless_the_filter_reads_labels() {
+    let fake = two_sides();
+    fake.add_file(&p("/left/a.tmp"), b"a");
+    fake.add_file(&p("/left/b.tmp"), b"b");
+    let bench = Bench::new(fake);
+    cells(
+        words::FILTER_NAMES_A_LABEL,
+        "Refused: the filter names a label",
+        33,
+    );
+    for text in ["not label keep", "name *.tmp and not labeled"] {
+        let task = checked(&format!(
+            "name = \"tidy\"\nkind = \"trash\"\nhere = {}\nfilter = \"{text}\"\n",
+            lit("/left")
+        ));
+        let places = task_places(&task, None).unwrap();
+        // No filter given: refused before anything is listed.
+        let error = plan_task(&task, &places, &bench.inputs(None)).unwrap_err();
+        assert_eq!(error.to_string(), words::FILTER_NAMES_A_LABEL, "{text}");
+        // A filter that says it knows no labels: refused the same.
+        let mut inputs = bench.inputs(None);
+        inputs.filter = Some(&NoLabels);
+        let error = plan_task(&task, &places, &inputs).unwrap_err();
+        assert_eq!(error.to_string(), words::FILTER_NAMES_A_LABEL, "{text}");
+        // Run in one go, unattended: refused, nothing trashed.
+        let record = bench.record(&task);
+        record
+            .approve(
+                &plan_task(&task, &places, &{
+                    let mut i = bench.inputs(None);
+                    i.filter = Some(&KnowsLabels);
+                    i
+                })
+                .unwrap(),
+                bench.clock.now(),
+            )
+            .unwrap();
+        let run = bench.run(&task, true, &Script::default());
+        assert_eq!(run.outcome, RunOutcome::Refused);
+        assert!(
+            run.said.ends_with(words::FILTER_NAMES_A_LABEL),
+            "{}",
+            run.said
+        );
+        assert!(bench.fake.exists(&p("/left/a.tmp")));
+        assert!(!bench.fake.in_trash(&p("/left/a.tmp")));
+    }
+    // A filter that reads labels plans as before.
+    let task = checked(&format!(
+        "name = \"tidy\"\nkind = \"trash\"\nhere = {}\nfilter = \"not label keep\"\n",
+        lit("/left")
+    ));
+    let places = task_places(&task, None).unwrap();
+    let mut inputs = bench.inputs(None);
+    inputs.filter = Some(&KnowsLabels);
+    let plan = plan_task(&task, &places, &inputs).unwrap();
+    assert_eq!(plan.changes, 2);
+    // A filter with no label term plans with no filter given, as before.
+    let plain = checked(&format!(
+        "name = \"tidy2\"\nkind = \"trash\"\nhere = {}\nfilter = \"*.tmp\"\n",
+        lit("/left")
+    ));
+    assert_eq!(bench.plan(&plain).changes, 2);
+}
+
+#[test]
+fn a_planning_refusal_is_said_meaning_first_whatever_the_title() {
+    let fake = two_sides();
+    fake.add_file(&p("/left/a.tmp"), b"a");
+    let bench = Bench::new(fake);
+    let task = checked(&format!(
+        "name = \"photos-from-the-old-camera-card\"\nkind = \"trash\"\nhere = {}\nfilter = \"not label keep\"\n",
+        lit("/left")
+    ));
+    let run = bench.run(&task, true, &Script::default());
+    assert_eq!(run.outcome, RunOutcome::Refused);
+    cells(&run.said, "Refused: the filter names a label", 33);
+    assert_eq!(run.stopped.as_deref(), Some(words::FILTER_NAMES_A_LABEL));
+    // Any other planning error keeps the task's name first.
+    let other = checked(&format!(
+        "name = \"tidy-names\"\nkind = \"rename\"\nhere = {}\npreset = \"gone\"\n",
+        lit("/left")
+    ));
+    let run = bench.run(&other, true, &Script::default());
+    assert!(run.said.starts_with("Task Tidy names: "), "{}", run.said);
+}
+
+/// A lookup that knows one details field for every file.
+struct Dates;
+
+impl crate::rename_rules::FieldLookup for Dates {
+    fn field(&self, _source: &crate::rename_rules::RenameSource, key: &str) -> Option<String> {
+        (key == "exif.date").then(|| "2026-11-28".to_owned())
+    }
+}
+
+#[test]
+fn a_rename_that_reads_file_details_is_refused_without_a_lookup() {
+    let fake = two_sides();
+    fake.add_file(&p("/left/a.jpg"), b"a");
+    let bench = Bench::new(fake);
+    cells(
+        words::RENAME_NEEDS_DETAILS,
+        "Refused: this rename needs file details",
+        39,
+    );
+    let task = checked(&format!(
+        "name = \"dated\"\nkind = \"rename\"\nhere = {}\n\n[[rename.pass]]\n[[rename.pass.rule]]\nkind = \"template\"\ntext = \"{{meta:exif.date}} {{stem}}\"\n",
+        lit("/left")
+    ));
+    let places = task_places(&task, None).unwrap();
+    let error = plan_task(&task, &places, &bench.inputs(None)).unwrap_err();
+    assert_eq!(error.to_string(), words::RENAME_NEEDS_DETAILS);
+    let run = bench.run(&task, true, &Script::default());
+    assert_eq!(run.outcome, RunOutcome::Refused);
+    assert!(
+        run.said.ends_with(words::RENAME_NEEDS_DETAILS),
+        "{}",
+        run.said
+    );
+    assert!(bench.fake.exists(&p("/left/a.jpg")));
+    // With a lookup it plans, the name from the value.
+    let mut inputs = bench.inputs(None);
+    inputs.lookup = Some(&Dates);
+    let plan = plan_task(&task, &places, &inputs).unwrap();
+    assert_eq!(plan.changes, 1);
+}
+
 #[test]
 fn a_trash_task_trashes_only_the_files_that_pass_its_filter() {
     let fake = two_sides();

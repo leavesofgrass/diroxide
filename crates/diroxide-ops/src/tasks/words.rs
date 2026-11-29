@@ -19,6 +19,14 @@ pub const CHANGED: &str = "Refused: task changed; approve again";
 /// A synchronize whose source place cannot be found (23 cells).
 pub const SOURCE_MISSING: &str = "Refused: source missing";
 
+/// A rename or trash task whose filter tests a label, planned by a caller
+/// whose filter cannot see labels (33 cells).
+pub const FILTER_NAMES_A_LABEL: &str = "Refused: the filter names a label";
+
+/// A rename task whose rules name `{meta:FIELD}`, planned with no lookup
+/// for the file's details (39 cells).
+pub const RENAME_NEEDS_DETAILS: &str = "Refused: this rename needs file details";
+
 /// The line under every schedule line (33 cells).
 pub const NOTHING_SCHEDULED: &str = "Nothing is scheduled by diroxide.";
 
