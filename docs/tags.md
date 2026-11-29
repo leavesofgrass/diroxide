@@ -34,7 +34,7 @@ A tag write replaces your file under its own name with a new, checked copy. That
 
 What protects you, in the order it happens:
 
-1. The form shows nothing written. You change values, and then the write row lists every value that will change, one row for each, before you are asked.
+1. Nothing is written while you fill in the form. When you choose the write row, every value that will change is listed first, one row for each, before you are asked.
 2. The question starts on No. Nothing is copied or written before your Yes.
 3. The copy is made beside the file and written into, never the original. It is read back, and its tags, its sound facts and a fingerprint of its audio must match what was asked.
 4. The original is renamed aside, the copy is renamed into its place, and only then does the old file go to the trash. At no moment is the only good copy at risk.
@@ -53,7 +53,7 @@ Edit tags is in the File menu and in the palette. It has no key of its own, and 
 1. Choose Edit tags. You hear "Reading tags of song.mp3", or the count of files when several are marked. Cancel in the Jobs list stops the reading.
 2. If an earlier write left something beside a file, that is said first, and that file is not offered. See [A leftover from a broken write](#a-leftover-from-a-broken-write).
 3. A file that cannot take tags says why, as above. If none can: "No file here takes tags this way."
-4. The form opens as a list. Its name says the file and how many tags it holds: "Tags of song.mp3: 3, ID3 version 2". For several files: "Tags of 2 files: ID3 version 2".
+4. The form opens as a list. Its name says the file, how many of its fields are filled, and the kind of tag: "Tags of song.mp3: 3, ID3 version 2". For several files: "Tags of 2 files: ID3 version 2".
 5. Each row is one field, its label first: "Title: Example Song", "Album artist: empty". The fields are Title, Artist, Album, Album artist, Track, Disc, Year, Genre and Comment.
 6. Enter on a field opens a text field with the present value. Type the new value and press Enter. Escape leaves the field as it was. An empty value empties the tag. The row then says "Track: 3 of 12, changed".
 7. The last row writes. It says "Write: no tag changed yet" until you change something, and then how much: "Write 2 tags to 1 file". Enter on it lists what will be written and asks.
