@@ -757,6 +757,8 @@ pub(crate) fn volume_facts(path: &Path) -> VolumeFacts {
         facts.label = (!label.is_empty()).then_some(label);
         facts.max_name = usize::try_from(max_component).ok().filter(|&n| n > 0);
         facts.read_only = flags & FILE_READ_ONLY_VOLUME != 0;
+        // FILE_SUPPORTS_HARD_LINKS (spike S5, ruling R15).
+        facts.hard_links = Some(flags & 0x0040_0000 != 0);
         facts.file_system = (!file_system.is_empty()).then_some(file_system);
     }
     facts.root = Some(root);

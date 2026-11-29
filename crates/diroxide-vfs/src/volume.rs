@@ -61,6 +61,9 @@ pub struct VolumeInfo {
     pub label: Option<String>,
     /// The file system's name, such as "NTFS" or "exFAT", when known.
     pub file_system: Option<String>,
+    /// Whether the file system takes hard links, when the platform says
+    /// (Windows does; elsewhere `None`, and a link is tried).
+    pub hard_links: Option<bool>,
 }
 
 impl VolumeInfo {
@@ -71,6 +74,7 @@ impl VolumeInfo {
             kind: VolumeKind::Unknown,
             label: None,
             file_system: None,
+            hard_links: None,
         }
     }
 

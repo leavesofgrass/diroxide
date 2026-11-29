@@ -226,6 +226,7 @@ impl Provider for LocalProvider {
         let mut info = VolumeInfo::unknown(root).with_kind(facts.kind);
         info.label = facts.label;
         info.file_system = facts.file_system;
+        info.hard_links = facts.hard_links;
         Ok(info)
     }
 
