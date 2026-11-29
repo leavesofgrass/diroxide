@@ -34,16 +34,30 @@ command = ["./diro-git.exe"]
 # to the trash through diroxide's delete, with its listing.
 [permissions]
 fs = "write"
-panel = "read"
-tools = ["git"]
+# Write for one thing only (alpha 6): GitHub: my repositories opens the
+# github: place in the active panel.
+panel = "write"
+# gh is the GitHub CLI (alpha 6): its own sign-in, never a token seen.
+tools = ["git", "gh"]
 
 [permissions.declared]
-network = "git's own remotes, when you fetch, pull, push or clone"
+network = "git's own remotes, and GitHub through the GitHub CLI, when you ask"
 files = "your repositories through git; .gitignore through diroxide"
-programs = "git only; a commit runs the repository's hooks, as in a terminal"
+programs = "git and the GitHub CLI; a commit runs the repository's hooks, as in a terminal"
 
 [[place_info]]
 marker = ".git"
+
+# The read-only github: place (alpha 6): github://HOST/ lists
+# your_repositories and your organizations; a repository's default branch
+# reads folder by folder through gh api. Nothing here writes.
+[[provider]]
+scheme = "github"
+name = "GitHub"
+separator = "/"
+case_sensitive = true
+methods = ["connect", "list", "stat", "read"]
+lease = "listers"
 
 [[column]]
 id = "git"
@@ -276,6 +290,69 @@ selection = "none"
 places = "local"
 needs = ["git"]
 
+# ---- GitHub, through the GitHub CLI (alpha 6) ----
+#
+# Every command that changes something on GitHub asks first, starting on
+# No. The plugin never asks for, sees or keeps a token: gh's own sign-in
+# is used, and "gh auth login" is yours to run in a terminal.
+
+[[command]]
+id = "gh_check"
+name = "GitHub: check the GitHub CLI"
+description = "Says whether the GitHub CLI is found and signed in, and to which host."
+selection = "none"
+needs = ["gh"]
+
+[[command]]
+id = "gh_gist"
+name = "GitHub: post as a gist"
+description = "Posts the marked text files as a gist, secret unless you choose public, after a question."
+places = "local"
+needs = ["gh"]
+
+[[command]]
+id = "gh_gists"
+name = "GitHub: my gists"
+description = "Lists your gists, the description first."
+selection = "none"
+needs = ["gh"]
+
+[[command]]
+id = "gh_gist_view"
+name = "GitHub: show this gist"
+description = "Shows the gist on the row in the viewer, each file under its name."
+selection = "one"
+needs = ["gh"]
+
+[[command]]
+id = "gh_gist_delete"
+name = "GitHub: delete this gist"
+description = "Deletes the gist on the row from GitHub, after a question that starts on No."
+selection = "one"
+needs = ["gh"]
+
+[[command]]
+id = "gh_repo_new"
+name = "GitHub: new repository from this folder"
+description = "Makes a GitHub repository of this folder, private unless you choose public, after a question that starts on No."
+selection = "none"
+places = "local"
+needs = ["git", "gh"]
+
+[[command]]
+id = "gh_repo_marked"
+name = "GitHub: repository from marked entries"
+description = "Copies the marked entries into a new folder in the other panel, then makes a GitHub repository of it after a question."
+places = "local"
+needs = ["git", "gh"]
+
+[[command]]
+id = "gh_repos"
+name = "GitHub: my repositories"
+description = "Opens your GitHub repositories as a read-only place in this panel."
+selection = "none"
+needs = ["gh"]
+
 # ---- Lists ----
 
 [[lister]]
@@ -383,5 +460,30 @@ kind = "text"
 [[lister.columns]]
 id = "date"
 header = "Date"
+kind = "text"
+sorts = true
+
+# The owner's gists, through the GitHub CLI: Enter shows one; GitHub:
+# delete this gist asks first, starting on No.
+[[lister]]
+id = "gists"
+name = "My gists"
+activate = "gh_gist_view"
+
+[[lister.columns]]
+id = "visibility"
+header = "Visibility"
+kind = "text"
+sorts = true
+
+[[lister.columns]]
+id = "files"
+header = "Files"
+kind = "text"
+sorts = true
+
+[[lister.columns]]
+id = "updated"
+header = "Updated"
 kind = "text"
 sorts = true
