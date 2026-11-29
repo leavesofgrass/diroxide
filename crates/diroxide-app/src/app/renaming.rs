@@ -113,6 +113,12 @@ const SAVE_TASK: &str = "save-task";
 /// The rules list's Save as script row (lane SF, ruling 12).
 const SAVE_SCRIPT: &str = "save-script";
 
+/// The one details field the placeholder list offers by name: 25 cells.
+const TAKEN_SECOND: &str = "{meta:image.taken_second}";
+
+/// What it gives: 23 cells.
+const TAKEN_SECOND_WORDS: &str = "the date and time taken";
+
 /// A rename command with no batch open.
 pub(super) const NO_BATCH: &str = "No batch rename is open.";
 
@@ -1879,15 +1885,18 @@ impl App {
     /// The placeholders as a list in words; Enter puts one in the template.
     fn show_placeholders(&mut self, draft: Draft, text: String) -> Vec<Effect> {
         let mut rows = vec![ListRow::new("type", "Type the template")];
-        // Metadata placeholders were cut from this alpha and no values
-        // are fed, so they are not offered; one typed by hand still says
-        // its problem in words (lane AS).
-        rows.extend(
-            PLACEHOLDERS
-                .iter()
-                .filter(|(name, _)| !name.starts_with("{meta:"))
-                .map(|(name, words)| ListRow::new(*name, format!("{name}: {words}"))),
-        );
+        // The details are read before the plan now (lane SF, ruling 8):
+        // the engine's rows, and the one real field above the generic
+        // one, whose made-up key plans as each row's problem.
+        for (name, words) in PLACEHOLDERS {
+            if name.starts_with("{meta:") {
+                rows.push(ListRow::new(
+                    TAKEN_SECOND,
+                    format!("{TAKEN_SECOND}: {TAKEN_SECOND_WORDS}"),
+                ));
+            }
+            rows.push(ListRow::new(name, format!("{name}: {words}")));
+        }
         let title = if text.is_empty() {
             "Template, put in:".to_owned()
         } else {

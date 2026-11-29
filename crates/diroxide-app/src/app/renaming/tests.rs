@@ -492,12 +492,16 @@ fn rules_change_move_and_go_and_the_counter_is_typed() {
     // A template with a placeholder chosen from the list.
     f.enter("add");
     f.enter("template");
-    // Metadata placeholders are not offered in this alpha (lane AS).
-    assert!(
-        !f.rows().iter().any(|row| row.contains("{meta:")),
-        "{:?}",
-        f.rows()
-    );
+    // The details fields are offered again (lane SF, ruling 8): the one
+    // real field, then the engine's generic row.
+    let rows = f.rows();
+    let taken = rows
+        .iter()
+        .position(|row| row == "{meta:image.taken_second}: the date and time taken")
+        .expect("the date taken is offered");
+    assert!(rows[taken + 1].starts_with("{meta:FIELD}: "), "{rows:?}");
+    assert_eq!(TAKEN_SECOND.chars().count(), 25);
+    assert_eq!(TAKEN_SECOND_WORDS.chars().count(), 23);
     assert!(f.rows().iter().any(|row| row.starts_with("{stem}: ")));
     let said = f.enter("{counter}");
     assert_eq!(said[0], "Template: {counter}");
@@ -974,6 +978,21 @@ fn a_value_that_changes_before_the_yes_renames_nothing() {
         "{said:?}"
     );
     assert_eq!(f.names(), ["IMG_0001.jpg", "IMG_0002.jpg"]);
+}
+
+#[test]
+fn the_date_taken_is_chosen_from_the_placeholder_list() {
+    let mut f = taken_fixture();
+    f.run(ids::BATCH_RENAME);
+    f.enter("add");
+    f.enter("template");
+    let said = f.enter(TAKEN_SECOND);
+    assert_eq!(said[0], "Template: {meta:image.taken_second}");
+    let said = f.answer("{meta:image.taken_second}");
+    assert!(
+        said.contains(&"2 of 2 files will change. No problems.".to_owned()),
+        "{said:?}"
+    );
 }
 
 #[test]
