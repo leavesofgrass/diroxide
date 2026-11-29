@@ -441,12 +441,173 @@ fn an_unattended_mirror_runs_only_the_removals_the_owner_approved() {
     );
     assert!(bench.fake.exists(&p("/right/new.txt")));
 
-    // By hand, the owner read the plan: it runs, to the trash.
+    // By hand too (ruling R22): the engine refuses a removal nobody
+    // approved, even when a caller forgets to ask.
     let run = bench.run(&task, false, &sink);
+    assert_eq!(run.outcome, RunOutcome::Refused, "{run:?}");
+    assert_eq!(run.stopped.as_deref(), Some(line.as_str()));
+    assert!(bench.fake.exists(&p("/right/old.txt")));
+    assert!(bench.fake.exists(&p("/right/new.txt")));
+
+    // The question names the new removals; a yes lists them, and the
+    // plan the owner read runs, to the trash.
+    let plan = bench.plan(&task);
+    assert_eq!(record.unapproved_removals(&plan), 1);
+    cells(
+        &record.question(&plan).unwrap(),
+        "1 new removal. Approve Mirror?",
+        30,
+    );
+    record.approve(&plan, bench.clock.now()).unwrap();
+    assert_eq!(record.question(&plan), None);
+    let run = run_task(&plan, false, &bench.inputs(None), &sink, &record, RUNS_KEPT);
     assert_eq!(run.outcome, RunOutcome::Finished, "{run:?}");
     assert!(!bench.fake.exists(&p("/right/old.txt")));
     assert!(bench.fake.in_trash(&p("/right/old.txt")));
+    assert!(bench.fake.in_trash(&p("/right/new.txt")));
     assert!(bench.fake.exists(&p("/right/keep.txt")));
+}
+
+#[test]
+fn an_approved_mirror_asks_again_before_new_or_empty_source_removals() {
+    let title = "Photos to nas";
+    cells(
+        &words::source_empty_question(title),
+        "Source empty. Approve Photos to nas?",
+        36,
+    );
+    cells(
+        &words::new_removals_question(title, 3),
+        "3 new removals. Approve Photos to nas?",
+        38,
+    );
+    cells(
+        &words::new_removals_question(title, 1),
+        "1 new removal. Approve Photos to nas?",
+        37,
+    );
+    assert!(within_cells(
+        &words::new_removals_question(title, 1_000),
+        "1,000 new removals. Approve Photos to"
+    ));
+
+    let fake = two_sides();
+    fake.add_file(&p("/left/keep.txt"), b"k");
+    fake.add_file(&p("/right/keep.txt"), b"k");
+    for side in ["/left/keep.txt", "/right/keep.txt"] {
+        fake.set_modified(&p(side), Timestamp::from_unix(1_790_000_000, 0));
+    }
+    fake.add_file(&p("/right/a.txt"), b"a");
+    let bench = Bench::new(fake);
+    let task = checked(&sync_text("photos-to-nas", "mirror-there"));
+    let record = bench.record(&task);
+    let plan = bench.plan(&task);
+    record.approve(&plan, bench.clock.now()).unwrap();
+    assert_eq!(record.question(&plan), None, "approved as planned");
+
+    // Three new names on the other side: the approved key still asks.
+    for name in ["/right/b.txt", "/right/c.txt", "/right/d.txt"] {
+        bench.fake.add_file(&p(name), b"x");
+    }
+    let plan = bench.plan(&task);
+    assert_eq!(record.approval(&plan.key), Approval::Approved);
+    cells(
+        &record.question(&plan).unwrap(),
+        "3 new removals. Approve Photos to nas?",
+        38,
+    );
+    let sink = Script::default();
+    let run = run_task(&plan, false, &bench.inputs(None), &sink, &record, RUNS_KEPT);
+    cells(
+        run.stopped.as_deref().unwrap(),
+        "Refused: 3 new removals; approve again",
+        38,
+    );
+    assert!(
+        bench.fake.exists(&p("/right/b.txt")),
+        "a refusal changes nothing"
+    );
+
+    // The source emptied: asked by its own words before the count.
+    let fake = two_sides();
+    fake.add_file(&p("/right/a.txt"), b"a");
+    let bench = Bench::new(fake);
+    let record = bench.record(&task);
+    let plan = bench.plan(&task);
+    record.approve(&plan, bench.clock.now()).unwrap();
+    cells(
+        &record.question(&plan).unwrap(),
+        "Source empty. Approve Photos to nas?",
+        36,
+    );
+    // Attended, an owner who said yes to that listing runs it; unattended
+    // it is refused whatever was approved.
+    let run = bench.run(&task, true, &sink);
+    cells(
+        run.stopped.as_deref().unwrap(),
+        "Refused: source empty, 1 removal",
+        32,
+    );
+    assert!(bench.fake.exists(&p("/right/a.txt")));
+    let run = run_task(&plan, false, &bench.inputs(None), &sink, &record, RUNS_KEPT);
+    assert_eq!(run.outcome, RunOutcome::Finished, "{run:?}");
+    assert!(bench.fake.in_trash(&p("/right/a.txt")));
+
+    // A task that only replaces never asks the mirror's questions.
+    let update = checked(&sync_text("u", "update-there"));
+    let plan = bench.plan(&update);
+    let record = bench.record(&update);
+    record.approve(&plan, bench.clock.now()).unwrap();
+    assert_eq!(record.question(&plan), None);
+}
+
+#[test]
+fn an_unattended_refusal_is_said_once_through_the_mark() {
+    let dir = scratch();
+    let record = TaskRecord::new(dir.path(), "photos-to-nas").unwrap();
+    let ledger = record.ledger();
+    assert_eq!(ledger.unsaid_refusal().unwrap(), None, "no runs yet");
+    let run = |at: i64, outcome: RunOutcome, unattended: bool| RunLine {
+        at: Timestamp::from_unix(at, 0),
+        outcome,
+        done: 0,
+        failed: 0,
+        unattended,
+        said: "Refused: 3 new removals; approve again".to_owned(),
+    };
+    // A refusal by hand was said when it happened.
+    ledger
+        .record(&run(1_795_860_000, RunOutcome::Refused, false), 10)
+        .unwrap();
+    assert_eq!(ledger.unsaid_refusal().unwrap(), None);
+    // An unattended one is said until marked.
+    let refused = run(1_795_860_100, RunOutcome::Refused, true);
+    ledger.record(&refused, 10).unwrap();
+    assert_eq!(ledger.unsaid_refusal().unwrap(), Some(refused.clone()));
+    assert_eq!(ledger.unsaid_refusal().unwrap(), Some(refused.clone()));
+    ledger.mark_said(&refused).unwrap();
+    assert_eq!(ledger.unsaid_refusal().unwrap(), None, "said once");
+    assert!(ledger.mark_file().exists());
+    assert!(
+        !dir.path()
+            .join("photos-to-nas")
+            .join("said.txt.new")
+            .exists()
+    );
+    // A newer refusal is said again; a finished run after it is not one.
+    let later = run(1_795_860_200, RunOutcome::Refused, true);
+    ledger.record(&later, 10).unwrap();
+    assert_eq!(ledger.unsaid_refusal().unwrap(), Some(later.clone()));
+    ledger
+        .record(&run(1_795_860_300, RunOutcome::Finished, true), 10)
+        .unwrap();
+    assert_eq!(ledger.unsaid_refusal().unwrap(), None);
+    // A mark that cannot be read says the refusal again, never loses it.
+    ledger.record(&later, 10).unwrap();
+    ledger.mark_said(&later).unwrap();
+    assert_eq!(ledger.unsaid_refusal().unwrap(), None);
+    fs::write(ledger.mark_file(), "not a time").unwrap();
+    assert_eq!(ledger.unsaid_refusal().unwrap(), Some(later));
 }
 
 #[test]

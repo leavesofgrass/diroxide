@@ -132,6 +132,12 @@ impl JobSink for Unattended<'_> {
 }
 
 /// Why a plan may not run, in words, before anything changes.
+///
+/// A mirror whose plan holds a removal the approved listing lacks is
+/// refused attended or unattended (ruling R22), so a caller who forgets
+/// the question still removes nothing the owner has not approved. The
+/// source-empty refusal is unattended only: an owner who is there approves
+/// those removals by name.
 fn refusal(plan: &TaskPlan, unattended: bool, record: &TaskRecord) -> Option<(RunOutcome, String)> {
     let task = &plan.task;
     if task.needs_approval() {
@@ -151,12 +157,9 @@ fn refusal(plan: &TaskPlan, unattended: bool, record: &TaskRecord) -> Option<(Ru
             words::no_trash_removals(plan.removals_for_good),
         ));
     }
-    if !unattended {
-        return None;
-    }
     if plan.mirror_source().is_some() {
         let removals = plan.removals.len() as u64;
-        if plan.source_entries == 0 && removals > 0 {
+        if unattended && plan.source_entries == 0 && removals > 0 {
             return Some((RunOutcome::Refused, words::source_empty(removals)));
         }
         let approved: BTreeSet<String> = record.approved_removals(&plan.key);
@@ -168,6 +171,9 @@ fn refusal(plan: &TaskPlan, unattended: bool, record: &TaskRecord) -> Option<(Ru
         if new > 0 {
             return Some((RunOutcome::Refused, words::new_removals(new)));
         }
+    }
+    if !unattended {
+        return None;
     }
     if plan.removals_for_good > 0 {
         return Some((

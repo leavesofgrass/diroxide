@@ -81,6 +81,23 @@ pub fn approve_again_question(title: &str) -> String {
     format!("Changed. Approve {title} again?")
 }
 
+/// The question for an approved mirror whose source lists nothing while
+/// the plan removes (ruling R22), starting on No: "Source empty. Approve
+/// Photos to nas?" (36 cells).
+pub fn source_empty_question(title: &str) -> String {
+    format!("Source empty. Approve {title}?")
+}
+
+/// The question for an approved mirror whose plan holds removals the
+/// approved listing lacks (ruling R22), starting on No: "3 new removals.
+/// Approve Photos to nas?" (38 cells).
+pub fn new_removals_question(title: &str, new: u64) -> String {
+    format!(
+        "{}. Approve {title}?",
+        plural(new, "new removal", "new removals")
+    )
+}
+
 /// A count with its noun, `0` written as a number.
 pub(crate) fn plural(n: u64, singular: &str, plural: &str) -> String {
     if n == 1 {

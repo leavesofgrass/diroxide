@@ -9,6 +9,8 @@
 //! - `removals.toml`, **the approved removals** of a mirror (ruling R11):
 //!   the approval key the owner said yes to and the removals that plan
 //!   listed. An unattended mirror runs only removals in this listing.
+//! - `said.txt`, **the mark** (ruling R23): the time of the newest
+//!   unattended refusal already said, so it is said once.
 //!
 //! The task file, which the owner writes, never holds any of it.
 
@@ -35,6 +37,9 @@ pub const RUNS_FILE: &str = "runs.txt";
 
 /// The approved removals' file name in a task's folder.
 pub const REMOVALS_FILE: &str = "removals.toml";
+
+/// The mark's file name in a task's folder: the newest refusal said.
+pub(crate) const SAID_FILE: &str = "said.txt";
 
 /// How many runs the ledger keeps when the setting gives none.
 pub const RUNS_KEPT: usize = 100;
@@ -202,6 +207,45 @@ impl RunLedger {
         Ok(self.newest(1)?.into_iter().next())
     }
 
+    /// The mark's file beside the ledger: the time of the newest refusal
+    /// already said (ruling R23).
+    pub fn mark_file(&self) -> PathBuf {
+        self.file.with_file_name(SAID_FILE)
+    }
+
+    /// The time the mark holds; `None` when nothing was marked yet or the
+    /// mark cannot be read, so a refusal is said again rather than lost.
+    fn mark(&self) -> Option<i64> {
+        fs::read_to_string(self.mark_file())
+            .ok()
+            .and_then(|text| text.trim().parse().ok())
+    }
+
+    /// The newest run when it is an unattended refusal newer than the mark
+    /// (ruling R23): what the Tasks list and the app's start say once.
+    pub fn unsaid_refusal(&self) -> Result<Option<RunLine>, OpsError> {
+        let Some(line) = self.latest()? else {
+            return Ok(None);
+        };
+        if line.outcome != RunOutcome::Refused || !line.unattended {
+            return Ok(None);
+        }
+        let said = self
+            .mark()
+            .is_some_and(|mark| line.at.unix_seconds() <= mark);
+        Ok((!said).then_some(line))
+    }
+
+    /// Marks `line` as said: its time is stored beside the ledger, written
+    /// whole. A mark that cannot be written is an error for the caller to
+    /// say as a warning; the refusal is then said again next time.
+    pub fn mark_said(&self, line: &RunLine) -> Result<(), OpsError> {
+        let text = format!("{}\n", line.at.unix_seconds());
+        write_whole(&self.mark_file(), text.as_bytes()).map_err(|error| {
+            OpsError::Refused(format!("The refusal was not marked as said: {error}"))
+        })
+    }
+
     /// Adds a run, keeping the newest `keep` (at least one), written whole
     /// so a crash leaves the old ledger or the new one.
     pub fn record(&self, line: &RunLine, keep: usize) -> Result<(), OpsError> {
@@ -270,16 +314,39 @@ impl TaskRecord {
     /// The question to ask before a plan runs, starting on No, or `None`
     /// when the task needs no approval or has it: "Removes files. Approve
     /// Photos to nas?"; "Changed. Approve Photos to nas again?".
+    ///
+    /// A mirror whose key is approved still asks (ruling R22) when its
+    /// source lists nothing while the plan removes, "Source empty. Approve
+    /// Photos to nas?", and when the plan holds removals the approved
+    /// listing lacks, "3 new removals. Approve Photos to nas?". A yes to
+    /// either is what [`TaskRecord::approve`] notes.
     pub fn question(&self, plan: &TaskPlan) -> Option<String> {
         if !plan.task.needs_approval() {
             return None;
         }
         let title = plan.task.title();
         match self.approval(&plan.key) {
-            Approval::Approved => None,
+            Approval::Approved => {
+                plan.mirror_source()?;
+                if plan.source_entries == 0 && !plan.removals.is_empty() {
+                    return Some(words::source_empty_question(&title));
+                }
+                let new = self.unapproved_removals(plan);
+                (new > 0).then(|| words::new_removals_question(&title, new))
+            }
             Approval::NotYet => Some(words::approve_question(&title, plan.task.removes())),
             Approval::Changed => Some(words::approve_again_question(&title)),
         }
+    }
+
+    /// How many of a plan's removals the approved listing for its key
+    /// lacks (ruling R11): every one of them when none were approved.
+    pub fn unapproved_removals(&self, plan: &TaskPlan) -> u64 {
+        let approved = self.approved_removals(&plan.key);
+        plan.removals
+            .iter()
+            .filter(|removal| !approved.contains(*removal))
+            .count() as u64
     }
 
     /// Notes the owner's yes to a plan: the task's key, and for a mirror
