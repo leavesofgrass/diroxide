@@ -199,6 +199,8 @@ pub enum Fault {
     /// Upload: sends it, then answers this error with the new object as a
     /// partial one.
     Partial(Kind),
+    /// Upload: moves `n` times, `every` apart, then as [`Fault::Partial`].
+    SlowPartial(u64, Duration, Kind),
 }
 
 /// A phone that wraps another and rigs chosen calls: the `n`th call of an
@@ -362,6 +364,20 @@ impl Phone for Rigged {
                 kind,
                 partial: None,
             })?;
+        if let Some(Fault::SlowPartial(n, every, kind)) = fault {
+            for _ in 0..n {
+                std::thread::sleep(every);
+                motion.moved(1);
+            }
+            // The phone keeps what it was sent, whatever the cancel.
+            let handle = self
+                .inner
+                .upload(storage, parent, name, size, data, &Motion::new())?;
+            return Err(UploadFailure {
+                kind,
+                partial: Some(handle),
+            });
+        }
         let handle = self
             .inner
             .upload(storage, parent, name, size, data, motion)?;

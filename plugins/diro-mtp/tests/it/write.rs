@@ -162,6 +162,51 @@ fn a_cancelled_upload_removes_its_partial_and_says_so() {
 }
 
 #[test]
+fn the_hosts_cancel_during_the_send_stops_it_and_its_partial_is_removed() {
+    let (bench, rigged, dir) = bench();
+    // The send moves a while, then the phone keeps a partial file.
+    rigged.rig(
+        Op::Upload,
+        1,
+        Fault::SlowPartial(10, std::time::Duration::from_millis(20), Kind::Cancelled),
+    );
+    let begun = bench
+        .call(
+            "provider/write_begin",
+            json!({"place": format!("{ROOT}/sent.txt"), "conflict": "fail", "transfer": "inline"}),
+        )
+        .unwrap();
+    let id = begun["write_id"].as_str().unwrap().to_owned();
+    bench
+        .call(
+            "provider/write_chunk",
+            json!({"write_id": id, "offset": 0, "data": diroxide_plugins::base64::encode(NEW), "final": true}),
+        )
+        .unwrap();
+    let cancel = diro_mtp::rpc::Cancel::new();
+    let error = std::thread::scope(|s| {
+        let flag = cancel.clone();
+        s.spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            flag.cancel();
+        });
+        bench
+            .call_with(
+                "provider/write_end",
+                json!({"write_id": id, "commit": true}),
+                &cancel,
+            )
+            .unwrap_err()
+    });
+    assert_eq!(error.code, -32800);
+    assert!(
+        !dir.join("sent.txt").exists(),
+        "the removal went out after the cancel"
+    );
+    assert!(bench.spool_files().is_empty());
+}
+
+#[test]
 fn a_wedged_upload_sends_no_cleanup_and_says_the_name() {
     let (bench, rigged, _) = bench();
     let _hold = rigged.hold(Op::Upload, 1);

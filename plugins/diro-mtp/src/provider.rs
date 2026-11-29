@@ -85,6 +85,18 @@ pub struct Ctx<'a> {
     pub tell: Tell,
 }
 
+impl Ctx<'_> {
+    /// The same request under another cancel flag, for the steps that run
+    /// after the host cancelled.
+    fn again<'b>(&'b self, cancel: &'b Cancel) -> Ctx<'b> {
+        Ctx {
+            peer: self.peer,
+            cancel,
+            tell: self.tell.again(),
+        }
+    }
+}
+
 /// What went wrong on the way to an answer.
 enum Fault {
     /// The phone answered with an error.
@@ -1199,8 +1211,11 @@ impl Phones {
             Some(_) if kind.is_lost() => Some(Err(false)),
             Some(handle) => {
                 let sid = store.store.id;
+                // The removal goes out even after the host cancelled.
+                let fresh = Cancel::new();
+                let after = ctx.again(&fresh);
                 Some(
-                    match self.call(ctx, open, &|_| String::new(), move |p, m| {
+                    match self.call(&after, open, &|_| String::new(), move |p, m| {
                         p.delete(sid, handle, m)
                     }) {
                         Ok(()) => Ok(()),
@@ -1289,6 +1304,12 @@ impl Phones {
                 ));
             }
         };
+        // Once the new file is on the phone the replace is finished, or
+        // undone, whatever the host's cancel: stopping halfway would leave
+        // two names for one file.
+        let fresh = Cancel::new();
+        let after = ctx.again(&fresh);
+        let ctx = &after;
         // Removes the new file by its handle after an error; the words say
         // what is left.
         let drop_new = |left_words: String| -> Done<()> {

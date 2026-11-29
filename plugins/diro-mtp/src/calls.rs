@@ -137,6 +137,16 @@ impl Tell {
         }
     }
 
+    /// The same request's progress, for steps that must run after the
+    /// host cancelled (removing a partial file, finishing a replace).
+    pub fn again(&self) -> Self {
+        Self {
+            peer: self.peer.clone(),
+            token: self.token.clone(),
+            last: Mutex::new(*self.last.lock().unwrap_or_else(PoisonError::into_inner)),
+        }
+    }
+
     /// Progress that goes nowhere.
     pub fn quiet() -> Self {
         Self {
