@@ -791,6 +791,130 @@ fn a_script_from_a_panel_that_is_not_of_this_computer_is_refused() {
     assert_eq!(app.open_sync_plan(), Some(&before));
 }
 
+// ----- The Jobs line (lane SF, commit 61) -----
+
+/// Enter on a row of the top list with the runtime not run: the asks it
+/// sends stay with the app, held back by the caller.
+fn enter_unsettled(app: &mut App, row: &str) -> Vec<Effect> {
+    match app.dialogs.last_mut() {
+        Some((_, Dialog::Choose { list, .. })) => assert!(list.focus_id(row)),
+        _ => panic!("no list on top"),
+    }
+    app.dispatch(&Command::new(ids::ACCEPT))
+}
+
+#[test]
+fn compare_progress_updates_the_jobs_line_and_its_row_names_both_folders() {
+    let fake = folders();
+    let (mut app, mut runtime) = started(&fake);
+    run(&mut app, &mut runtime, ids::COMPARE_FOLDERS);
+    enter_unsettled(&mut app, BY_TIME);
+    let held = std::mem::take(&mut app.requests);
+    let job = app.jobs.ids()[0];
+    assert_eq!(app.jobs.line(), "Comparing photos here with backup there");
+    let line = "Comparing: 1,200 entries, in photos";
+    cells(line, line, 35);
+    let effects = app.sync_note(SyncNote::Progress {
+        job,
+        line: line.to_owned(),
+    });
+    assert!(effects.contains(&Effect::Redraw(Redraw::JobsLine)));
+    assert_eq!(said(effects), [line]);
+    assert_eq!(app.jobs.line(), line);
+    let row = app.jobs.row_of(job).unwrap();
+    assert!(row.contains("photos to backup"), "{row}");
+    assert_eq!(row, "Compare started: photos to backup");
+    cells(&row, &row, 33);
+    // The compare ends: off the Jobs line.
+    app.requests.extend(held);
+    runtime.run_until_idle(&mut app, Vec::new());
+    assert!(app.jobs.ids().is_empty());
+}
+
+#[test]
+fn a_cancelled_compare_writes_nothing_and_its_plan_says_it_is_partial() {
+    let fake = folders();
+    for sub in ["/photos/sub", "/backup/sub"] {
+        fake.add_folder(&local(sub));
+    }
+    file(&fake, "/photos/sub/late.txt", b"late", 0);
+    let (mut app, mut runtime) = started(&fake);
+    let files = fake.snapshot();
+    let effects = app.dispatch(&Command::new(ids::SYNCHRONIZE));
+    assert!(said(effects).contains(&"Comparing photos here with backup there.".to_owned()));
+    let held = std::mem::take(&mut app.requests);
+    let job = app.jobs.ids()[0];
+    // The worker's answer when Cancel tripped its control at once: the
+    // engine's own compare over a cancelled control.
+    let mut registry = Registry::new();
+    registry.set_local(Arc::new(fake.clone()));
+    // The fake's compare ends before a cancel can reach it, so the
+    // worker's answer is made here: the engine's compare, marked as a
+    // cancelled one is, its rows as far as it got.
+    let control = diroxide_ops::JobControl::new();
+    let options = CompareOptions::from_settings(&app.settings);
+    let sink = |_: &diroxide_ops::sync::CompareProgress| {};
+    let result = diroxide_ops::sync::compare_dirs(
+        &registry,
+        &local("/photos"),
+        &local("/backup"),
+        &options.criteria(),
+        &control,
+        &sink,
+    );
+    drop(held);
+    let mut result = result.unwrap();
+    result.cancelled = true;
+    let effects = app.sync_note(SyncNote::Compared {
+        job,
+        here: local("/photos"),
+        there: local("/backup"),
+        options,
+        then_plan: true,
+        result: Ok(Box::new(result)),
+    });
+    runtime.run_until_idle(&mut app, effects);
+    assert!(app.jobs.ids().is_empty(), "off the Jobs line");
+    assert_eq!(fake.snapshot(), files, "a cancelled compare writes nothing");
+    // Kept as it is: the result, and the modes over a partial result,
+    // whose plan says so in its notes.
+    assert_eq!(top(&app), Some("SyncModes"));
+    enter(&mut app, &mut runtime, &mode_id(SyncMode::UpdateThere));
+    let partial = "The compare was cancelled: this plan is partial.";
+    cells(partial, "The compare was cancelled", 48);
+    assert!(
+        labels(&app).contains(&partial.to_owned()),
+        "{:?}",
+        labels(&app)
+    );
+    assert_eq!(fake.snapshot(), files);
+}
+
+#[test]
+fn a_cancelled_run_leaves_the_jobs_line_and_changes_nothing() {
+    let fake = folders();
+    let (mut app, mut runtime) = started(&fake);
+    planned(&mut app, &mut runtime);
+    let files = fake.snapshot();
+    enter(&mut app, &mut runtime, RUN);
+    let effects = app.dispatch(&Command::new(ids::YES));
+    assert!(said(effects).contains(&"Synchronize started: 2 items".to_owned()));
+    let held = std::mem::take(&mut app.requests);
+    let job = app.jobs.ids()[0];
+    let row = app.jobs.row_of(job).unwrap();
+    assert!(row.contains("photos to backup"), "{row}");
+    // Cancel reached the run before its first step: the report says so.
+    drop(held);
+    let mut report = diroxide_ops::JobReport::new(job, JobKind::Synchronize);
+    report.cancelled = true;
+    let effects = app.handle(AppEvent::JobFinished(Box::new(report)));
+    let heard = said(runtime.run_until_idle(&mut app, effects));
+    assert_eq!(row, "Synchronize started: photos to backup");
+    assert!(app.jobs.ids().is_empty(), "off the Jobs line: {heard:?}");
+    assert_eq!(heard, ["Synchronize cancelled: 0 done."]);
+    assert_eq!(fake.snapshot(), files);
+}
+
 #[test]
 fn the_differences_open_as_a_list_in_the_results_lister() {
     use crate::app::searching::ListKind;

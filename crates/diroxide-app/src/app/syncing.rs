@@ -44,7 +44,7 @@ use super::organize::Wants;
 use super::{App, Purpose};
 use crate::commands::ids;
 use crate::dialog::{Dialog, with_default_no};
-use crate::jobs::{FinishedJob, SIGHTED_INTERVAL_MS};
+use crate::jobs::{FinishedJob, JobFacts, SIGHTED_INTERVAL_MS};
 use crate::panel::place_leaf;
 use crate::request::Request;
 use crate::sync_ui::{CompareOptions, HeldComparison, SyncAsk, SyncNote};
@@ -652,7 +652,11 @@ impl App {
             place_leaf(&setup.here),
             place_leaf(&setup.there)
         );
-        self.jobs.begin(job, JobKind::Compare, line.clone(), now);
+        // Its facts name both folders, so the Jobs list's row says what it
+        // is on after its line becomes the progress (lane SF, commit 61).
+        let facts = JobFacts::of(std::slice::from_ref(&setup.here), Some(&setup.there));
+        self.jobs
+            .submit(job, JobKind::Compare, line.clone(), facts, true, now);
         let every_ms = interval_ms(self);
         self.request(Request::Sync(Box::new(SyncAsk::Compare {
             job,
@@ -1185,8 +1189,12 @@ impl App {
         let acting = view.plan.counts().acting();
         let line = format!("Synchronize started: {}", count(acting, "item", "items"));
         let now = self.now();
+        let facts = JobFacts::of(
+            std::slice::from_ref(&view.plan.left),
+            Some(&view.plan.right),
+        );
         self.jobs
-            .begin(job, JobKind::Synchronize, line.clone(), now);
+            .submit(job, JobKind::Synchronize, line.clone(), facts, true, now);
         self.request(Request::Sync(Box::new(SyncAsk::Run {
             job,
             plan: Box::new(view.plan),
@@ -1210,7 +1218,12 @@ impl App {
         match note {
             SyncNote::Progress { job, line } => {
                 if self.jobs.ids().contains(&job) {
-                    vec![self.say(Message::progress(line))]
+                    // The Jobs line says where the compare is, too.
+                    self.jobs.update(job, line.clone());
+                    vec![
+                        Effect::Redraw(Redraw::JobsLine),
+                        self.say(Message::progress(line)),
+                    ]
                 } else {
                     Vec::new()
                 }
