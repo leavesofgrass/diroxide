@@ -1102,6 +1102,7 @@ impl App {
         let own_lines = self.finish_lines.is_none().then(|| {
             self.extended_job_lines(&report)
                 .or_else(|| self.tags_job_lines(&report))
+                .or_else(|| self.dups_job_lines(&report))
         });
         let said_here = matches!(own_lines, Some(Some(_)));
         if let Some(Some(lines)) = own_lines {
