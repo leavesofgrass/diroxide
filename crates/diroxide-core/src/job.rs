@@ -264,7 +264,7 @@ impl JobKind {
             // other name are kept.
             JobKind::EditExtended => "Editing attributes",
             JobKind::EditTags => "Writing tags",
-            JobKind::Deduplicate => "Linking duplicates",
+            JobKind::Deduplicate => "Deduplicating",
             JobKind::Unknown => "Working",
         }
     }
@@ -854,7 +854,10 @@ mod tests {
     fn alpha_6_kinds_and_the_task_origin() {
         assert_eq!(JobKind::EditExtended.progress_word(), "Editing attributes");
         assert_eq!(JobKind::EditTags.progress_word(), "Writing tags");
-        assert_eq!(JobKind::Deduplicate.progress_word(), "Linking duplicates");
+        // One word for both acts, linking and deleting copies for good;
+        // "Deduplicating waits: no connection" is 34 cells.
+        assert_eq!(JobKind::Deduplicate.progress_word(), "Deduplicating");
+        assert_eq!("Deduplicating waits: no connection".chars().count(), 34);
         assert_eq!(JobKind::EditTags.verb(), "tag");
         assert_eq!(
             serde_json::to_string(&JobKind::EditExtended).unwrap(),

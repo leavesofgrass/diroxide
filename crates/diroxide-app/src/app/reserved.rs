@@ -103,17 +103,43 @@ mod tests {
     use std::sync::Arc;
 
     use diroxide_core::{Command, FixedClock, Place, Timestamp, UtcOffset};
+    use diroxide_ops::FakeProvider;
+    use diroxide_vfs::Registry;
 
     use super::*;
     use crate::app::{App, AppOptions, Effect};
     use crate::commands;
     use crate::runtime::Runtime;
 
+    /// A made-up crate folder on the fake provider, so no test here lists
+    /// a real folder: the tree commands walk up from it to the volume.
     fn here() -> Place {
-        Place::parse(env!("CARGO_MANIFEST_DIR")).unwrap()
+        let path = "/set/reserved/crate";
+        if cfg!(windows) {
+            Place::parse(&format!("D:{}", path.replace('/', "\\"))).unwrap()
+        } else {
+            Place::parse(path).unwrap()
+        }
+    }
+
+    /// The fake's files: `Cargo.toml`, `README.md` and `src` with two
+    /// files, so the flat view, the compare and the duplicates lists have
+    /// something to list.
+    fn folders() -> FakeProvider {
+        let fake = FakeProvider::new();
+        let file = |name: &str, bytes: &[u8]| fake.add_file(&here().join(name).unwrap(), bytes);
+        file("Cargo.toml", b"[package]\nname = \"fake\"\n");
+        file("README.md", b"same\n");
+        let src = here().join("src").unwrap();
+        fake.add_file(&src.join("lib.rs").unwrap(), b"//! lib\n");
+        fake.add_file(&src.join("copy.md").unwrap(), b"same\n");
+        fake
     }
 
     fn started() -> (App, Runtime) {
+        let fake = folders();
+        let mut registry = Registry::new();
+        registry.set_local(Arc::new(fake.clone()));
         let mut options = AppOptions::new(here(), here().join("src").unwrap());
         options.clock = Arc::new(FixedClock::new(
             Timestamp::from_civil(2026, 11, 12, 10, 0, 0, UtcOffset::UTC).unwrap(),
@@ -121,7 +147,8 @@ mod tests {
         ));
         options.settings.dialog_settle_ms = 0;
         let mut app = App::new(options);
-        let mut runtime = Runtime::with_local();
+        let mut runtime =
+            Runtime::new(Arc::new(registry)).with_trash_bin(Arc::new(fake.trash_list()));
         let start = app.start();
         runtime.run_until_idle(&mut app, start);
         (app, runtime)

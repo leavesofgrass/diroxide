@@ -1540,13 +1540,17 @@ impl App {
         self.components_start();
         self.watched_start();
         self.tasks_start();
+        // `tree.show`: the tree on from the start, quietly; its first read
+        // is queued here and taken after the batch, as the others are.
+        effects.extend(self.tree_start());
         for side in Side::BOTH {
             let place = self.panel(side).place().clone();
             let focus = self.restored_focus(side);
             effects.extend(self.open(side, place, focus));
         }
-        // `diro -`: its list of places opens over the panels.
-        effects.extend(self.start_place_list());
+        // `diro -`: its list of places opens over the panels once the
+        // active panel has listed (`listed` in `app/nav.rs`), so its start
+        // line follows the panel's arrival line.
         effects
     }
 
@@ -1818,6 +1822,9 @@ impl App {
             return title;
         }
         if let Some(title) = self.preview_title(cells) {
+            return title;
+        }
+        if let Some(title) = self.tree_title_line(cells) {
             return title;
         }
         // A plugin list over the panel's place says its own title (lane L).
@@ -2201,6 +2208,10 @@ impl App {
         if self.dialogs.is_empty()
             && let Some(effects) = self.preview_dispatch(action, &command.id)
         {
+            return effects;
+        }
+        // From the palette or a menu while the tree has the focus.
+        if let Some(effects) = self.tree_palette_dispatch(action, &command.id) {
             return effects;
         }
         // Full screen and focus mode, everywhere: the viewer, the quick

@@ -224,7 +224,7 @@ impl App {
         } else {
             self.pending_archive.retain(|(r, _)| *r != request);
         }
-        match result {
+        let mut effects = match result {
             Ok(entries) => {
                 let effects = self.listed_ok(side, entries);
                 // A plugin's words for the title line (alpha 4, lane HP).
@@ -232,7 +232,16 @@ impl App {
                 effects
             }
             Err(error) => self.listed_err(side, place, &error),
+        };
+        // `diro -`: the list asked for at start opens once the active
+        // panel's first listing has landed or failed, so its start line
+        // follows the panel's arrival line (ruling R44). Once only: the
+        // list is taken when it opens. A listing sent on to the parent
+        // (not a folder) waits for the parent's.
+        if side == self.active && !self.panel(side).is_loading() {
+            effects.extend(self.start_place_list());
         }
+        effects
     }
 
     fn listed_ok(&mut self, side: Side, mut entries: Vec<Entry>) -> Vec<Effect> {

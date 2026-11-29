@@ -830,6 +830,19 @@ impl App {
         ));
         effects
     }
+
+    /// The result lines of a job of this lane's that just ended, said in
+    /// place of the report's summary (called from the shared
+    /// `job_finished`, ruling R29); `None` for any other job, and until
+    /// lane FA fills it. A job that failed or was cancelled says so here
+    /// or returns `None` for the report's own words.
+    pub(super) fn dups_job_lines(
+        &mut self,
+        report: &diroxide_ops::JobReport,
+    ) -> Option<Vec<String>> {
+        let _ = report;
+        None
+    }
 }
 
 /// "8.0 GB in 1,204 files".

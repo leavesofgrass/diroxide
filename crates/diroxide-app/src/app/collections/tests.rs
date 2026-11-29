@@ -609,10 +609,37 @@ fn a_list_asked_for_at_start_opens_after_the_panels() {
     let start = app.start();
     let said = settle(&mut app, &mut runtime, start);
     let line = "3 paths from standard input, 1 missing";
-    assert!(said.iter().any(|s| s == line), "{said:?}");
+    assert_eq!(said.iter().filter(|s| *s == line).count(), 1, "{said:?}");
     assert_eq!(cells(line), 38);
+    // The panel's arrival line first, the list's start line after it
+    // (ruling R44).
+    let leaf = format!("{}, ", fixture.root.name().unwrap());
+    let arrival = said.iter().position(|s| s.starts_with(&leaf));
+    let start = said.iter().position(|s| s == line);
+    assert!(arrival.is_some() && arrival < start, "{said:?}");
     assert!(app.results_shown());
     assert_eq!(top_rows(&app).len(), 3);
+}
+
+/// A panel that cannot list at start still opens `diro -`'s list, once,
+/// after the panel's failure is said.
+#[test]
+fn a_list_asked_for_at_start_opens_once_when_the_panel_fails() {
+    let fixture = fixture();
+    let missing = fixture.root.join("no-such-folder").unwrap();
+    let mut options = AppOptions::new(missing.clone(), missing);
+    options.settings.dialog_settle_ms = 0;
+    let mut app = App::new(options);
+    let paths = Paths::new(fixture.state.join("config"), fixture.state.clone());
+    let mut runtime = Runtime::with_local().with_paths(paths);
+    let places = vec![fixture.root.join("a.txt").unwrap()];
+    app.open_place_list_at_start("Standard input", "1 path from standard input", places);
+    let start = app.start();
+    let said = settle(&mut app, &mut runtime, start);
+    let line = "1 path from standard input";
+    let opened = said.iter().filter(|s| s.starts_with(line)).count();
+    assert_eq!(opened, 1, "{said:?}");
+    assert!(app.results_shown(), "{said:?}");
 }
 
 #[test]

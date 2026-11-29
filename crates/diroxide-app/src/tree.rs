@@ -661,6 +661,11 @@ impl FolderTree {
         self.list.move_focus(movement)
     }
 
+    /// The focus onto the shown row with this id; whether there is one.
+    pub fn focus_row(&mut self, id: &str) -> bool {
+        self.list.focus_id(id)
+    }
+
     /// Say Status: the row, then its place among its siblings ("q3, level
     /// 6, collapsed, 1 of 2 in 2026"), or "top of the tree".
     pub fn status(&self) -> Option<String> {

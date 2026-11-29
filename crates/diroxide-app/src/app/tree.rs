@@ -31,8 +31,9 @@
 //!   the focused folder, through the ordinary plan and its question.
 //!
 //! The tree opens no dialog of its own, so it hosts none under `Wants`.
-//! The settings are read at the tree's first use ([`App::tree_start`]):
-//! `tree.mode` each time the tree is turned on, `tree.show` once.
+//! The settings are read when the app starts ([`App::tree_start`], called
+//! by the shared start): `tree.mode` each time the tree is turned on,
+//! `tree.show` once.
 
 use diroxide_config::settings::TreeMode;
 use diroxide_core::format::count;
@@ -116,8 +117,9 @@ impl App {
     }
 
     /// The tree's first use: `tree.show` turns it on, once, quietly (the
-    /// panels' own start lines are what is heard). Called by the tree's
-    /// hooks until the shared start calls it (a contract request).
+    /// panels' own start lines are what is heard). Called by the shared
+    /// start; the tree's hooks call it too, and the `begun` flag keeps it
+    /// to one run.
     pub(crate) fn tree_start(&mut self) -> Vec<Effect> {
         if self.tree.begun {
             return Vec::new();
@@ -435,10 +437,69 @@ impl App {
         self.tree.tree(self.active).map(FolderTree::list)
     }
 
+    /// A frontend's screen reader asks to focus or click a tree row: the
+    /// focus goes into the tree, onto the row with this id, and the row is
+    /// said once, as a move by key says it. An id not shown, a hidden
+    /// tree or an open dialog changes nothing.
+    pub fn focus_tree_row(&mut self, id: &str) -> Vec<Effect> {
+        if !self.tree.shown || !self.dialogs.is_empty() {
+            return Vec::new();
+        }
+        let side = self.active;
+        if !self.tree.tree_mut(side).focus_row(id) {
+            return Vec::new();
+        }
+        self.tree.focused = true;
+        let words = self.tree_focused_words();
+        vec![
+            Effect::Redraw(Redraw::All),
+            Effect::Announce(Message::status(words)),
+        ]
+    }
+
+    /// A frontend takes the focus out of the tree: back to the panel. With
+    /// `say`, the panel's line, as Escape's last step says it; without, in
+    /// silence, for a panel action that speaks for itself right after (a
+    /// screen reader's click on a panel row). Nothing while the tree does
+    /// not have the focus or a dialog is open.
+    pub fn leave_tree(&mut self, say: bool) -> Vec<Effect> {
+        if !self.in_tree() || !self.dialogs.is_empty() {
+            return Vec::new();
+        }
+        if say {
+            return self.tree_leave_to(self.active);
+        }
+        self.tree.focused = false;
+        vec![Effect::Redraw(Redraw::All)]
+    }
+
     /// A row's level and state, for indentation and for a frontend that
     /// gives them through the platform (the window's tree roles).
     pub fn tree_row_facts(&self, id: &str) -> Option<TreeRowFacts> {
         self.tree.tree(self.active)?.facts(id)
+    }
+
+    /// The title line while the tree has the focus: the focused folder,
+    /// then the tree, then where the folder is ("work, folder tree, in
+    /// D:\set\tree", 33), cut to `cells`; `None` while the focus is
+    /// elsewhere. One tree per panel names the panel: "work, folder tree,
+    /// left panel, in ...".
+    pub(super) fn tree_title_line(&self, cells: usize) -> Option<String> {
+        if !self.in_tree() {
+            return None;
+        }
+        let place = self.tree.tree(self.active)?.focused_place()?;
+        let mut line = format!("{}, folder tree", place_leaf(&place));
+        if self.tree.per_panel {
+            line.push_str(&format!(", {} panel", self.active.word()));
+        }
+        if let Some(parent) = place.parent() {
+            let parent =
+                diroxide_core::place::strip_extended_prefix(&parent.to_string()).into_owned();
+            let parent = diroxide_core::names::display_name(&parent).into_owned();
+            line.push_str(&format!(", in {parent}"));
+        }
+        Some(line.chars().take(cells).collect())
     }
 
     /// The region's header line: "Folder tree", or with one tree per panel
@@ -553,6 +614,39 @@ impl App {
     }
 
     /// A command found on a key while the tree has the focus.
+    /// A command from the palette or a menu while the tree has the focus
+    /// and no dialog is open: Say Status, a move and Escape act on the
+    /// tree, as their keys do; every other command, and the tree's own
+    /// ids, pass on (`None`). Only these three, because `tree_command`
+    /// dispatches the rest again, and would come back here.
+    pub(super) fn tree_palette_dispatch(
+        &mut self,
+        action: Option<Action>,
+        id: &CommandId,
+    ) -> Option<Vec<Effect>> {
+        if !self.dialogs.is_empty() || !self.in_tree() || route(id).is_some() {
+            return None;
+        }
+        match action? {
+            Action::SayStatus => Some(self.tree_say_status()),
+            Action::Focus(movement) => Some(self.tree_move(movement)),
+            Action::Cancel => Some(self.tree_escape()),
+            _ => None,
+        }
+    }
+
+    /// Say Status in the tree: the row and its place among its siblings
+    /// ("q3, level 6, collapsed, 1 of 1 in 2026", 38).
+    fn tree_say_status(&mut self) -> Vec<Effect> {
+        let side = self.active;
+        let words = self
+            .tree
+            .tree(side)
+            .and_then(FolderTree::status)
+            .unwrap_or_else(|| self.tree_focused_words());
+        vec![self.say(Message::info(words))]
+    }
+
     fn tree_command(&mut self, id: &CommandId) -> Vec<Effect> {
         if route(id).is_some() {
             self.status.clear();
@@ -560,15 +654,7 @@ impl App {
         }
         match super::route(id) {
             Some(Action::Focus(movement)) => self.tree_move(movement),
-            Some(Action::SayStatus) => {
-                let side = self.active;
-                let words = self
-                    .tree
-                    .tree(side)
-                    .and_then(FolderTree::status)
-                    .unwrap_or_else(|| self.tree_focused_words());
-                vec![self.say(Message::info(words))]
-            }
+            Some(Action::SayStatus) => self.tree_say_status(),
             Some(Action::Cancel) => self.tree_escape(),
             Some(
                 Action::SayOther
