@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use diroxide_plugins::protocol::{ErrorKind, PROTOCOL, Params, RpcError, methods};
 use diroxide_plugins::session::{
-    InitializeParams, InitializeResult, Peer as Who, PluginCapabilities,
+    InitializeParams, InitializeResult, Peer as Who, PluginCapabilities, ProviderCapability,
 };
 use serde_json::Value;
 
@@ -19,6 +19,7 @@ use crate::commands::{self, Listers};
 use crate::error::GitError;
 use crate::folder;
 use crate::git::version::Version;
+use crate::github::place;
 use crate::host::Host;
 use crate::repo::{self, Repo};
 use crate::rpc::{Cancel, Handler, Peer, WORKERS};
@@ -30,6 +31,9 @@ pub const NAME: &str = "Git";
 
 /// The column it declares.
 pub const COLUMN: &str = "git";
+
+/// The read-only `github:` place's provider methods (alpha 6).
+pub const PROVIDER_METHODS: &[&str] = &["connect", "list", "stat", "read"];
 
 /// The plugin and what it keeps for the session.
 #[derive(Debug, Default)]
@@ -95,11 +99,20 @@ impl Plugin {
         cancel: &Cancel,
     ) -> Result<Value, GitError> {
         let host = Host { peer, cancel };
+        let place = || place::Call {
+            plugin: self,
+            host,
+            params,
+        };
         match method {
             methods::PLACE_DESCRIBE => folder::describe(self, host, params),
             methods::COLUMN_FORMAT => folder::column(self, host, params),
             methods::COMMAND_RUN => commands::run(self, host, params),
             methods::LISTER_ROWS => commands::rows(self, host, params),
+            methods::PROVIDER_CONNECT => place::connect(&place()),
+            methods::PROVIDER_LIST => place::list(&place()),
+            methods::PROVIDER_STAT => place::stat(&place()),
+            methods::PROVIDER_READ => place::read(&place()),
             _ => Err(GitError::Host(RpcError::new(
                 ErrorKind::MethodNotFound,
                 format!("no method {method}"),
@@ -123,6 +136,11 @@ impl Handler for Plugin {
                 commands: commands::IDS.iter().map(|c| (*c).to_owned()).collect(),
                 listers: commands::LISTERS.iter().map(|l| (*l).to_owned()).collect(),
                 columns: vec![COLUMN.to_owned()],
+                providers: vec![ProviderCapability {
+                    scheme: place::SCHEME.to_owned(),
+                    methods: PROVIDER_METHODS.iter().map(|m| (*m).to_owned()).collect(),
+                }],
+                transfer: vec!["inline".to_owned()],
                 place_info: true,
                 concurrency: u32::try_from(WORKERS).ok(),
                 ..PluginCapabilities::default()

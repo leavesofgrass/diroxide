@@ -82,6 +82,7 @@ pub const IDS: &[&str] = &[
     "gh_gist_delete",
     "gh_repo_new",
     "gh_repo_marked",
+    "gh_repos",
 ];
 
 /// The lists this build opens.
@@ -519,6 +520,7 @@ fn dispatch(ctx: &Ctx<'_>, command: &str) -> Result<Value, GitError> {
         "gh_gist_delete" => gist::delete(ctx),
         "gh_repo_new" => publish::from_folder(ctx),
         "gh_repo_marked" => marked::from_marked(ctx),
+        "gh_repos" => crate::github::repositories(ctx),
         other => Err(GitError::Host(diroxide_plugins::protocol::RpcError::new(
             diroxide_plugins::protocol::ErrorKind::MethodNotFound,
             format!("no command {other}"),

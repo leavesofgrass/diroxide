@@ -34,7 +34,9 @@ command = ["./diro-git.exe"]
 # to the trash through diroxide's delete, with its listing.
 [permissions]
 fs = "write"
-panel = "read"
+# Write for one thing only (alpha 6): GitHub: my repositories opens the
+# github: place in the active panel.
+panel = "write"
 # gh is the GitHub CLI (alpha 6): its own sign-in, never a token seen.
 tools = ["git", "gh"]
 
@@ -45,6 +47,17 @@ programs = "git and the GitHub CLI; a commit runs the repository's hooks, as in 
 
 [[place_info]]
 marker = ".git"
+
+# The read-only github: place (alpha 6): github://HOST/ lists
+# your_repositories and your organizations; a repository's default branch
+# reads folder by folder through gh api. Nothing here writes.
+[[provider]]
+scheme = "github"
+name = "GitHub"
+separator = "/"
+case_sensitive = true
+methods = ["connect", "list", "stat", "read"]
+lease = "listers"
 
 [[column]]
 id = "git"
@@ -332,6 +345,13 @@ name = "GitHub: repository from marked entries"
 description = "Copies the marked entries into a new folder in the other panel, then makes a GitHub repository of it after a question."
 places = "local"
 needs = ["git", "gh"]
+
+[[command]]
+id = "gh_repos"
+name = "GitHub: my repositories"
+description = "Opens your GitHub repositories as a read-only place in this panel."
+selection = "none"
+needs = ["gh"]
 
 # ---- Lists ----
 

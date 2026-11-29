@@ -6,7 +6,8 @@
 //! account's name is never kept from this call, and never written to a
 //! file or a log by the plugin.
 
-use std::sync::{Mutex, PoisonError};
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use super::gh::{self, GhRun, GhVersion, Missing};
 use super::lines;
@@ -119,6 +120,7 @@ pub struct GhState {
     version: Mutex<Option<GhVersion>>,
     sign_in: Mutex<Option<SignIn>>,
     accounts: Mutex<Vec<(String, String)>>,
+    files: Mutex<VecDeque<(String, Arc<Vec<u8>>)>>,
 }
 
 impl std::fmt::Debug for GhState {
@@ -149,7 +151,32 @@ impl GhState {
     pub fn forget(&self) {
         *self.sign_in.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
+
+    /// A file of the `github:` place read this session, by its place.
+    pub fn file(&self, place: &str) -> Option<Arc<Vec<u8>>> {
+        self.files
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|(p, _)| p == place)
+            .map(|(_, bytes)| Arc::clone(bytes))
+    }
+
+    /// Keeps a file's bytes for the next ranges of a read; the oldest go
+    /// past [`KEPT_FILES`].
+    pub fn keep_file(&self, place: &str, bytes: Arc<Vec<u8>>) {
+        let mut files = self.files.lock().unwrap_or_else(PoisonError::into_inner);
+        files.retain(|(p, _)| p != place);
+        if files.len() >= KEPT_FILES {
+            files.pop_front();
+        }
+        files.push_back((place.to_owned(), bytes));
+    }
 }
+
+/// How many files of the `github:` place stay read for their next
+/// ranges: each is at most the 5 MiB a run of gh may print.
+pub const KEPT_FILES: usize = 8;
 
 /// gh found, new enough and signed in: the hosts. The version is read
 /// once a session; the sign-in once a session while it is signed in, and

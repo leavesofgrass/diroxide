@@ -20,12 +20,23 @@
 pub mod auth;
 pub mod gh;
 pub mod lines;
+pub mod place;
 pub mod secrets;
 
 use crate::commands::Ctx;
 use crate::error::GitError;
 
 pub use auth::{GhState, NotReady, SignIn, ready};
+
+/// GitHub: my repositories: opens the `github:` place of gh's first
+/// signed-in host in the active panel.
+pub fn repositories(ctx: &Ctx<'_>) -> Result<serde_json::Value, GitError> {
+    let sign_in = ready(ctx.plugin, ctx.host).map_err(|e| e.for_command())?;
+    let host = sign_in.host().unwrap_or_default();
+    ctx.host
+        .open_place(&format!("{}://{host}/", place::SCHEME))?;
+    Ok(serde_json::json!({"done": 1, "skipped": 0, "failed": []}))
+}
 
 /// GitHub: check the GitHub CLI: reads the sign-in again and says where
 /// gh is signed in, never as whom.

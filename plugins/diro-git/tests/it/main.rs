@@ -14,6 +14,7 @@ mod gists;
 mod github;
 mod history;
 mod marked;
+mod place;
 mod publish;
 mod remote;
 mod status;
