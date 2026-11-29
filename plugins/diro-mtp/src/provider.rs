@@ -1083,6 +1083,11 @@ impl Phones {
                 };
                 let mut path = folder.to_vec();
                 path.push(name.clone());
+                // The file is on the phone: its check goes out whatever
+                // the host's cancel.
+                let fresh = Cancel::new();
+                let after = ctx.again(&fresh);
+                let ctx = &after;
                 match self.size_check(ctx, &open, &store, handle, id) {
                     Ok(true) => {
                         Self::remember_one(&open, &store, &path, handle);

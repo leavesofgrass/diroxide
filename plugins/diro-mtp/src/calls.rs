@@ -397,6 +397,7 @@ mod tests {
     fn calls_on_one_phone_take_turns() {
         let gate = Gate::new();
         let order = Arc::new(Mutex::new(Vec::new()));
+        let (began, begun) = mpsc::channel();
         let first = {
             let gate = Arc::clone(&gate);
             let order = Arc::clone(&order);
@@ -409,6 +410,7 @@ mod tests {
                     &|_| String::new(),
                     move |m| {
                         order.lock().unwrap().push("first begins");
+                        let _ = began.send(());
                         for _ in 0..10 {
                             m.moved(1);
                             thread::sleep(Duration::from_millis(10));
@@ -418,7 +420,8 @@ mod tests {
                 )
             })
         };
-        thread::sleep(Duration::from_millis(20));
+        // The first call holds the turn before the second asks for it.
+        begun.recv().unwrap();
         let order2 = Arc::clone(&order);
         run(
             &gate,
