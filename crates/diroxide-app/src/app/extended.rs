@@ -643,15 +643,16 @@ impl App {
     /// Escape on one of these dialogs, after it closed: a field or the
     /// question says nothing changed; a list goes back quietly.
     pub(super) fn extended_escape(&mut self, wants: ExtendedWants) -> Vec<Effect> {
+        let shown = |name: &str| diroxide_core::names::display_name(name).to_string();
         let line = match wants {
             ExtendedWants::Items(_) | ExtendedWants::Value { .. } => return Vec::new(),
-            ExtendedWants::AddName(_) | ExtendedWants::AddValue { .. } => {
-                "Nothing was added.".to_owned()
+            // No name exists yet.
+            ExtendedWants::AddName(_) => "Nothing was added.".to_owned(),
+            ExtendedWants::AddValue { name, .. } => format!("{} was not added.", shown(&name)),
+            ExtendedWants::EditValue { name, .. } => {
+                format!("{} was not changed.", shown(&name))
             }
-            ExtendedWants::EditValue { .. } => "Nothing was changed.".to_owned(),
-            ExtendedWants::Remove { name, .. } => {
-                format!("{} stays.", diroxide_core::names::display_name(&name))
-            }
+            ExtendedWants::Remove { name, .. } => format!("{} was not removed.", shown(&name)),
         };
         vec![self.say(Message::info(line))]
     }
