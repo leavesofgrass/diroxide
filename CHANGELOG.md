@@ -8,12 +8,18 @@ Alpha 6 follows alpha 5 and is built, but not released: saved tasks, scripts sav
 
 ### Saved tasks and scripts
 
-- Save as task keeps a plan from Synchronize or from Batch rename as a task file in `tasks` of the config folder. The kinds are synchronize, rename and trash, beside the watched folders of alpha 4. Saving a task never runs it. A task saved from a batch rename renames every file in that folder that its rules match when it runs, not only the files that were marked when it was saved. The Tasks list (Tools menu and palette) has Run, Dry run, Edit, Edit file, Save as script, Runs, Schedule line and Remove for a task; New task opens a form.
+- Save as task keeps a plan from Synchronize or from Batch rename as a task file in `tasks` of the config folder. The kinds are synchronize, rename and trash, beside the watched folders of alpha 4. Saving a task never runs it.
+- A task saved from a batch rename renames every file in that folder that its rules match when it runs, not only the files that were marked when it was saved.
+- The Tasks list (Tools menu and palette) has Run, Dry run, Edit, Edit file, Save as script, Runs, Schedule line and Remove for a task. New task opens a form.
 - Run and Dry run show the same listing: a task that removes says how many items and names each one before the question, and the question starts on No. A run is one job with one Undo. What a task removes or replaces goes to the trash, and a place with no trash is refused.
-- Approval: a task that removes or replaces needs your approval once and again whenever the task changes. A mirror removes only names you approved under a listing, and an unattended run refuses what is not approved, in words. A refusal is said once at the next start. A task whose filter names a label, and a rename that needs file details, are refused. A task never renames or trashes a folder.
-- A task's runs are kept, `tasks.keep_runs` of them. The schedule line is printed, never registered: a Task Scheduler command on Windows, a cron line and a systemd pair on Linux, a cron line on macOS.
+- Approval: a task that removes or replaces needs your approval once. It needs it again whenever the task changes.
+- A mirror removes only names you approved under a listing. An unattended run refuses what is not approved, in words, and says the refusal once at the next start.
+- A task whose filter names a label is refused. So is a rename that needs file details. A task never renames or trashes a folder.
+- A task's runs are kept, `tasks.keep_runs` of them. The schedule line is printed, never registered. The lines are a Task Scheduler command, a cron line and a systemd pair; the one for your system comes first.
 - Save as script writes a plan or a task as a `diro` command line, a shell script or a PowerShell script, into a new file, never over one. A script lists its steps and acts only with its run switch. A plan that trashes or replaces, and a deduplicate plan, has no shell form.
-- The command line: `diro task list|show|run|schedule` (`--dry-run`, `--unattended`, `--yes`, `--report FILE`; exit codes 0, 1, 2 and 3); `--script FORM` on `diro sync` and `diro rename`; `diro rename --undo`, `--format text|tsv|json`, `--accept-care`, `--skip-problems` and `--sort`. A rename with a care row is refused without `--accept-care`; this changes alpha 5, which asked a question. Jobs from the command line are written to the journal, with the origin command line.
+- The command `diro task` takes list, show, run or schedule. Its switches are `--dry-run`, `--unattended`, `--yes` and `--report FILE`. The exit codes are 0, 1, 2 and 3.
+- `--script FORM` works on `diro sync` and `diro rename`. `diro rename` also takes `--undo`, `--format` with text, tsv or json, `--accept-care`, `--skip-problems` and `--sort`.
+- A rename with a care row is refused without `--accept-care`. This changes alpha 5, which asked a question. Jobs from the command line are written to the journal, with the origin command line.
 - New guides: [Saved tasks](docs/tasks.md) and [Save as script](docs/scripts.md). [Watched folders](docs/watched-folders.md) and [Synchronize](docs/synchronize.md) point to them.
 
 ### The folder tree
@@ -34,7 +40,7 @@ Alpha 6 follows alpha 5 and is built, but not released: saved tasks, scripts sav
 
 ### Duplicates
 
-- Find duplicates replaces the marked copies with hard links or symbolic links, after a byte compare at run time, and the replaced copy goes to the trash. Delete for good removes them with no trash and no Undo, behind two questions, the second with the count typed. A hash cache, a collection as the place to search, and a Pause that reaches every job of the lane. The job says "Deduplicating". [Duplicates](docs/duplicates.md) has the changes.
+- Find duplicates replaces the marked copies with hard links or symbolic links, after a byte compare at run time, and the replaced copy goes to the trash. Delete for good removes them with no trash and no Undo, behind two questions, the second with the count typed. Also new: a hash cache, a collection as the place to search, and a Pause that reaches every job of the lane. The job says "Deduplicating". [Duplicates](docs/duplicates.md) has the changes.
 
 ### Disk images
 
@@ -42,8 +48,11 @@ Alpha 6 follows alpha 5 and is built, but not released: saved tasks, scripts sav
 
 ### GitHub, in the git plugin
 
-- GitHub: post a gist, my gists (show and delete, with no Undo), new repository from this folder or from marked entries, and my repositories as a read-only place. It needs the `gh` program; the account name and token are read from it and never kept.
-- Nothing is made or sent before the Yes. The question, "Make a repository here and on GitHub?", starts on No, and a No leaves the folder as it was. The folder is listed in a scratch folder of the plugin's own, and scanned for files that look like secrets, before anything is committed. After the Yes the folder is checked again and the commit is compared with the list that was shown, by name and by content; a difference stops it before anything is sent. A gist and a repository are private unless you choose public. Nothing was tried against a real account.
+- The new commands are GitHub: post as a gist, GitHub: my gists (show and delete, with no Undo), new repository from this folder or from marked entries, and my repositories as a read-only place. It needs the `gh` program; the account name and token are read from it and never kept.
+- Nothing is made or sent before the Yes. The question, "Make a repository here and on GitHub?", starts on No, and a No leaves the folder as it was.
+- The folder is listed in a scratch folder of the plugin's own, and scanned for files that look like secrets, before anything is committed.
+- After the Yes the folder is checked again and the commit is compared with the list that was shown, by name and by content; a difference stops it before anything is sent.
+- A gist and a repository are private unless you choose public. Nothing was tried against a real account.
 
 ### Phones
 
@@ -51,15 +60,22 @@ Alpha 6 follows alpha 5 and is built, but not released: saved tasks, scripts sav
 
 ### The plugin host
 
-- `folder_changed` (paced: 2 seconds still, at most 10, 6 notices a minute for a folder) and `after_task` are sent to plugins that hook them. `column/changed` is served, so a plugin can tell the panels its cells are stale. A plugin's keys appear in the Keys list and can be changed, removed and reset. A plugin's form is refused beyond 50 fields, 200 choices, a title or label of 40 cells or a default of 64 KiB, and a diff beyond 8 MiB a side, each in words. A script whose file or folder others can change is checked before it runs on every system; on Windows a file only signed-in accounts can change is allowed, and the question says so.
+- `folder_changed` and `after_task` are sent to plugins that hook them. `folder_changed` is paced. It is sent after the folder has been still for 2 seconds, and at the latest 10 seconds after the first change not yet told. It is sent at most 6 times a minute for one folder.
+- `column/changed` is served, so a plugin can tell the panels its cells are stale. A plugin's keys appear in the Keys list and can be changed, removed and reset.
+- A plugin's form is refused, in words, beyond 50 fields, 200 choices in one field, a title or label of 40 cells or a default of 64 KiB. A diff is refused beyond 8 MiB a side.
+- A script whose file or folder others can change is checked before it runs on every system. On Windows a file only signed-in accounts can change is allowed, and the question says so.
 
 ### Follow-ups, the window, the build and fixes
 
 - A lone locked tab says "locked". Free space that answers late is shown late. A terminal editor started from a terminal gets the terminal. The session remembers a minisign key after a good check.
+- Copy and Move out of a flat view keep the folders, now for a Copy too and to any depth.
 - An undo line counts the items that went to the trash and not the steps the job took: "Undid copy: 3 copies are in the trash" for 3 copies and 3 folders, where it said 6 before.
 - All 179 dialog purposes of the window open in a test scenario, with the folder tree as a list box.
-- The highlighter has a ceiling of 500 bytes and 500 characters for a line, which fixes the nightly fuzz hang in `highlight_hang`. The fuzz harness for plugin framing compares numbers by nearness: a number too large for 64 bits was read as an inexact float and a second read moved it by a rounding step, which failed the nightly run in `plugin_framing` from November 29 to December 5, 2026. The harness was wrong, not the product.
-- `zip` 9.0.5 answers RUSTSEC-2026-0548, found after alpha 5. `zip` 9.1.0 and `calamine` 0.39.0 answer RUSTSEC-2026-0628. The spreadsheet preview runs `calamine` in the program's own process on a guard thread under `catch_unwind` with a 2-second limit, on files of at most 50 MB, so a crafted file made a failed preview and an unbounded allocation could have ended the program.
+- The highlighter has a ceiling of 500 bytes and 500 characters for a line, which fixes the nightly fuzz hang in `highlight_hang`.
+- The fuzz harness for plugin framing compares numbers by nearness: a number too large for 64 bits was read as an inexact float and a second read moved it by a rounding step, which failed the nightly run in `plugin_framing` from November 29 to December 5, 2026. The harness was wrong, not the product.
+- `zip` 9.0.5 answers RUSTSEC-2026-0548, found after alpha 5.
+- `zip` 9.1.0 and `calamine` 0.39.0 answer RUSTSEC-2026-0628.
+- The spreadsheet preview runs `calamine` in the program's own process, on a guard thread under `catch_unwind`. It has a 2-second limit and takes files of at most 50 MB. A crafted file made a failed preview, and an unbounded allocation could have ended the program.
 - `cargo xtask demo-tools` writes the alpha 6 demo set, with `check-steps.txt` for alpha 6 and `check-steps-alpha5.txt` for alpha 5.
 
 ## 0.1.0-alpha.5
