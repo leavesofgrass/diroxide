@@ -458,10 +458,15 @@ impl RenameRow {
             }
             RowState::NotAllowed(blocker) => format!("Problem, {}{more}: {old}", blocker.words()),
             RowState::NeedsCare(issue) => format!("Care, {}: {becomes}", issue.describe()),
+            // The two names sound the same: the present one once, then
+            // the fact.
             RowState::FormOnly { to: Some(form) } => {
-                format!("Care, form only, to {}: {becomes}", form.short())
+                format!(
+                    "Care, form only, to {}: {old}, sounds the same",
+                    form.short()
+                )
             }
-            RowState::FormOnly { to: None } => format!("Care, form only: {becomes}"),
+            RowState::FormOnly { to: None } => format!("Care, form only: {old}, sounds the same"),
         }
     }
 }
