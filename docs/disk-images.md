@@ -80,7 +80,7 @@ The only thing that changes is that one new file appears in the other panel's fo
 - Cancel, or a failure, removes only that part file. No half image is left under the image's name.
 - Ctrl+Z puts the image in the trash, and says it is there. As with an encryption, that Undo is kept for the session only. [Operations and undo](operations.md) says more.
 
-The question before the write does not start on No. Its buttons are Make image and Cancel, and Make image comes first. That is because nothing existing can be lost: the image is new, and Cancel is one key away. Read the plan lines in the question before you answer.
+The question before the write starts on Cancel. Its buttons are Make image and Cancel. Nothing existing can be lost, since the image is new, but the question still waits for a clear Yes. Read the plan lines in the question before you answer.
 
 What is not protected: the free space of the drive that will hold the image is not checked first. A full drive fails the write, and the part file is removed.
 
@@ -92,7 +92,7 @@ What is not protected: the free space of the drive that will hold the image is n
 4. A form opens. Its summary says where the image goes and that nothing is overwritten. The fields are Kind of image, Size for a typed size, Image name and Volume label.
 5. Choose Make image.
 
-The kinds are "ISO image", "FAT floppy, 1.44 MB", "FAT, 64 MB", "FAT, 1 GB" and "FAT, typed size". The size field matters only for the typed size: type `200 MB`, `1.5 GB` or `512 KiB`. The least is 65.5 KB and the most 2.0 TB. A size that does not read says "Size not read: type 64 MB or 2 GB". One that is too small says "Size too small: 65.5 KB is the least".
+The kinds are "ISO image", "FAT floppy, 1.44 MB", "FAT, 64 MB", "FAT, 1 GB" and "FAT, typed size". The size field matters only for the typed size: type `200 MB`, `1.5 GB` or `512 KiB`. The least is 65.5 KB and the most 2.0 TB. A size that does not read says "FAT size not read: type 64 MB or 2 GB". One that is too small says "Size too small: 65.5 KB is the least".
 
 The image name gets `.iso` or `.img` when you type no extension. The volume label is made from the name when you leave it empty, in capital letters. A FAT label holds 11 letters at most, an ISO label 32. A label takes letters, digits, spaces, hyphens and underscores: "Label not allowed: 11 letters at most". If an answer does not fit, the form opens again with the problem first, up to three times.
 
@@ -115,7 +115,7 @@ Without problems, the question lists the plan, then "From 3 folders and 120 file
 
 For an image of a megabyte or more you hear each tenth: "Writing 40 percent of disk.iso", and then, for the read back, "Checking 40 percent of disk.iso". Cancel in the Jobs list stops it: "Cancelled: no image made".
 
-When it is done you hear "Image written and read back, 1.2 GB" and then "Made disk.iso". If the read back finds a difference, the image is not kept: "Not kept: read back differs at" and the name. If the layout made is not the one planned: "Not kept: FAT32 made, FAT16 planned". Another failure says "Not made:" and the cause.
+When it is done you hear "Image written and read back, 1.2 GB" and then "Made disk.iso". If the read back finds a difference, the image is not kept: "Not kept: read back differs at" and the name. If the layout made is not the one planned: "Not kept: FAT32 made, FAT16 planned". If the new image does not open in the plugin's own reader: "Not kept: the image does not open". If its top folder is not the one planned: "Not kept: the top folder differs". Another failure says "Not made:" and the cause.
 
 No outside program is needed to make an ISO or a FAT image. The plugin writes them itself.
 

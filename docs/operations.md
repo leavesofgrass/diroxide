@@ -155,7 +155,7 @@ Ctrl+Z undoes the last job. What it can reverse:
 - a rename, and a move within one drive: the entry goes back: "Undid rename: 1 item is back";
 - a move to the trash: the entry is restored (Windows and Linux): "Undid trash: 1 item is back";
 - a made folder: removed, only if it is empty: "Undid make folder: 1 folder removed";
-- a copy or a duplicate: the copies that diroxide made go to the trash, if they have not changed: "Undid copy: 3 copies are in the trash";
+- a copy or a duplicate: the copies that diroxide made go to the trash, if they have not changed: "Undid copy: 3 copies are in the trash". The count is of the items that went to the trash, not of the steps the job took;
 - an overwrite: the replaced file is restored from the trash, if the job trashed it first;
 - a pack, an unpack, a split and a join: the files the job made go to the trash;
 - a conversion: the files it made go to the trash and the folders it made, if empty, are removed: "Undid conversion: 1 item is in the trash". [Conversions](conversions.md) has the rest;

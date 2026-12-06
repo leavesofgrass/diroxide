@@ -1,10 +1,10 @@
 # Known limits
 
-This page says what diroxide does not do yet, where it is limited on purpose or by the system, and what has not been tested. It is kept current with each alpha: the sections on plugins, script commands, optional components, remote places, the transfer queue, and volumes and the trash arrived with alpha 2, and the section on the GUI arrived with alpha 3. Alpha 4's sections on tools, file types, previews, the details view and access facts, columns, checksums, encryption and signatures, privacy before sharing, conversions, watched folders, disk images, git, photos, and links, permissions and times are here as the alpha stands at its release. Alpha 5, which has not been released, adds the sections on tabs, compare folders and synchronize, duplicates, batch rename, and lists that are not folders, and changes the lines that alpha 4 held back for it. What alpha 4 held back for the next alpha is listed once, near the top. Where a limit has a workaround, the workaround comes first.
+This page says what diroxide does not do yet, where it is limited on purpose or by the system, and what has not been tested. It is kept current with each alpha: the sections on plugins, script commands, optional components, remote places, the transfer queue, and volumes and the trash arrived with alpha 2, and the section on the GUI arrived with alpha 3. Alpha 4's sections on tools, file types, previews, the details view and access facts, columns, checksums, encryption and signatures, privacy before sharing, conversions, watched folders, disk images, git, photos, and links, permissions and times are here as the alpha stands at its release. Alpha 5, which is released, added the sections on tabs, compare folders and synchronize, duplicates, batch rename, and lists that are not folders. Alpha 6, which has not been released, adds the section on the folder tree, tasks, tags and phones, adds to the sections on duplicates, disk images and git, and changes the lines that earlier alphas held back for it. What alpha 4 held back for the next alpha is listed once, near the top. Where a limit has a workaround, the workaround comes first.
 
-## What is not in alpha 5 yet
+## What is not in alpha 6 yet
 
-Each item below is still to come. None of them is dated: a feature that is not in alpha 5 yet arrives in a later pass or a later alpha.
+Each item below is still to come. None of them is dated: a feature that is not in alpha 6 yet arrives in a later pass or a later alpha.
 
 - Parts of the graphical interface (GUI). On a desktop `diro` opens the window, and `diro --tui` opens the terminal. The window shows the panels, takes every key and says what happens, and it leaves out an icon on macOS, a native menu bar on macOS and a few smaller things. [The GUI](#the-gui) below lists what it does not do yet, and what has not been tried.
 - Changing an archive further. A zip can be edited: Delete, Rename and Make folder inside it rewrite it. Adding files to an existing archive is not built, and a 7z, a tar and an archive read through 7-Zip are never changed. Copy into one, rename, delete and make folder say "Archives are read only here. Use Pack to make a new one."
@@ -12,9 +12,9 @@ Each item below is still to come. None of them is dated: a feature that is not i
 - The quick view reads Markdown, plain text, code, the formats of carta (Org, reStructuredText, MediaWiki, DokuWiki and Jira), pictures, sound and video, archives, PDF, Word and other documents, and spreadsheets. [Previews](#previews) below says what it does not do.
 - Remote places other than SFTP come in a later alpha. SFTP places, the Volumes list and the trash browser are in this build; "Remote places over SFTP" and "Volumes and the trash" below say what they do not do.
 - Tools, previews, the file type model, columns, checksums, the privacy commands, conversions, watched folders, disk images, the git plugin, encryption and signatures, the access rows with Change time and Change owner, and the photo helpers are in alpha 4, and the sections below say what they do not do.
-- The folder tree and phones over MTP come in a later alpha. Tabs, collections, comparing and synchronizing folders, duplicates and batch rename are in alpha 5: [Tabs](#tabs), [Compare folders and synchronize](#compare-folders-and-synchronize), [Duplicates](#duplicates), [Batch rename](#batch-rename) and [Lists that are not folders](#lists-that-are-not-folders) below say what they do not do yet.
-- A grid of thumbnails for the photo helpers, an editor for extended attributes, and tasks other than watched folders, such as a synchronize or a rename that runs by itself, come in a later alpha. Extended attributes are read for the details view and are not edited.
-- A Lua tier for plugins, saved synchronize tasks, an rsync engine and Save as script are not in this alpha.
+- The folder tree, saved tasks, Save as script, the extended attribute editor, tags of audio files, duplicates replaced by links, disk image creation, the GitHub commands and phones over USB are in alpha 6. [Folder tree, tasks, tags and phones](#folder-tree-tasks-tags-and-phones), [Duplicates](#duplicates), [Disk images](#disk-images) and [Git](#git) below say what they do not do yet.
+- A grid of thumbnails for the photo helpers comes in a later alpha.
+- A Lua tier for plugins and an rsync engine are not in this alpha.
 - Download files for Windows on ARM and Linux on ARM come in a later alpha. The releases have the files for Windows x86_64, macOS (one universal file) and Linux x86_64. `cargo install diro` comes with the first beta.
 - Passwords are asked for archives and for signing in to an SFTP server. The masked password prompt serves both.
 
@@ -37,16 +37,17 @@ Each item below was planned for alpha 4, is known, and was left for a later alph
 - No limits are set on a plugin's processor use, memory, disk use or number of processes. A plugin can use all it is given.
 - Ending a plugin whole. On Windows, a job object ends a plugin and everything it started, even when diroxide is ended by force. On Linux and macOS, a normal quit ends the plugin's whole group. When diroxide is killed outright, a plugin that watches its parent, as the examples do, exits on its own, and one that does not can keep running. The code that ends a plugin's group on Linux and macOS has been run in the project's Linux container only.
 - A cancel gives a script three seconds to look at its cancel file, and then ends it and everything it started. There is no gentler signal first on Linux and macOS.
-- Scripts and folder trust. On Linux and macOS a script whose file or folder others can change is refused. On Windows the access lists are not read yet, so nothing is refused there. Keep the scripts folder writable by you alone.
+- Scripts and folder trust. On every system a script whose file or folder others can change is checked before it runs. On Linux and macOS it is refused. On Windows the access lists are read: a file or folder that other accounts can change is refused, and one that only signed-in accounts can change, for example on a second drive, is allowed and the question says so: "Others can change it: signed-in accounts". A saved task refuses such a script, since nobody is there to read the row. Keep the scripts folder writable by you alone.
 - A script can start slowly: about a tenth of a second for bash and Python, and a third of a second to over a second and a half for PowerShell 5.1, on the test machine. Plugins stay running between uses for five minutes, so the cost is paid once.
 - PowerShell 7 has not been tried. Windows PowerShell 5.1 has, with the policy override. A `.cmd` or `.bat` script runs on Windows only.
 - On Windows, bash is Git for Windows' bash. The `bash.exe` in the system folder is WSL's launcher, and diroxide refuses it. Without Git for Windows, bash scripts do not run, and diroxide says so.
-- Hooks run for copy, move, delete, rename and new folder (before and after), and for entering a folder and changing the selection. The manifest also accepts `folder_changed`, and nothing sends it yet. [Hooks](hooks.md) has the rest. Shape only for now: `column/changed` (nothing tells the panels that a plugin's cells are stale) and `completion/query`. `column/format`, `place/describe`, `ui/form`, `ui/show_diff`, `fs/stage` and `fs/commit` are served since alpha 4. A plugin can declare the shapes and will be called when the feature that needs them arrives.
-- A plugin's form or diff has few limits checked yet: nothing stops 5,000 fields, a default of 1 MB, a label of 90 cells or a title of 120 cells, and an empty id or label is not refused. Unknown keys are dropped in silence, and a title that already names the plugin gets the name twice. Binary content cannot travel in JSON, so a diff side with NUL bytes is read as text and compared byte by byte, and `encoding` and `place` on a diff side are dropped.
+- Hooks run for copy, move, delete, rename and new folder (before and after), and for entering a folder and changing the selection. Two more events are told, never asked: `folder_changed`, when a folder that diroxide watches changes (paced, at most 6 notices a minute for one folder), and `after_task`, when a saved task's run ends. [Hooks](hooks.md) has the rest. `column/changed` is served: a plugin can tell the panels that its cells are stale. One slow plugin can delay the other plugins' `after_task` notices, never the program.- A plugin's form or diff has few limits checked yet: nothing stops 5,000 fields, a default of 1 MB, a label of 90 cells or a title of 120 cells, and an empty id or label is not refused. Unknown keys are dropped in silence, and a title that already names the plugin gets the name twice. Binary content cannot travel in JSON, so a diff side with NUL bytes is read as text and compared byte by byte, and `encoding` and `place` on a diff side are dropped.
+- A plugin's form or diff has limits, and a plugin that passes them is refused in words: at most 50 fields, 200 choices in one field, a title or a label of 40 cells and a default of 64 KiB for a form, and 8 MiB for one side of a diff. A form field with no id or no label is refused. Unknown keys are still dropped in silence, and a title that already names the plugin gets the name twice. Binary content cannot travel in JSON, so a diff side with NUL bytes is read as text and compared byte by byte, and `encoding` and `place` on a diff side are dropped.
+- A plugin's own keys appear in the Keys list, where you can change, remove or reset them. A clash with another plugin's proposed key is not found there yet.
 - Watching a folder through a plugin's place is a shape without a working end-to-end test. SFTP cannot watch a folder, so a remote panel does not refresh by itself; open the folder again to see changes.
 - The Convert command does not list a plugin's converters yet, and the quick view does not call a plugin's previewer. `diro plugin preview` and `diro plugin convert` run a previewer or a converter on one file.
 - A plugin's command run by a watched folder's task pauses the task: "plugin commands are not available here".
-- A watched folder's script task runs only a script that promises `unattended = "ok"`, and has been built and not run through the real script host. [Watched folders](#watched-folders) says more. Saved tasks other than watched folders come in a later alpha.
+- A watched folder's script task runs only a script that promises `unattended = "ok"`, and has been built and not run through the real script host. [Watched folders](#watched-folders) says more. Saved tasks other than watched folders are in alpha 6: [Saved tasks](tasks.md).
 - A plugin list opens inside a panel. These lists still open over the panels, as dialogs: the Volumes list, the trash browser, the Jobs list, search results, and the results of a script in `lister` mode.
 - A plugin list is not saved when you quit, and it stays in its panel when its plugin stops or is turned off: leave it with Backspace.
 - The window draws a plugin list in its panel. A click on a row of a plugin list does not move the focus to it yet, and a double click presses Enter on the row that has the focus. Use the keys.
@@ -186,15 +187,15 @@ This section is for alpha 5. [Compare files](compare.md#compare-two-folders) and
 - Copy toward this panel and Copy toward the other panel have no default keys, since no pair is free in all five presets. They are in the row's list of changes and the palette.
 - The stale result ("Result is old: folders changed") is noticed only for changes the panels' own folder watchers report. A step whose file changed since the compare is skipped in any case, and says so: "changed since the compare; compare again".
 - Nothing is replaced or removed for good from a shell: a place with no trash is refused.
-- No rsync engine, no saved synchronize tasks, no Save as script and no compare of an archive by its stored checksums.
+- No rsync engine and no compare of an archive by its stored checksums. A synchronize plan can be saved as a task or as a script: [Saved tasks](tasks.md), [Scripts](scripts.md).
 - A compare on an SFTP place, inside an archive or on a plugin's list has not been tried. Nothing here has been heard on NVDA, JAWS or Orca, or read on a Braille display.
 
 ## Duplicates
 
 This section is for alpha 5. [Duplicates](duplicates.md) is the guide.
 
-- Duplicates go to the trash only. Nothing is deleted for good, and a group always keeps one copy.
-- No search inside archives, and no cache of hashes: a second search reads the files again.
+- Duplicates can go to the trash, be replaced by links, or be deleted for good, and a group always keeps one copy. Delete for good has no Undo. [Duplicates](duplicates.md) says what protects you.
+- No search inside archives. The hash cache only helps the search, and the act at the end never uses it.
 - "Keep the copies in FOLDER" matches the files directly in that folder, not in its subfolders.
 - A collection is not a place to look in yet. The scopes are the marked entries, this folder and both panels.
 - Pause in the Jobs list does not reach the search. Cancel does.
@@ -207,19 +208,19 @@ This section is for alpha 5. [Duplicates](duplicates.md) is the guide.
 This section is for alpha 5. [Batch rename](rename.md) is the guide.
 
 - Details placeholders, such as `{meta:exif.date}`, were cut from this alpha. They are not in the template's list of placeholders, and the app feeds them no values, so a template typed by hand with one makes each row a problem: "Problem, no value for {meta:exif.date}". Dates and sizes from the file itself work.
-- The rules that need a Unicode table are not built: turning accented letters into plain ones, and changing a Unicode form.
+- Plain letters for accented ones changes only accented Latin letters. Letters of other scripts stay as they are.
 - The commands in a batch, Next problem, Previous problem, Say both names, Make names unique and the rest, have no keys. Each is reached by Enter on a row.
 - The question "Rename 3 files in photos? No is the default. y or n" has its meaning in the first 25 cells, but "No is the default" still ends at cell 43, past a 40-cell line. The window asks "Done editing?" before the editor starts, and does not say "Waiting for your editor. Escape cancels."
 - The plan is made again after every change, on the app's thread. It is fine for hundreds of files and has not been timed for 10,000.
 - Back from an editor in a terminal, diroxide says "Back in diroxide, photos", and an open "Done editing?" question is not said again. No Windows editor other than the default has been tried.
-- `diro rename` has no `--format`, `--accept-care`, `--skip-problems`, `--sort`, `--undo` or `--edit` yet.
+- `diro rename` has no `--edit` option. The editor for names is in the app only. `--format`, `--accept-care`, `--skip-problems`, `--sort`, `--undo` and `--script` are built.
 - Nothing here has been heard on NVDA, JAWS or Orca, or read on a Braille display.
 
 ## Lists that are not folders
 
 This section is for alpha 5. [Flat view, collections and recent files](collections.md) is the guide.
 
-- Keep folders, in the question for Copy and Move out of a flat view, works for a Move one folder level down. Copy says "Keep folders is for Move only, for now." and deeper folders say "Keep folders: one folder level, for now." Both need an engine planner that copies into several folders and makes missing parent folders more than one level deep. A Keep-folders move goes through the job's own question as well.
+- Keep folders, in the question for Copy and Move out of a flat view, works for a Copy and for a Move, to any depth. [Flat view, collections and recent files](collections.md) says how.
 - A flat view's rows read "a.txt, in work/b/deep", the way the lister gives them, and its settings are not remembered from one time to the next.
 - A collection's items are all checked when it opens, which is slow for a very long one.
 - `diro -` opens its list in the app on a terminal, and prints it as lines when its output is redirected. It does not handle `--cwd-file`. After it opens, the panel's arrival line may be said after the list's start line.
@@ -459,14 +460,14 @@ The trash is the default way to delete, and the places where it cannot be truste
 - `diro watch --task` answers the first start's catch-up question No when nobody is at the terminal. `--once` gives up on a file still changing after 2 minutes.
 - The Watched folders list's "done today" counts come from each task's log, while Say Status counts this session's notes.
 - A task cannot watch an existing folder such as Downloads in place. It watches the `in` folder of its home, and there is no key yet for a queue folder outside `home/in`.
-- The form for making a task without writing the file comes in a later alpha.
+- The task form's rows for a watched folder are its folder, its names, its filter and what it does. The settle time, the catch-up answer and the `[run]` and `[say]` keys are in the file. [Watched folders](watched-folders.md) says more.
 - A hot folder was run for seconds in tests, never for hours. APFS, a network share, macOS, Linux natively and Windows long paths were not tried.
 
 ## Disk images
 
 [Disk images](disk-images.md) describes the plugin. These are the limits.
 
-- Images are read only. Writing to one, making one and formatting are a later alpha. Open as raw disk image, which would show a hybrid ISO's partitions, and a Disk image details command are not built, and a hybrid ISO opens as the ISO.
+- An existing image is read only. A new ISO or FAT image can be made from files, and never written over a file: [Create a disk image](disk-images.md#create-a-disk-image). Writing into an existing image and formatting are a later alpha. Open as raw disk image, which would show a hybrid ISO's partitions, and a Disk image details command are not built, and a hybrid ISO opens as the ISO.
 - A BitLocker or LUKS partition is shown and never opened. An encrypted image through 7-Zip says "it is encrypted, and this plugin asks no password".
 - An NTFS file that NTFS compressed or encrypted is listed, and reading a compressed one says that only 7-Zip reads it. The plugin does not hand such a file to 7-Zip yet.
 - A member of an image that 7-Zip must unpack, over about 6 MB, needs 7-Zip 25.01 or later, and a listing over about 7 MB from 7-Zip is refused. An older 7-Zip says "7-Zip 24.08 is too old: needs 25.01".
@@ -486,6 +487,10 @@ The trash is the default way to delete, and the places where it cannot be truste
 - Not built: a diff between any two revisions, a list of linked worktrees, and counts by kind in the status list's title.
 - Git 2.30, the oldest it accepts, has not been tried. It was tried on 2.54.0 natively and 2.47.3 in the project's Linux container.
 - Not tried: macOS, a real repository git refuses for dubious ownership (a refusal was faked), cancelling a running clone (a partial clone was faked), and any screen reader.
+- The GitHub commands were never tried against a real account or a real `gh` program. Posting a gist, making a repository, deleting a gist and reading your repositories were tried only with a stand-in for `gh`, and the Windows and Linux test runs. Whether the real host accepts the plugin's scratch git folder outside the run's folder was not tried.
+- Two cases stop a new repository after the Yes even though nothing you changed is wrong: a `.gitattributes` file above the marked folder can make git's content ids differ, and on Windows a link in a plain folder can be stored by git as a regular file. The new local repository stays in the folder, and the line says so.
+- A scratch folder left by a plugin that was ended by force is not listed or removed.
+- "GitHub: repository from marked entries" needs the active folder to be on this computer.
 
 ## Photos
 
@@ -606,6 +611,18 @@ Menus and the mouse:
 - When a name is taken on a copy, Keep both and Duplicate follow the desktop convention: `course (2).zip`, with a space and parentheses. That is the owner's choice, so the names look like the ones Explorer and the Finder make. Rename the file afterward if you prefer a plain name.
 - Hidden, control and invisible characters in a name are shown as a question mark. The real name is kept for operations, and a listing before a delete spells them out as `U+XXXX`.
 - A known drawing bug in the library that paints the terminal can shift the rest of a row after an emoji or a Chinese, Japanese or Korean name in some terminals. No newer release of the library fixes it, so diroxide sends a changed row that holds a wide character again from that character to the end of the row. If a row still looks shifted, note the terminal's name and version when you report it.
+
+## Folder tree, tasks, tags and phones
+
+These came with alpha 6. Each guide has its own Limits part. Nothing in this section has been heard on a screen reader or read on a Braille display.
+
+- [The folder tree](folder-tree.md): the window draws the tree as a list box named "Folder tree". It does not offer the system's tree role yet. The setting `tree.roles` exists, and the window does not read it. The tree is not saved with the session, and the window's tree has no door for its page size.
+- [Saved tasks](tasks.md): a filter that names a label, and a rename that reads file details, are refused as a task. A task never renames or trashes a folder. An approved task has no limit on how many items it trashes when nobody is there. The schedule line was never tried in cron, systemd or the Task Scheduler, and the Task Scheduler line that `diro task schedule` prints leaves out `--portable`, so a scheduled run of a portable copy would not find its tasks.
+- Two saves of one new task name at the same moment can still collide on a shared temporary name. One running program makes that unlikely.
+- [Scripts saved from a task](scripts.md): a rename that reads file details can be saved as a script and not as a task. No script was run by hand in the checks, and the PowerShell run switch was not tried in Windows PowerShell 5.1.
+- [Tags of audio files](tags.md): only MP3, FLAC, Ogg Vorbis and M4A. Cancel is checked between files, not inside one file's write. Real encoder files, a crash between the two renames and the real trash were not tried.
+- [Extended attributes](details.md): the editor was tried on Windows only, through a stand-in for the file system.
+- [Phones](phones.md): no real phone was part of any check. macOS and Linux were built and not tried with a device, and the Windows route was not run. A phone is not watched, and a time it gives without a zone is read as UTC.
 
 ## Other limits
 
