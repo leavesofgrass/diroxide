@@ -603,6 +603,76 @@ fn the_runtime_reads_one_name_for_a_plain_file() {
 }
 
 // ---------------------------------------------------------------------
+// The cleanup's undo (lane LF2, item 2).
+
+/// A trash record as the journal gives it back.
+fn trash_record(places: &[Place]) -> UndoRecord {
+    UndoRecord {
+        job: Some(JobId::new(41)),
+        kind: Some(JobKind::Trash),
+        trashed: places.to_vec(),
+        ..UndoRecord::default()
+    }
+}
+
+#[test]
+fn undo_of_a_cleanup_says_the_copies_stay_and_starts_nothing() {
+    let mut f = fixture(&[("song.mp3", song("Example Song"))]);
+    let copy = place(&f.folder.join("song.mp3.diro-tags.tmp"));
+    // A rename before it, as the log would hold it.
+    let rename = UndoRecord {
+        job: Some(JobId::new(40)),
+        kind: Some(JobKind::Rename),
+        moves: vec![(
+            place(&f.folder.join("old.mp3")),
+            place(&f.folder.join("song.mp3")),
+        )],
+        ..UndoRecord::default()
+    };
+    f.app.undo.record(rename.clone());
+    let cleanup = trash_record(std::slice::from_ref(&copy));
+    assert!(is_tag_cleanup(&cleanup));
+    f.app.undo.record(cleanup);
+    f.app.requests.clear();
+    let effects = f.app.dispatch(&Command::new(ids::UNDO));
+    let said: Vec<String> = effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Announce(message) => Some(message.text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(said, [CLEANUP_NOT_UNDONE]);
+    assert_eq!(cells(CLEANUP_NOT_UNDONE), 40);
+    // No job was started: no flow, nothing asked of the runtime.
+    assert!(f.app.flows.is_empty());
+    assert!(f.app.requests.is_empty());
+    // The next Undo reaches the rename.
+    assert_eq!(f.app.undo.last(), Some(&rename));
+}
+
+#[test]
+fn a_trash_record_of_an_ordinary_file_is_not_a_cleanup() {
+    let dir = tempfile::tempdir().unwrap();
+    let song = place(&dir.path().join("song.mp3"));
+    let copy = place(&dir.path().join("song.mp3.diro-tags-2.tmp"));
+    let old = place(&dir.path().join("song.mp3.diro-old-1"));
+    assert!(is_tag_cleanup(&trash_record(std::slice::from_ref(&copy))));
+    assert!(!is_tag_cleanup(&trash_record(std::slice::from_ref(&song))));
+    // Every trashed place must be a copy's.
+    assert!(!is_tag_cleanup(&trash_record(&[copy.clone(), song])));
+    assert!(!is_tag_cleanup(&trash_record(&[old])));
+    assert!(!is_tag_cleanup(&trash_record(&[])));
+    // A job of another kind, or one that also moved, is not.
+    let mut other = trash_record(std::slice::from_ref(&copy));
+    other.kind = Some(JobKind::DeletePermanently);
+    assert!(!is_tag_cleanup(&other));
+    let mut moved = trash_record(std::slice::from_ref(&copy));
+    moved.moves = vec![(copy.clone(), copy)];
+    assert!(!is_tag_cleanup(&moved));
+}
+
+// ---------------------------------------------------------------------
 // The library under the form: cover art kept (lane RT's gap).
 
 #[test]

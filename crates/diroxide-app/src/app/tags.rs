@@ -31,7 +31,9 @@
 //! - **Undo** of a write this session holds runs the library's own undo
 //!   of each swap, the last file first (ruling R33); after a restart the
 //!   engine's undo puts the old file back and keeps the newer copy beside
-//!   it, and says so.
+//!   it, and says so. Undo of the trash job that sent a refused write's
+//!   staged copies away restores none: "Nothing undone: tag copies stay
+//!   in trash", and the next Undo reaches the job before it.
 //!
 //! **Edit labels as text** (ruling R35), the second half of this file:
 //! the marked files, one line a file ("report.pdf: Work, Urgent"), in a
@@ -422,6 +424,30 @@ pub(super) fn stopped_lines(swaps: &[TagSwap], report: &JobReport) -> (Vec<Strin
         lines.push(leftover_line(&swap.staged));
     }
     (lines, whole)
+}
+
+/// Undo of the trash job that sent a refused or cancelled write's staged
+/// copies away (40 cells).
+pub(super) const CLEANUP_NOT_UNDONE: &str = "Nothing undone: tag copies stay in trash";
+
+/// Whether an undo record is the cleanup of a tag write: a trash job that
+/// trashed at least one place, moved and made nothing, and every place it
+/// trashed is a staged copy's by name. By the names, so it holds for a
+/// record read back from the journal after a restart; a staged copy sent
+/// to the trash by hand is the same record, and stays in the trash too.
+pub(super) fn is_tag_cleanup(record: &UndoRecord) -> bool {
+    record.kind == Some(JobKind::Trash)
+        && !record.trashed.is_empty()
+        && record.moves.is_empty()
+        && record.created.is_empty()
+        && record.trashed.iter().all(|place| {
+            place.name().is_some_and(|name| {
+                matches!(
+                    tag_leftover(name),
+                    Some(diroxide_meta::tags::TagLeftover::Copy { .. })
+                )
+            })
+        })
 }
 
 /// The newer copies an engine undo of a tag write leaves beside the old
@@ -1005,6 +1031,12 @@ impl App {
     /// which keeps the newer copy beside the old file and says so. `None`
     /// for any other record.
     pub(super) fn tags_undo(&mut self, record: &UndoRecord) -> Option<Vec<Effect>> {
+        if is_tag_cleanup(record) {
+            // The staged copies of a refused or cancelled write stay in
+            // the trash: the record is dropped and nothing starts.
+            self.undo.pop();
+            return Some(vec![self.say(Message::info(CLEANUP_NOT_UNDONE))]);
+        }
         if record.kind != Some(JobKind::EditTags) {
             return None;
         }
