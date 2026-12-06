@@ -495,12 +495,71 @@ fn copying_out_of_a_flat_view_keeps_folders_three_levels_deep() {
         let effects = app.handle(AppEvent::Key(Key::parse("y").unwrap()));
         settle(&mut app, &mut runtime, effects);
     }
-    assert!(!three.exists(), "{undone:?}");
-    assert!(
-        !out_dir.join("b").exists(),
-        "the folders made go: {undone:?}"
+    // What the undo's own report kept back, and every path left in the
+    // destination and in the work folder: the said lines alone do not
+    // carry a skip's words, so a failure here names what stayed and why
+    // (lane MC, after CI failed on macOS only).
+    let why = undo_record(&app);
+    let left = format!(
+        "said {undone:?}; {why}; left in out: {:?}; left in work: {:?}",
+        left_in(&out_dir),
+        left_in(&work)
     );
-    assert!(out_dir.join("a.txt").exists());
+    assert!(!three.exists(), "{left}");
+    assert!(!out_dir.join("b").exists(), "the folders made go: {left}");
+    assert!(out_dir.join("a.txt").exists(), "{left}");
+    // Three copies went to the trash; the folders removed are not copies.
+    let line = "Undid copy: 3 copies are in the trash";
+    assert!(undone.iter().any(|said| said == line), "{left}");
+    assert_eq!(cells(line), 37);
+}
+
+/// Every path under `dir`, relative to it with `/` between names, files
+/// and folders alike, sorted; hidden names included, since a file the
+/// system adds is what a kept folder may hold.
+fn left_in(dir: &Path) -> Vec<String> {
+    fn walk(base: &Path, dir: &Path, found: &mut Vec<String>) {
+        let Ok(items) = fs::read_dir(dir) else {
+            return;
+        };
+        for item in items.flatten() {
+            let path = item.path();
+            let relative = path
+                .strip_prefix(base)
+                .map_or_else(|_| path.clone(), Path::to_path_buf);
+            let words: Vec<String> = relative
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                .collect();
+            let is_folder = item.file_type().is_ok_and(|kind| kind.is_dir());
+            found.push(if is_folder {
+                format!("{}/", words.join("/"))
+            } else {
+                words.join("/")
+            });
+            if is_folder {
+                walk(base, &path, found);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(dir, dir, &mut found);
+    found.sort();
+    found
+}
+
+/// The newest finished job's own words: its summary, then what it
+/// skipped, failed and warned of, each "name: reason".
+fn undo_record(app: &App) -> String {
+    app.jobs.history().last().map_or_else(
+        || "no job finished".to_owned(),
+        |job| {
+            format!(
+                "undo job: {}; skipped {:?}; failed {:?}; warnings {:?}; done {}",
+                job.summary, job.skipped, job.failed, job.warnings, job.done
+            )
+        },
+    )
 }
 
 #[test]

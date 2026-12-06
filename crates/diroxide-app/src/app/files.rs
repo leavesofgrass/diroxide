@@ -1219,7 +1219,9 @@ impl App {
             Then::Freed(bytes) if clean && report.kind == JobKind::Trash && done > 0 => {
                 crate::dups_ui::freed_line(done, *bytes)
             }
-            Then::Undid(kind) if clean => undo_words(kind.as_ref(), done),
+            Then::Undid(kind) if clean => {
+                undo_words(kind.as_ref(), done, report.undo.trashed.len() as u64)
+            }
             _ if cancel_line.is_some() => cancel_line.clone().unwrap_or_default(),
             _ if clean && report.kind == JobKind::Trash => catalog::moved_to_trash(done).text,
             _ if self.finish_lines.is_some() => {
@@ -1490,8 +1492,10 @@ impl App {
 /// The line after an undo, "Undid NOUN: HOW": the noun from the job's
 /// kind and the how from where its items went (made files to the trash,
 /// moved ones back, a rewritten archive's old copy back, a made folder
-/// removed).
-pub(crate) fn undo_words(kind: Option<&JobKind>, done: u64) -> String {
+/// removed). Where items went to the trash, the number said is `trashed`,
+/// the items the undo sent there, never its steps: an undo of a copy that
+/// made 3 files and 3 folders says "3 copies are in the trash" (lane MC).
+pub(crate) fn undo_words(kind: Option<&JobKind>, done: u64, trashed: u64) -> String {
     let noun = match kind {
         Some(JobKind::Trash) => "trash",
         Some(JobKind::Move) => "move",
@@ -1526,7 +1530,7 @@ pub(crate) fn undo_words(kind: Option<&JobKind>, done: u64) -> String {
     };
     let how = match kind {
         Some(JobKind::Copy | JobKind::Duplicate | JobKind::StripMetadata) => {
-            format!("{} in the trash", count(done, "copy is", "copies are"))
+            format!("{} in the trash", count(trashed, "copy is", "copies are"))
         }
         Some(
             JobKind::Unpack
@@ -1539,7 +1543,7 @@ pub(crate) fn undo_words(kind: Option<&JobKind>, done: u64) -> String {
             | JobKind::Decrypt
             | JobKind::Sign,
         ) => {
-            format!("{} in the trash", count(done, "item is", "items are"))
+            format!("{} in the trash", count(trashed, "item is", "items are"))
         }
         Some(JobKind::MakeFolder) => {
             format!("{} removed", count(done, "folder", "folders"))
@@ -1600,30 +1604,39 @@ mod undo_words_tests {
     #[test]
     fn the_undo_line_names_the_job_and_where_its_items_went() {
         assert_eq!(
-            undo_words(Some(&JobKind::Encrypt), 1),
+            undo_words(Some(&JobKind::Encrypt), 1, 1),
             "Undid encrypt: 1 item is in the trash"
         );
         assert_eq!(
-            undo_words(Some(&JobKind::Decrypt), 2),
+            undo_words(Some(&JobKind::Decrypt), 2, 2),
             "Undid decrypt: 2 items are in the trash"
         );
         assert_eq!(
-            undo_words(Some(&JobKind::Sign), 1),
+            undo_words(Some(&JobKind::Sign), 1, 1),
             "Undid sign: 1 item is in the trash"
         );
         assert_eq!(
-            undo_words(Some(&JobKind::Convert), 1),
+            undo_words(Some(&JobKind::Convert), 1, 1),
             "Undid conversion: 1 item is in the trash"
         );
         assert_eq!(
-            undo_words(Some(&JobKind::Rewrite), 1),
+            undo_words(Some(&JobKind::Rewrite), 1, 1),
             "Undid zip change: the old copy is back"
         );
         assert_eq!(
-            undo_words(Some(&JobKind::Move), 3),
+            undo_words(Some(&JobKind::Move), 3, 0),
             "Undid move: 3 items are back"
         );
-        assert_eq!(undo_words(None, 1), "Undid job: 1 item is back");
+        assert_eq!(undo_words(None, 1, 0), "Undid job: 1 item is back");
+        // A copy that made 3 files and 3 folders: 6 steps done, 3 items
+        // in the trash; the folders removed are never counted as copies
+        // (lane MC).
+        let line = "Undid copy: 3 copies are in the trash";
+        assert_eq!(undo_words(Some(&JobKind::Copy), 6, 3), line);
+        assert_eq!(line.chars().count(), 37, "{line}");
+        let line = "Undid unpack: 2 items are in the trash";
+        assert_eq!(undo_words(Some(&JobKind::Unpack), 5, 2), line);
+        assert_eq!(line.chars().count(), 38, "{line}");
         // Alpha 6's three kinds (lane P6), each with its cell count.
         for (kind, done, line, cells) in [
             (
@@ -1645,7 +1658,7 @@ mod undo_words_tests {
                 37,
             ),
         ] {
-            assert_eq!(undo_words(Some(&kind), done), line);
+            assert_eq!(undo_words(Some(&kind), done, 0), line);
             assert_eq!(line.chars().count(), cells, "{line}");
         }
         for line in [
