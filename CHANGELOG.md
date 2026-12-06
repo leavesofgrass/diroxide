@@ -2,6 +2,66 @@
 
 Notable changes to diroxide, newest first. Agents write under a scratch heading with their id; the orchestrator regroups the entries by area before each alpha. Versions follow the alpha series in the plan; nothing is released until the owner says so.
 
+## Unreleased: alpha 6
+
+Alpha 6 follows alpha 5 and is built, but not released: saved tasks, scripts saved from a plan, the folder tree, extended attributes, music tags, rename by a file's details, duplicates replaced by links or deleted for good, new disk images, GitHub commands in the git plugin, phones over USB, and the follow-ups to alpha 5. Nothing is released until the owner says so. No real phone, no real GitHub account and no real scheduler took part in the checks.
+
+### Saved tasks and scripts
+
+- Save as task keeps a plan from Synchronize or from Batch rename as a task file in `tasks` of the config folder. The kinds are synchronize, rename and trash, beside the watched folders of alpha 4. Saving a task never runs it. A task saved from a batch rename renames every file in that folder that its rules match when it runs, not only the files that were marked when it was saved. The Tasks list (Tools menu and palette) has Run, Dry run, Edit, Edit file, Save as script, Runs, Schedule line and Remove for a task; New task opens a form.
+- Run and Dry run show the same listing: a task that removes says how many items and names each one before the question, and the question starts on No. A run is one job with one Undo. What a task removes or replaces goes to the trash, and a place with no trash is refused.
+- Approval: a task that removes or replaces needs your approval once and again whenever the task changes. A mirror removes only names you approved under a listing, and an unattended run refuses what is not approved, in words. A refusal is said once at the next start. A task whose filter names a label, and a rename that needs file details, are refused. A task never renames or trashes a folder.
+- A task's runs are kept, `tasks.keep_runs` of them. The schedule line is printed, never registered: a Task Scheduler command on Windows, a cron line and a systemd pair on Linux, a cron line on macOS.
+- Save as script writes a plan or a task as a `diro` command line, a shell script or a PowerShell script, into a new file, never over one. A script lists its steps and acts only with its run switch. A plan that trashes or replaces, and a deduplicate plan, has no shell form.
+- The command line: `diro task list|show|run|schedule` (`--dry-run`, `--unattended`, `--yes`, `--report FILE`; exit codes 0, 1, 2 and 3); `--script FORM` on `diro sync` and `diro rename`; `diro rename --undo`, `--format text|tsv|json`, `--accept-care`, `--skip-problems` and `--sort`. A rename with a care row is refused without `--accept-care`; this changes alpha 5, which asked a question. Jobs from the command line are written to the journal, with the origin command line.
+- New guides: [Saved tasks](docs/tasks.md) and [Save as script](docs/scripts.md). [Watched folders](docs/watched-folders.md) and [Synchronize](docs/synchronize.md) point to them.
+
+### The folder tree
+
+- The folder tree lists folders beside the panels. A row says its name, its level and whether it is open; nothing is read until a folder is opened. It has its own key layer, and Copy and Move into the focused folder use the ordinary plan and question. `tree.show`, `tree.mode`, `tree.width` and `tree.roles` are its settings.
+- In a terminal it is a column at the left of the panels. In the window it is a list box named "Folder tree", before the left panel; Ctrl+Shift+E turns it on. The window does not read `tree.roles` and does not offer the system's tree role yet. The tree starts on at the start when `tree.show` is on, and the quick view's width leaves room for it.
+- New guide: [The folder tree](docs/folder-tree.md).
+
+### Extended attributes, tags and labels
+
+- The extended attribute editor lists a file's attributes, or its streams on Windows, with Add, Edit value and Remove. Add never replaces, a system item is read only, only plain text is edited, and a size cap applies. Each change is one job with one Undo. [The details view](docs/details.md) has the new part.
+- Edit tags writes the tags of MP3, FLAC, Ogg Vorbis and M4A files. The tags go into a copy beside the file, the copy is read back and checked, and the old file goes to the trash last. Several files are one job, all or nothing, one Undo. A leftover from a broken write refuses the next write. New guide: [Editing music tags](docs/tags.md).
+- Edit labels as text opens the labels of several files in the text editor and lists the change before the question. One Undo.
+
+### Rename
+
+- New rules: "Plain letters for accented ones" and a Unicode form, composed or decomposed. A template can read a file's details, such as `{meta:image.taken_second}`. Save as task and Save as script are rows at the end of the rules list. [Batch rename](docs/rename.md) has the changes.
+
+### Duplicates
+
+- Find duplicates replaces the marked copies with hard links or symbolic links, after a byte compare at run time, and the replaced copy goes to the trash. Delete for good removes them with no trash and no Undo, behind two questions, the second with the count typed. A hash cache, a collection as the place to search, and a Pause that reaches every job of the lane. The job says "Deduplicating". [Duplicates](docs/duplicates.md) has the changes.
+
+### Disk images
+
+- Create disk image makes a new ISO or FAT image from files, in pure Rust, with a plan first, a part file, a read back and a compare, and a name that must be free. The question starts on Cancel. Two lines are new: "Not kept: the image does not open" and "Not kept: the top folder differs". The size line now reads "FAT size not read: type 64 MB or 2 GB". It was checked in a Linux container with fsck.fat, mtools, xorriso and 7-Zip.
+
+### GitHub, in the git plugin
+
+- GitHub: post a gist, my gists (show and delete, with no Undo), new repository from this folder or from marked entries, and my repositories as a read-only place. It needs the `gh` program; the account name and token are read from it and never kept.
+- Nothing is made or sent before the Yes. The question, "Make a repository here and on GitHub?", starts on No, and a No leaves the folder as it was. The folder is listed in a scratch folder of the plugin's own, and scanned for files that look like secrets, before anything is committed. After the Yes the folder is checked again and the commit is compared with the list that was shown, by name and by content; a difference stops it before anything is sent. A gist and a repository are private unless you choose public. Nothing was tried against a real account.
+
+### Phones
+
+- The new optional plugin `diro-mtp` reads and writes a phone's files over USB as a place such as `mtp://pixel-7/internal-shared-storage/DCIM`. A phone has no trash, so a delete there asks its own question. No real phone was part of any check. New guide: [Phones](docs/phones.md).
+
+### The plugin host
+
+- `folder_changed` (paced: 2 seconds still, at most 10, 6 notices a minute for a folder) and `after_task` are sent to plugins that hook them. `column/changed` is served, so a plugin can tell the panels its cells are stale. A plugin's keys appear in the Keys list and can be changed, removed and reset. A plugin's form is refused beyond 50 fields, 200 choices, a title or label of 40 cells or a default of 64 KiB, and a diff beyond 8 MiB a side, each in words. A script whose file or folder others can change is checked before it runs on every system; on Windows a file only signed-in accounts can change is allowed, and the question says so.
+
+### Follow-ups, the window, the build and fixes
+
+- A lone locked tab says "locked". Free space that answers late is shown late. A terminal editor started from a terminal gets the terminal. The session remembers a minisign key after a good check.
+- An undo line counts the items that went to the trash and not the steps the job took: "Undid copy: 3 copies are in the trash" for 3 copies and 3 folders, where it said 6 before.
+- All 179 dialog purposes of the window open in a test scenario, with the folder tree as a list box.
+- The highlighter has a ceiling of 500 bytes and 500 characters for a line, which fixes the nightly fuzz hang in `highlight_hang`. The fuzz harness for plugin framing compares numbers by nearness: a number too large for 64 bits was read as an inexact float and a second read moved it by a rounding step, which failed the nightly run in `plugin_framing` from November 29 to December 5, 2026. The harness was wrong, not the product.
+- `zip` 9.0.5 answers RUSTSEC-2026-0548, found after alpha 5. `zip` 9.1.0 and `calamine` 0.39.0 answer RUSTSEC-2026-0628. The spreadsheet preview runs `calamine` in the program's own process on a guard thread under `catch_unwind` with a 2-second limit, on files of at most 50 MB, so a crafted file made a failed preview and an unbounded allocation could have ended the program.
+- `cargo xtask demo-tools` writes the alpha 6 demo set, with `check-steps.txt` for alpha 6 and `check-steps-alpha5.txt` for alpha 5.
+
 ## 0.1.0-alpha.5
 
 Alpha 5 is the planned alpha.8, released on Saturday, November 14, 2026: tabs, batch rename, compare and synchronize for folders, duplicates, lists that are not folders, four new commands for the shell, and the follow-ups to alpha 4.

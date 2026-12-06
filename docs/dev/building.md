@@ -159,13 +159,13 @@ The GUI crate builds its model without the `gui` feature too, and `.github/workf
 - `cargo xtask icons`: draws the icon files from the mark (see "The icon" below); `--check` compares them byte for byte.
 - `cargo xtask bench --gui`: the bench with the GUI's budgets (see "The GUI's budgets" below); `--only gui` measures them alone. [The bench](bench.md) has the other flags and the numbers.
 - `cargo xtask components [--check] [--assets FOLDER] [--pin ID] [--addresses]`: writes and checks the optional components' list. `--pin` and `--addresses` belong to the pin job, and [Components](components.md) says what they do.
-- `cargo xtask demo-tools PATH`: the alpha 4 demo set, below.
+- `cargo xtask demo-tools PATH`: the demo set for the owner's check, below.
 
-### The demo set for alpha 4
+### The demo set for the owner's check
 
-`cargo xtask demo-tools PATH` writes the demo set of the alpha 4 check into a new or empty folder on drive D:. Every fixture has the same bytes and the same modified time on every run, nothing is downloaded, and no hostile name is put on the disk. The set is pictures and a broken one, a JPEG named `liar.png`, Polish text in Windows-1250, a song of silence, a PDF, a download with its checksum list, two git repositories when git is there, an ISO image and a disk image of two FAT partitions, a watched folder with its task, and `check-steps.txt`, the steps of the owner's check in plain lines.
+`cargo xtask demo-tools PATH` writes the demo set into a new or empty folder on drive D:, such as `D:\dirocheck6`. It holds the fixtures of alpha 6's check and, beside them, those of alpha 5's and alpha 4's. It writes two steps files: `check-steps.txt`, the steps of alpha 6's check, and `check-steps-alpha5.txt`, alpha 5's, kept for a check that may not have happened yet. Alpha 6 adds a folder tree to walk, a rename task, one extended attribute, and four pictures that each carry their own date taken. What follows is the alpha 4 set, which is still in it. Every fixture has the same bytes and the same modified time on every run, nothing is downloaded, and no hostile name is put on the disk. The set is pictures and a broken one, a JPEG named `liar.png`, Polish text in Windows-1250, a song of silence, a PDF, a download with its checksum list, two git repositories when git is there, an ISO image and a disk image of two FAT partitions, a watched folder with its task, and `check-steps.txt`, the steps of the owner's check in plain lines.
 
-The fold lane's own words for each fixture are the top of `xtask/src/demo_tools.rs`, and the steps are the `STEPS` in the same file. [Using diroxide with a screen reader](../screen-readers.md#a-check-for-alpha-4) says how the check is run. The command added `image` and `sha2` to the `xtask` crate, both already in the lock. The ISO, the FAT disks and the partition table are written by hand in the command, because the crates that write them would have needed the root manifest.
+The fold lane's own words for each fixture are the top of `xtask/src/demo_tools.rs`, and the steps are the `STEPS` in the same file and in `xtask/src/demo_tools/alpha6.rs`. [Using diroxide with a screen reader](../screen-readers.md#a-check-with-the-demo-set) says how the check is run. The command added `image` and `sha2` to the `xtask` crate, both already in the lock. The ISO, the FAT disks and the partition table are written by hand in the command, because the crates that write them would have needed the root manifest.
 
 ## The icon
 

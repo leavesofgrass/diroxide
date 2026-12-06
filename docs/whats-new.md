@@ -2,6 +2,66 @@
 
 This page says in plain words what each alpha added. [The changelog](../CHANGELOG.md) has the full list, by area, and [known limits](known-limits.md) says what is still missing.
 
+## Alpha 6 (not released yet)
+
+This section is for alpha 6, which has not been released. It lists what can be reached now: saved tasks, scripts saved from a plan, the folder tree in the terminal and in the window, extended attributes, music tags, rename by a file's details, duplicates replaced by links or deleted for good, new disk images, GitHub commands, phones over USB, and the follow-ups to alpha 5. Nothing here has been heard on a screen reader or read on a Braille display. No real phone, no real GitHub account and no real scheduler took part in the checks.
+
+### Tasks and scripts
+
+- Save as task keeps a plan from Synchronize or from Batch rename under a name. The task is one small TOML file, and saving it never runs it. The Tasks list, in the Tools menu and the palette, holds your tasks with Run, Dry run, Edit, Remove and the runs of each. New task opens a form, so you do not have to write the file by hand. [Saved tasks](tasks.md) is the new guide.
+- Run shows the plan first, then asks, and the question starts on No. A task that removes or replaces asks for your approval once, and asks again whenever the task changes. What it removes or replaces goes to the trash where the place has one, and one Ctrl+Z undoes a run.
+- A run with nobody there, from a schedule, refuses what is not approved yet. A mirror removes only names you approved under a listing. A task that you approved and that trashes by a filter acts on whatever matches at each run, with no listing read first. Your approval and the trash are what bound it. A task whose filter names a label, or whose rename needs file details, is refused in words.
+- diroxide never schedules anything. The schedule line prints a command for you to register yourself.
+- Save as script writes a plan or a task as a `diro` command line, a shell script or a PowerShell script. It writes a new text file and never writes over one, and diroxide never runs it. A script lists its steps and does them only when you start it with its run switch. A plan that trashes or replaces is saved as a `diro` command line only. [Scripts](scripts.md) is the new guide.
+- `diro task` lists, shows, runs and schedules saved tasks from a shell, with `--dry-run`, `--unattended` and `--report`. `diro sync` and `diro rename` take `--script`, and `diro rename --undo` takes back the newest rename. Jobs from the command line are kept in a journal, so an undo can find them.
+- Watched folders are tasks too: the task form and the Tasks list make and show them. [Watched folders](watched-folders.md) says how a watched folder and a saved task differ.
+
+### The folder tree
+
+- The folder tree is a list of folders beside the two panels. A row says its name first, then its level, then whether it is open. Nothing is read until you open a folder. In a terminal it is a column at the left of the panels. In the window it is a list box named "Folder tree".
+- Copy and Move into the focused folder use the ordinary plan and the ordinary question, which starts on No. The tree has its own keys. In the window its key is Ctrl+Shift+E. `tree.show` turns it on at the start.
+- The window does not offer the system's tree role yet, and the setting `tree.roles` is not read there. [The folder tree](folder-tree.md) is the new guide.
+
+### Extended attributes, tags and labels
+
+- The extended attribute editor lists a file's attributes, or on Windows its streams, and adds, edits and removes them. Add never replaces. Only plain text is edited, and a system item is read only. Each change is one job with one Undo. [The details view](details.md) has the new part.
+- Edit tags writes the tags of MP3, FLAC, Ogg Vorbis and M4A files. The tags go into a checked copy, the copy is swapped in, and the old file goes to the trash last. Several files are all or nothing. The question starts on No. [Editing music tags](tags.md) is the new guide.
+- Edit labels as text opens the labels of several files in your text editor, one line a file. diroxide lists what would change before it asks, and one Undo puts every file's labels back.
+
+### Rename
+
+- Two new rules: "Plain letters for accented ones" and a Unicode form, composed or decomposed. A template can use a file's details, such as the date a picture was taken. Save as task and Save as script are rows at the end of the rules list. [Batch rename](rename.md) says how.
+- `diro rename` gains `--format`, `--accept-care`, `--skip-problems`, `--sort`, `--undo` and `--script`. Without `--accept-care` a batch with a care row is refused: the line says so.
+
+### Duplicates
+
+- Find duplicates can now replace the marked copies with hard links or with symbolic links, and the copy goes to the trash. Delete for good removes the marked copies with no trash and no Undo, so it asks twice, and the second time you type the count. Every act compares the bytes again right before it changes anything.
+- A hash cache makes a second search read less. A collection can be the place to search. Pause reaches every job of the duplicates lane. [Duplicates](duplicates.md) has the changes.
+
+### Disk images
+
+- Create disk image makes a new ISO image or a new FAT image from files, without any outside program. The plan comes first, the image is written to a part file, read back and compared, and only a whole, checked image is put in place. A name that is taken is refused, so an image is never written over a file. The question starts on Cancel. [Disk images](disk-images.md) says the rest.
+
+### GitHub
+
+- The git plugin posts a gist, lists your gists to show or delete one, makes a new repository from a folder or from marked entries, and reads your repositories as a place that is read only. It needs the `gh` program and its sign-in. The account name and the token are read from `gh` and never kept or shown.
+- Nothing is made or sent before a Yes. The question for a new repository is "Make a repository here and on GitHub?", it starts on No, and a No leaves your folder as it was: "Nothing was made and nothing was sent." A repository is private unless you choose public, and a gist is secret unless you choose public. The folder is checked for files that look like secrets first. Deleting a gist is for good. [Git](git.md) has the new part. Nothing here was tried against a real GitHub account.
+
+### Phones
+
+- A new optional plugin reads a phone or a camera over USB, in its file transfer mode, as a place. It lists folders, reads files and writes them. A phone has no trash, so a delete there asks its own question first. No real phone was part of any check. [Phones](phones.md) is the new guide.
+
+### Plugins
+
+- Plugins can be told when a folder you watch changes (`folder_changed`, paced, at most 6 notices a minute for a folder) and when a saved task ends (`after_task`). A plugin can say that its columns are stale. Its own keys appear in the Keys list, where you can change, remove or reset them. A form or a diff that is too big is refused in words, and a script whose file or folder others can change is checked before it runs, on every system. [Hooks](hooks.md) and [Writing a plugin](writing-a-plugin.md) say more.
+
+### Smaller changes
+
+- A lone locked tab says "locked". Free space that answers late is shown late. A terminal editor started from a terminal gets the terminal. The session remembers a minisign key after a good check. The duplicates job says "Deduplicating" while it works.
+- An undo line counts the items that went to the trash, not the steps the job took.
+- `cargo xtask demo-tools` builds the demo set for alpha 6, with its own steps file.
+- The syntax highlighter has a ceiling of 500 bytes and 500 characters for a line, so one very long line cannot make it slow. The `zip` and `calamine` libraries were raised to versions that answer security advisories, RUSTSEC-2026-0548 and RUSTSEC-2026-0628. [The changelog](../CHANGELOG.md) says what each fixed.
+
 ## Alpha 5
 
 What alpha 5 added, released on Saturday, November 14, 2026: tabs, batch rename, comparing and synchronizing folders, duplicates, the flat view, collections and recent files, four new command line commands, and the follow-ups to alpha 4. Nothing here has been heard on a screen reader or read on a Braille display.

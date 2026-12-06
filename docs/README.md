@@ -33,7 +33,7 @@ If you are new, begin with the [quick start](quickstart.md).
 ### Using the panels
 
 - [The panels](panels.md): the three layouts, what a row says, moving, going to a path or a place (with its site, volume and trash rows), path jump, sorting, filtering and marking rows.
-- [The folder tree](folder-tree.md): the folders beside the panels in a terminal, rows that say name, level and state, the keys, copying and moving into the focused folder, and where it is not drawn yet.
+- [The folder tree](folder-tree.md): the folders beside the panels, in a terminal and in the window, rows that say name, level and state, the keys, copying and moving into the focused folder, and the limits.
 - [Tabs](tabs.md): several folders in one panel, each kept as you left it, said in words ("Documents, tab 2 of 3"), the lock and the pin, Undo close tab, the tab list, tab sets saved by name, and what is restored at the next start.
 - [Columns, notes and fields](columns.md): a song's artist or a document's pages said in the row, your own notes and fields, a pattern over the name, a plugin's column, the three loading modes, sorting by a column, and Fill columns.
 - [Operations and undo](operations.md): copy, move, rename, make folder, duplicate, the trash, deleting for good, the file clipboard, prompts with completion, jobs, progress and undo. [The transfer queue](transfer-queue.md) goes further into jobs.
@@ -47,13 +47,13 @@ If you are new, begin with the [quick start](quickstart.md).
 ### Archives, files and previews
 
 - [Archives](archives.md): opening zip, 7z, tar and xz archives like folders, copying out, unpacking, packing, testing, passwords, split archives, RAR and the other formats that 7-Zip reads, deleting, renaming and making folders inside a zip with the old copy kept in the trash, the limits that protect you, and `diro archive`.
-- [Disk images](disk-images.md): opening an ISO, a raw disk or a virtual disk like a folder, its partitions, copying files out, what the plugin reads itself and what it hands to 7-Zip, the limits that protect you, and what it does not do yet.
+- [Disk images](disk-images.md): opening an ISO, a raw disk or a virtual disk like a folder, its partitions, copying files out, what the plugin reads itself and what it hands to 7-Zip, making a new ISO or FAT image, the limits that protect you, and what it does not do yet.
 - [Phones](phones.md): Android phones over USB, with the optional phone plugin; says no real phone was part of the checks.
 - [The viewer](viewer.md): F3, lines, wrap, jump, search, hex mode, following a log, large files, and code read by ear.
 - [The quick view](quick-view.md): a live preview of the focused file in the other panel, by heading, table and link, and the formats it reads.
 - [Conversions](conversions.md): Convert and its recipe list, the plan you answer first, a report and Undo, the 31 built-in recipes, a file type that names its recipe, your own `conversions.toml`, and `diro convert`.
 - [Previews and the quick view's formats](previews.md): what pictures, drawings, sound and video, archives, PDF, Word, EPUB, RTF and spreadsheets say, the Preview command and auto-preview, Read text in picture, and the limits that protect the quick view.
-- [The details view](details.md): Alt+Enter, the facts in their order, who can do what, the Privacy and Checksum rows, Show all with ExifTool, Say details, Copy details and Copy all details.
+- [The details view](details.md): Alt+Enter, the facts in their order, who can do what, the Privacy and Checksum rows, Show all with ExifTool, Say details, Copy details and Copy all details, and the editor for extended attributes.
 - [Editing music tags](tags.md): Edit tags for MP3, FLAC, Ogg Vorbis and M4A, the checked copy written first, the question that starts on No, all or nothing for several files, where the old file goes, Undo, and a leftover from a broken write.
 - [File types and groups](file-types.md): what a row says about a file, how a type is found, the eight groups and the screenshot names, the retro pack, your own `filetypes.toml`, typed actions, Open with on each system, and the encoding chooser.
 - [Privacy before sharing](before-sharing.md): Check before sharing says what a file carries that could say who made it, where or with what, Strip metadata into a copy for JPEG, PNG and WebP, and Remove the internet mark with Undo.
@@ -66,10 +66,10 @@ If you are new, begin with the [quick start](quickstart.md).
 ### Finding, remembering and comparing
 
 - [Search and the filter language](search.md): the one filter language that the panel filter, select by pattern, Search and saved searches share, twenty examples, results, the Space list, newest files, and `diro search`.
-- [Labels and bookmarks](labels-bookmarks.md): labels on files, bookmarks on folders, the History list, a view saved for one folder, and saved searches.
+- [Labels and bookmarks](labels-bookmarks.md): labels on files, bookmarks on folders, the History list, a view saved for one folder, saved searches, and editing labels as text.
 - [Compare files and folders](compare.md): what two files differ in, said in words first, the change list, the cases that sound the same, binary and large files, what two folders differ in, and `diro diff`.
 - [Synchronize](synchronize.md): the five modes, the plan read before anything changes, a row left out or turned around, the question that starts on No, the run with one undo, and `diro sync`.
-- [Duplicates](duplicates.md): files with the same contents found by hash, the groups said largest waste first, five rules for the copy to keep, the trash as the only way out, and `diro dups`.
+- [Duplicates](duplicates.md): files with the same contents found by hash, the groups said largest waste first, five rules for the copy to keep, four ways to act (the trash, a hard link, a symbolic link, delete for good), and `diro dups`.
 - [Batch rename](rename.md): rules for many names, the preview that is the plan, problems first, names edited in your text editor, presets and passes, one undo, and `diro rename`.
 - [Flat view, collections and recent files](collections.md): every file below a folder in one list, named lists of places, saved searches, the files you opened lately, and `diro -` for paths from another program.
 - [Watching a folder](watching.md): hearing when a new file has finished arriving, in the program and with `diro watch`.
@@ -84,7 +84,7 @@ If you are new, begin with the [quick start](quickstart.md).
 - [Script commands](script-commands.md): a command from one file in bash, Python or PowerShell: the header, what the script is given, directives, output modes, exit codes, which program runs it on each system, and `--explain`.
 - [Writing a plugin](writing-a-plugin.md): `diro plugin new`, the manifest, the protocol in a page, the services diroxide offers, lists of rows that are not files, places, previewers and converters, and the conformance checks.
 - [Optional components](components.md): helper programs, plugins and data packs, among them the SFTP places, disk image, git and encryption plugins and the helper programs, fetched only after you say yes, checked before use, offered once in a first-run list, installed from a file with no network, and removed by a list. Includes `diro components`.
-- [Git](git.md): the git plugin: the branch and the changes in the title line and the Git column, the status list, staging and committing, diffs, the log and blame, branches and stashes, fetch, pull and push, clone, and the trust rule for a repository you did not make.
+- [Git](git.md): the git plugin: the branch and the changes in the title line and the Git column, the status list, staging and committing, diffs, the log and blame, branches and stashes, fetch, pull and push, clone, the trust rule for a repository you did not make, and the GitHub commands: gists, a new repository with its check for secrets, and your repositories as a place to read.
 - [Tools and diro doctor](tools.md): the helper programs diroxide can use (ImageMagick, FFmpeg, pandoc and the rest), how each is found, `tools.toml`, the Tools list in the program, the install command for each system, and `diro doctor` with its sections and exit codes.
 - [Security](security.md): what diroxide checks, what it protects, and what a plugin could still do.
 
@@ -98,9 +98,9 @@ If you are new, begin with the [quick start](quickstart.md).
 
 ### Coming in later alphas
 
-These guides are not written yet, because the features they describe are not built, or are built in the library and not yet in the program. Each arrives with the alpha that ships its feature.
+These features are not built yet, so they have no guide. Each arrives with the alpha that ships it. [Known limits](known-limits.md) lists them.
 
-- The folder tree, comparing and synchronizing two folders, tasks other than watched folders such as synchronizing and renaming, duplicates, batch rename, thumbnails and a grid for the photo helpers, an editor for extended attributes, writing to disk images, and GitHub.
+- Thumbnails and a grid for the photo helpers, writing into an existing disk image, a Lua tier for plugins, an rsync engine, and pull requests, issues and releases on GitHub.
 
 ## For people who build diroxide
 
