@@ -10,7 +10,7 @@
 //!   focused entry's, and that is said first.
 //! - **Enter on an item** shows its value in the editor's own list, never
 //!   in the text or hex viewer (ruling R32): a text value as its row, bytes
-//!   read only, the size first, then hex in lines of 16, at most the first
+//!   read only, the size first, then hex in lines of 8, at most the first
 //!   4,096 bytes, then how many more. Under the value, the actions that
 //!   may be done: "Edit value" and "Remove attribute".
 //! - **Add attribute**, **Edit attribute value** and **Remove attribute**
