@@ -8,6 +8,7 @@ mod claims;
 mod conformance;
 #[cfg(feature = "fake-plugin")]
 mod fake_plugin;
+mod framing_crash;
 mod spikes;
 mod spikes_more;
 

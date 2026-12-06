@@ -8,6 +8,7 @@
 use crate::framing::{Frame, LineReader, STRAY_PREVIEW_CHARS, classify};
 use crate::manifest::{MAX_NAME_CHARS, Manifest, Os, Severity, is_plain_id};
 use crate::protocol::{Incoming, parse_line, to_line};
+use serde_json::Value;
 
 /// `manifest_toml`: any text as `plugin.toml`, read for each system. The
 /// properties: a manifest comes back exactly when there is no error; every
@@ -39,7 +40,11 @@ pub fn manifest_toml(data: &[u8]) {
 /// sorting and the message parser. The properties: no line holds more
 /// than the limit; a stray or invalid preview is cut; when no line is over
 /// the limit the lines join back into the input; and every message that
-/// parses writes back to a line that parses to the same message.
+/// parses writes back to a line that parses again, with no error, to the
+/// same message. A float (a fraction, an exponent, or a whole number no
+/// 64-bit integer holds) is the one part not compared exactly: it must
+/// come back finite and within a few rounding steps, since the JSON reader
+/// does not promise to read every float exactly. See `nearly_same`.
 pub fn framing(data: &[u8]) {
     // A small limit, chosen by the first byte, so the fuzzer reaches the
     // over-limit path as often as the others.
@@ -85,8 +90,61 @@ fn round_trip(text: &str) {
     };
     assert!(!line.contains('\n'), "a written message holds a line break");
     match parse_line(&line) {
-        Ok(back) => assert_eq!(back, message, "a message changed on the way back"),
+        Ok(back) => {
+            if back != message {
+                assert!(
+                    nearly_same(&message, &back),
+                    "a message changed on the way back: {message:?} became {back:?}"
+                );
+            }
+        }
         Err(e) => panic!("a written message does not parse: {}", e.message),
+    }
+}
+
+/// Whether a message read back is the one first read, allowing only the
+/// one change the protocol does not rule out: a number read as a float
+/// (a fraction, an exponent, or a whole number no 64-bit integer holds)
+/// may come back one rounding step away, since serde_json, built without
+/// its `float_roundtrip` feature, does not always read a float exactly.
+/// Every other part must be equal: the kind of message, ids, methods,
+/// text, booleans, nulls, the fields present, and every whole number that
+/// fits 64 bits, digit for digit.
+fn nearly_same(first: &Incoming, back: &Incoming) -> bool {
+    fn value(message: &Incoming) -> Option<Value> {
+        match message {
+            Incoming::Request(m) => serde_json::to_value(m).ok(),
+            Incoming::Notification(m) => serde_json::to_value(m).ok(),
+            Incoming::Response(m) => serde_json::to_value(m).ok(),
+        }
+    }
+    std::mem::discriminant(first) == std::mem::discriminant(back)
+        && matches!((value(first), value(back)), (Some(a), Some(b)) if near(&a, &b))
+}
+
+/// Equal, except that two floats need only be finite and within a few
+/// rounding steps of each other.
+fn near(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) if x.is_f64() && y.is_f64() => {
+            match (x.as_f64(), y.as_f64()) {
+                (Some(x), Some(y)) => {
+                    x.is_finite()
+                        && y.is_finite()
+                        && (x - y).abs() <= 4.0 * f64::EPSILON * x.abs().max(y.abs())
+                }
+                _ => false,
+            }
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(x, y)| near(x, y))
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .all(|(key, x)| y.get(key).is_some_and(|y| near(x, y)))
+        }
+        _ => a == b,
     }
 }
 
