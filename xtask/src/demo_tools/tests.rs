@@ -37,7 +37,7 @@ fn every_fixture_is_made_with_plain_names_and_the_same_bytes_twice() {
     for (line, name) in made.lines.iter().zip(FIXTURES) {
         assert!(line.starts_with(&format!("{name}, ")), "{line}");
     }
-    assert!(made.lines[FIXTURES.len()].starts_with(STEPS_FILE));
+    assert!(made.lines[FIXTURES.len()].starts_with(STEPS_FILE_ALPHA5));
     assert_eq!(
         made.lines[FIXTURES.len() + 1],
         format!("Step 2's shell line: {}", rename_line(&first))
@@ -65,7 +65,7 @@ fn every_fixture_is_made_with_plain_names_and_the_same_bytes_twice() {
         // The task file, the steps, the saved files and the pipe's list
         // name their own folder; everything else is the same.
         if file.ends_with("scans.toml")
-            || file.ends_with(STEPS_FILE)
+            || file.ends_with(STEPS_FILE_ALPHA5)
             || file.starts_with("state")
             || file.ends_with("paths.nul")
         {

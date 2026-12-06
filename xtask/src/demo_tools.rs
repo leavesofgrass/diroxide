@@ -34,8 +34,8 @@
 //!   and `failed`, and its task file `scans.toml` for the config folder's
 //!   `tasks`;
 //! - `out`, empty;
-//! - `check-steps.txt`: the alpha 5 check's steps in plain lines, one a
-//!   line.
+//! - `check-steps-alpha5.txt`: the alpha 5 check's steps in plain lines,
+//!   one a line.
 //!
 //! Every file has fixed bytes and a fixed modified time, nothing is
 //! downloaded, and no hostile name is on the disk. The command lists each
@@ -83,8 +83,8 @@ pub const FIXTURES: [&str; 17] = [
     "out",
 ];
 
-/// The owner's steps, written beside the fixtures.
-pub const STEPS_FILE: &str = "check-steps.txt";
+/// The owner's steps for the alpha 5 check, written beside the fixtures.
+pub const STEPS_FILE_ALPHA5: &str = "check-steps-alpha5.txt";
 
 const USAGE: &str =
     "Usage: cargo xtask demo-tools PATH, a new or empty folder on drive D:, such as D:\\dirocheck5";
@@ -1372,7 +1372,7 @@ pub fn build(folder: &Path, staging: &Path, with_git: bool) -> Result<Made> {
     hot(&folder.join("hot"))?;
     make_folder(&folder.join("out"))?;
     write_file(
-        &folder.join(STEPS_FILE),
+        &folder.join(STEPS_FILE_ALPHA5),
         steps_text(folder).as_bytes(),
         taken(),
     )?;
@@ -1390,7 +1390,9 @@ pub fn build(folder: &Path, staging: &Path, with_git: bool) -> Result<Made> {
             None => line,
         });
     }
-    lines.push(format!("{STEPS_FILE}, the owner's steps in plain lines"));
+    lines.push(format!(
+        "{STEPS_FILE_ALPHA5}, the owner's steps in plain lines"
+    ));
     lines.push(format!("Step 2's shell line: {}", rename_line(folder)));
     lines.push(format!("Step 8's cmd.exe line: {}", pipe_line(folder)));
     lines.push(format!("Start the check: {}", start_line(folder)));
