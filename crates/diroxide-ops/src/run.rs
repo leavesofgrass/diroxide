@@ -2395,8 +2395,16 @@ impl<'a> Run<'a> {
             Ok(provider) => provider,
             Err(stop) => return stop.into(),
         };
+        // Only an undo clears litter from a folder it removes: a move
+        // never deletes for good a file its plan did not list.
+        let litter = if empty_only && self.plan.kind == JobKind::Undo {
+            self.engine.litter().to_vec()
+        } else {
+            Vec::new()
+        };
         let mut cleared = false;
         let mut busy = 0;
+        let mut clearings = 0;
         let result = self.attempt(place, |run| {
             loop {
                 let ctx = run.ctx.clone();
@@ -2417,7 +2425,23 @@ impl<'a> Run<'a> {
                         };
                         provider.set_attributes(place, &change, &ctx)?;
                     }
-                    Err(VfsError::NotEmpty) if busy < 3 => {
+                    Err(VfsError::NotEmpty) => {
+                        // Look first, wait after: a folder that holds only
+                        // the system's litter is cleared and tried again
+                        // at once, at most three times.
+                        if clearings < 3 && !litter.is_empty() {
+                            match clear_litter(&*provider, place, &litter, &ctx)? {
+                                Litter::Cleared => {
+                                    clearings += 1;
+                                    continue;
+                                }
+                                Litter::Kept => return Ok(false),
+                                Litter::Other => {}
+                            }
+                        }
+                        if busy >= 3 {
+                            return Ok(false);
+                        }
                         busy += 1;
                         crate::pace::wait(
                             run.engine.pacer(),
@@ -2425,7 +2449,6 @@ impl<'a> Run<'a> {
                             &run.control.cancel,
                         );
                     }
-                    Err(VfsError::NotEmpty) => return Ok(false),
                     other => return other.map(|()| true),
                 }
             }
@@ -2439,4 +2462,59 @@ impl<'a> Run<'a> {
             Err(stop) => stop.into(),
         }
     }
+}
+
+/// What a look for litter in a folder that said "not empty" found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Litter {
+    /// Everything in it was litter, and it is gone.
+    Cleared,
+    /// Everything in it was litter, and one could not be removed: the
+    /// folder is kept.
+    Kept,
+    /// Something else is in it, it lists nothing, or it cannot be listed.
+    Other,
+}
+
+/// Removes for good the system's litter from a folder an undo removes,
+/// when litter is all it holds: plain files whose names are in `litter`
+/// (Finder's `.DS_Store` on macOS). A cancel or a lost connection is an
+/// error, so the run's own handling of them applies; any other failure
+/// keeps the folder.
+fn clear_litter(
+    provider: &dyn Provider,
+    place: &Place,
+    litter: &[String],
+    ctx: &OpContext,
+) -> Result<Litter, VfsError> {
+    let passes = |error: VfsError| -> Result<Litter, VfsError> {
+        if error == VfsError::Cancelled || error.class().retries_on_its_own() {
+            Err(error)
+        } else {
+            Ok(Litter::Other)
+        }
+    };
+    let entries = match provider.list(place, ctx) {
+        Ok(entries) => entries,
+        Err(error) => return passes(error),
+    };
+    let only_litter = !entries.is_empty()
+        && entries
+            .iter()
+            .all(|entry| entry.kind == EntryKind::File && litter.contains(&entry.name));
+    if !only_litter {
+        return Ok(Litter::Other);
+    }
+    for entry in &entries {
+        let Ok(file) = place.join(&entry.name) else {
+            return Ok(Litter::Kept);
+        };
+        if let Err(error) = provider.remove(&file, ctx) {
+            return match passes(error) {
+                Ok(_) => Ok(Litter::Kept),
+                Err(error) => Err(error),
+            };
+        }
+    }
+    Ok(Litter::Cleared)
 }

@@ -224,6 +224,10 @@ pub struct FakeSwitches {
     /// later one reopens it (the capability `resume`); off by default, so
     /// a cut write leaves nothing, as before.
     pub resume: bool,
+    /// Files that come back after they are removed, as Finder writes its
+    /// `.DS_Store` again: after a successful removal of the place, the
+    /// same file is added again, as many times as the count says.
+    pub respawn: Vec<(Place, u32)>,
 }
 
 /// A connection that drops after a number of bytes (R25's drop mode): a
@@ -1496,9 +1500,28 @@ impl Provider for FakeProvider {
             return Err(VfsError::NotEmpty);
         }
         let key = self.node_key(place);
-        let mut state = self.state();
-        state.nodes.remove(&key);
-        state.aliases.retain(|(alias, _)| *alias != key);
+        {
+            let mut state = self.state();
+            state.nodes.remove(&key);
+            state.aliases.retain(|(alias, _)| *alias != key);
+        }
+        let comes_back = {
+            let mut switches = self.switches_mut();
+            match switches
+                .respawn
+                .iter_mut()
+                .find(|(at, left)| at == place && *left > 0)
+            {
+                Some((_, left)) => {
+                    *left -= 1;
+                    true
+                }
+                None => false,
+            }
+        };
+        if comes_back && node.entry.kind == EntryKind::File {
+            self.add_file(place, &node.data);
+        }
         Ok(())
     }
 
