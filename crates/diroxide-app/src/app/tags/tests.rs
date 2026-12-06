@@ -518,6 +518,91 @@ fn a_leftover_beside_a_file_is_said_first_and_refuses_the_write() {
 }
 
 // ---------------------------------------------------------------------
+// What the copy keeps (lane LF2, item 2a).
+
+#[test]
+fn a_hard_linked_file_is_refused_and_opens_no_form() {
+    let mut f = fixture(&[("song.mp3", song("Example Song"))]);
+    std::fs::hard_link(f.folder.join("song.mp3"), f.folder.join("other.mp3")).unwrap();
+    let said = f.run(ids::EDIT_TAGS);
+    let line = "song.mp3: other names keep the old tags.";
+    assert!(said.contains(&line.to_owned()), "{said:?}");
+    assert_eq!(cells(line), 40);
+    assert!(said.contains(&NO_FILE.to_owned()), "{said:?}");
+    assert!(f.app.dialogs.is_empty());
+    assert_eq!(f.names(), ["other.mp3", "song.mp3"]);
+}
+
+/// The form opened from a read made by hand, as the runtime answers it,
+/// with a count of names and of streams the harness sets.
+fn form_read_by_hand(f: &mut Fixture, hard_links: Option<u64>, streams: usize) {
+    let path = f.folder.join("song.mp3");
+    let read = TagsRead {
+        place: place(&path),
+        result: Ok(diroxide_meta::tags::read_tags(&path).unwrap()),
+        leftovers: Vec::new(),
+        hard_links,
+        streams,
+    };
+    let effects = f.app.tags_read(JobId::new(900), 900, vec![read], false);
+    f.settle(effects);
+    assert_eq!(f.title(), "Tags of song.mp3: 3, ID3 version 2");
+}
+
+#[test]
+fn an_unknown_count_of_names_is_said_before_the_values() {
+    let mut f = fixture(&[("song.mp3", song("Example Song"))]);
+    form_read_by_hand(&mut f, None, 0);
+    f.enter("field-0");
+    f.answer("Crow song");
+    let said = f.enter("write");
+    assert_eq!(said[0], "Write 1 tag to 1 file? No is the default. y or n");
+    let listing = f.listing();
+    assert_eq!(listing[0], "song.mp3 may have other names.");
+    assert_eq!(cells(&listing[0]), 30);
+    assert_eq!(listing.len(), 2);
+    for line in &listing {
+        fits(line);
+    }
+}
+
+#[test]
+fn streams_a_copy_does_not_keep_are_said_before_the_values() {
+    let mut f = fixture(&[("song.mp3", song("Example Song"))]);
+    form_read_by_hand(&mut f, Some(1), 1);
+    f.enter("field-0");
+    f.answer("Crow song");
+    f.enter("write");
+    let listing = f.listing();
+    assert_eq!(listing[0], "song.mp3: 1 stream is not kept.");
+    assert_eq!(cells(&listing[0]), 31);
+    assert_eq!(listing.len(), 2);
+
+    let two = streams_not_kept_line("song.mp3", 2);
+    assert_eq!(two, "song.mp3: 2 streams are not kept.");
+    assert_eq!(cells(&two), 33);
+
+    // A file with none, and a known count, gets no such line.
+    let mut f = fixture(&[("song.mp3", song("Example Song"))]);
+    form_read_by_hand(&mut f, Some(1), 0);
+    f.enter("field-0");
+    f.answer("Crow song");
+    f.enter("write");
+    assert_eq!(f.listing().len(), 1);
+}
+
+#[test]
+fn the_runtime_reads_one_name_for_a_plain_file() {
+    let mut f = fixture(&[("song.mp3", song("Example Song"))]);
+    f.run(ids::EDIT_TAGS);
+    f.enter("field-0");
+    f.answer("Crow song");
+    f.enter("write");
+    // A file made here has one name and no stream: only its value.
+    assert_eq!(f.listing().len(), 1);
+}
+
+// ---------------------------------------------------------------------
 // The library under the form: cover art kept (lane RT's gap).
 
 #[test]

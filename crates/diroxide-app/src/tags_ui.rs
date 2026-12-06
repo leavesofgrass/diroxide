@@ -97,6 +97,12 @@ pub struct TagsRead {
     /// The names an interrupted tag write left beside it, each as its
     /// line: "song.mp3.diro-old-1: left by a tag write".
     pub leftovers: Vec<String>,
+    /// How many names (hard links) the file has; `None` when the count
+    /// cannot be read, said before the write's question.
+    pub hard_links: Option<u64>,
+    /// How many streams it carries that the tag write's copy would not
+    /// keep: not the file's own data, not the system's; none off Windows.
+    pub streams: usize,
 }
 
 /// What the runtime answers a [`TagsAsk`].

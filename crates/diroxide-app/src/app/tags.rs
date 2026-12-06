@@ -93,6 +93,41 @@ pub(super) struct FormFile {
     pub(super) name: String,
     /// Its tags as read.
     pub(super) tags: Tags,
+    /// Its names (hard links); `None` when the count is not known.
+    pub(super) hard_links: Option<u64>,
+    /// The streams it carries that the write's copy would not keep.
+    pub(super) streams: usize,
+}
+
+/// A file whose count of names could not be read (30 cells for
+/// `song.mp3`): the write's copy would leave any other name with the old
+/// tags.
+pub(super) fn may_have_other_names_line(name: &str) -> String {
+    format!("{name} may have other names.")
+}
+
+/// A file's streams the write's copy does not keep: "song.mp3: 1 stream
+/// is not kept." (31 cells), "song.mp3: 2 streams are not kept." (33).
+pub(super) fn streams_not_kept_line(name: &str, streams: usize) -> String {
+    match streams {
+        1 => format!("{name}: 1 stream is not kept."),
+        n => format!("{name}: {n} streams are not kept."),
+    }
+}
+
+impl FormFile {
+    /// What the write's copy of this file would not keep, said before the
+    /// write's rows: an unknown count of names, then its streams.
+    fn not_kept_lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        if self.hard_links.is_none() {
+            lines.push(may_have_other_names_line(&self.name));
+        }
+        if self.streams > 0 {
+            lines.push(streams_not_kept_line(&self.name, self.streams));
+        }
+        lines
+    }
 }
 
 impl FormFile {
@@ -596,6 +631,8 @@ impl App {
                     place: file.place,
                     name,
                     tags,
+                    hard_links: file.hard_links,
+                    streams: file.streams,
                 }),
                 Err(line) => refused.push(line),
             }
@@ -777,14 +814,22 @@ impl App {
         effects
     }
 
-    /// The write row: every value listed, then the question, starting on
-    /// No (ruling R34). Nothing is staged before the Yes.
+    /// The write row: what a file's copy would not keep, one line a file
+    /// in the files' order; then every value; then the question, starting
+    /// on No (ruling R34). Nothing is staged before the Yes.
     fn ask_tag_write(&mut self, form: TagForm) -> Vec<Effect> {
         let rows = form.write_rows();
         if rows.is_empty() {
             return vec![self.say(Message::info("No tag changed."))];
         }
-        let listing = rows.iter().map(|row| form.write_row_words(row)).collect();
+        let mut listing: Vec<String> = form
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| rows.iter().any(|row| row.file == *at))
+            .flat_map(|(_, file)| file.not_kept_lines())
+            .collect();
+        listing.extend(rows.iter().map(|row| form.write_row_words(row)));
         let question = with_default_no(Message::question(&form.write_words()));
         self.open_organize(
             Dialog::Confirm {

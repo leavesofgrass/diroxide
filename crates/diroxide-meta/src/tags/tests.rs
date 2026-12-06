@@ -664,6 +664,101 @@ fn a_taken_staged_name_is_never_written_over() {
 }
 
 // ---------------------------------------------------------------------
+// What the copy keeps (lane LF2, item 2a).
+
+#[test]
+fn a_file_with_other_names_is_refused_before_the_form_and_at_the_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = song_mp3();
+    let path = put(dir.path(), "song.mp3", &bytes);
+    let other = dir.path().join("second.mp3");
+    fs::hard_link(&path, &other).unwrap();
+    assert_eq!(tag_link_count(&path), Some(2));
+
+    let line = refused(&path);
+    assert_eq!(line, "song.mp3: other names keep the old tags.");
+    assert_eq!(cells(&line), 40);
+    let at_write = write_tags(&path, &[change(TagField::Title, "Crow song")]).unwrap_err();
+    assert_eq!(at_write.why, TagRefusal::OtherNames);
+    assert_eq!(at_write.line(), line);
+    // No staged copy, and both names read as before.
+    assert_eq!(names_in(dir.path()), ["second.mp3", "song.mp3"]);
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    assert_eq!(fs::read(&other).unwrap(), bytes);
+    // A longer name pushes the reason past the display's line.
+    let long = TagRefused {
+        name: "a-much-longer-song-name-here.mp3".into(),
+        why: TagRefusal::OtherNames,
+    }
+    .line();
+    assert_eq!(cells(&long), 64);
+    // A file with one name is written.
+    let lone = put(dir.path(), "lone.mp3", &bytes);
+    assert_eq!(tag_link_count(&lone), Some(1));
+    assert!(write_tags(&lone, &[change(TagField::Title, "Crow song")]).is_ok());
+}
+
+#[test]
+fn the_rights_refusals_are_said_in_words() {
+    let name = |why| {
+        TagRefused {
+            name: "song.mp3".into(),
+            why,
+        }
+        .line()
+    };
+    let rights = name(TagRefusal::RightsNotKept);
+    assert_eq!(rights, "song.mp3: rights not kept; not written.");
+    assert_eq!(cells(&rights), 39);
+    let owner = name(TagRefusal::OwnerNotKept);
+    assert_eq!(owner, "song.mp3: owner not kept; not written.");
+    assert_eq!(cells(&owner), 38);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_copy_is_never_more_open_than_the_original_and_keeps_its_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = put(dir.path(), "song.mp3", &song_mp3());
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+    let original = fs::metadata(&path).unwrap();
+    // Right after it is made, before any byte is written.
+    let (staged, copy) = make_staged(&path, &original).unwrap();
+    drop(copy);
+    let made = fs::metadata(&staged).unwrap().permissions().mode() & 0o777;
+    assert_eq!(made & !0o640, 0, "made with {made:o}");
+    fs::remove_file(&staged).unwrap();
+    // The checked copy has the original's mode, owner and group.
+    let copy = write_tags(&path, &[change(TagField::Title, "Crow song")]).unwrap();
+    let kept = fs::metadata(&copy.staged).unwrap();
+    assert_eq!(kept.permissions().mode() & 0o7777, 0o640);
+    use std::os::unix::fs::MetadataExt;
+    assert_eq!(kept.uid(), original.uid());
+    assert_eq!(kept.gid(), original.gid());
+}
+
+#[cfg(windows)]
+#[test]
+fn the_copy_keeps_the_originals_creation_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = put(dir.path(), "song.mp3", &song_mp3());
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+    {
+        use std::os::windows::fs::FileTimesExt;
+        let file = OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_times(fs::FileTimes::new().set_created(old))
+            .unwrap();
+    }
+    let created = fs::metadata(&path).unwrap().created().unwrap();
+    assert_eq!(created, old);
+    let copy = write_tags(&path, &[change(TagField::Title, "Crow song")]).unwrap();
+    let kept = fs::metadata(&copy.staged).unwrap();
+    assert_eq!(kept.created().unwrap(), created);
+    assert!(!kept.permissions().readonly());
+}
+
+// ---------------------------------------------------------------------
 // The swap, through the engine over the fake provider.
 
 struct Quiet;
