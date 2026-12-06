@@ -25,6 +25,7 @@ Everything else is refused before the form opens, in words that start with the f
 - "song.mp3 has an APE tag; not written." An MP3 with an APE tag is refused because writing it could damage the audio.
 - "song.flac has ID3 in front; not written."
 - "song.mp3: no room here for a copy." The folder must have room for a second copy of the file.
+- "song.mp3: other names keep the old tags." The file is known to have two or more names, such as a hard link. A write would change only one of them, so it is refused. The reason falls after the first 40 cells when the file's name is long.
 
 Only the files on this computer can be edited: "Edit tags: files on this computer only". Only text tags are edited. Cover pictures stay as they are, and the sound itself is never changed: the check compares the audio before and after.
 
@@ -53,7 +54,7 @@ Edit tags is in the File menu and in the palette. It has no key of its own, and 
 1. Choose Edit tags. You hear "Reading tags of song.mp3", or the count of files when several are marked. Cancel in the Jobs list stops the reading.
 2. If an earlier write left something beside a file, that is said first, and that file is not offered. See [A leftover from a broken write](#a-leftover-from-a-broken-write).
 3. A file that cannot take tags says why, as above. If none can: "No file here takes tags this way."
-4. The form opens as a list. Its name says the file, how many of its fields are filled, and the kind of tag: "Tags of song.mp3: 3, ID3 version 2". For several files: "Tags of 2 files: ID3 version 2".
+4. The form opens as a list. Its name says the file, how many of its fields are filled, and the kind of tag: "Tags of song.mp3: 3 filled, ID3 version 2". For several files: "Tags of 2 files: ID3 version 2".
 5. Each row is one field, its label first: "Title: Example Song", "Album artist: empty". The fields are Title, Artist, Album, Album artist, Track, Disc, Year, Genre and Comment.
 6. Enter on a field opens a text field with the present value. Type the new value and press Enter. Escape leaves the field as it was. An empty value empties the tag. The row then says "Track: 3 of 12, changed".
 7. The last row writes. It says "Write: no tag changed yet" until you change something, and then how much: "Write 2 tags to 1 file". Enter on it lists what will be written and asks.
@@ -75,11 +76,11 @@ Only values that change are written. A field you retype with the value every fil
 
 ## The write
 
-Enter on the write row lists what will be written, one row for each changed field. For one file: "Tag title: New Title, was Example Song". For several, the file first: "a.mp3: title Same, was First". Then the question, which starts on No: "Write 2 tags to 1 file? No is the default. y or n". No or Escape says "Nothing written yet."
+Enter on the write row lists what will be written, one row for each changed field. For one file: "Title: New Title, was Example Song". For several, the file first: "a.mp3, title: Same, was First". Before these rows you may hear a note about a file. "song.mp3 may have other names." is said when diroxide could not read how many names the file has, as for a symbolic link on Windows. "song.mp3: 2 streams are not kept." is said on Windows for a file with alternate streams, and says "1 stream is not kept." for one. Then the question, which starts on No: "Write 2 tags to 1 file? No is the default. y or n". No or Escape says "Nothing written yet."
 
 After Yes:
 
-1. You hear "Writing tags to song.mp3". Every file is copied and written into off to the side, and checked. Cancel in the Jobs list stops this between files.
+1. You hear "Writing tags to song.mp3". Every file is copied and written into off to the side, and checked. Cancel in the Jobs list stops this between files, never inside one.
 2. When every file is checked, the swaps run as one job: each original renamed aside, each copy renamed into its place, each old file to the trash.
 3. The result is said in one piece: "Wrote 3 tags to 2 files." and then where the old files went.
 
@@ -91,7 +92,18 @@ With several files, the swaps happen only when every file has been written and c
 - The copies already made go to the trash: "The staged copy goes to the trash." or "2 staged copies go to the trash." Where there is no trash, each copy stays and is named: "a.mp3.diro-tags.tmp: left by a tag write".
 - If the swap job stops partway, you hear which file: "Tag write stopped at b.mp3." and the name of what is left beside that file and each file after it. Files swapped whole before it stay changed.
 
-The copies of a refused write go to the trash as a job of their own, so Undo right after the refusal may bring a copy back from the trash. Nothing is lost by that, but it can read oddly.
+The copies of a refused or cancelled write go to the trash as a job of their own. Undo does not bring them back. It says "Nothing undone: tag copies stay in trash", and the next Ctrl+Z reaches the job before it. diroxide knows these copies by their names, so this holds after a restart too. A copy you trashed by hand stays in the trash the same way. The trash browser still restores it. This is only for the copies of a write that did not happen. The Undo of a good write is described below and still puts the old file back.
+
+### What a copy keeps
+
+What the copy keeps of the original, by system:
+
+- On Unix, the copy is made with the original's mode from the start, so it is never more open. Then it takes the owner and group, then the full mode. Extended attributes are not copied.
+- On Windows, the read-only flag and the creation time are kept. The owner, a hand-set access list, alternate streams (the internet mark among them) and the hidden flag are not kept.
+- On every system, the modified time becomes the time of the write.
+- On a Mac, the creation time is not set.
+
+If the copy cannot take the original's rights, or its owner and group (the owner only on Unix), nothing is written. You hear "song.mp3: rights not kept; not written." or "song.mp3: owner not kept; not written." With several files, that file is refused and the swaps do not run, as above.
 
 ## Where the old file goes
 
