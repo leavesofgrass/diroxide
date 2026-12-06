@@ -313,6 +313,8 @@ Three services of alpha 4 let a plugin show more than a question. `ui/form` and 
 - The answer is `{"values": {"message": "Fix the parser", "signoff": false}}`, each field's value by its id: text for text, multiline, choice and path fields, true or false for a checkbox, and the text of a secret. A multiline answer is its lines joined by line feeds. Escape and the Cancel button answer `{"cancelled": true}`, which is an answer and not an error.
 - A form that cannot be read is answered with an error: a kind that is not one of the six, a choice with no choices, two fields with one id, a pattern that is not a regular expression, a choice default that is not among the choices, a checkbox default that is not true or false, or a focus on no field.
 
+- A form has limits, checked before any dialog opens: at most 50 fields; a title and each label of at most 40 cells; at most 200 choices in a field; and a default of at most 64 KiB. A form over a limit is not cut. It is refused: the person hears the words and your plugin's name last, for example "Form refused: 51 fields, at most 50. By Git.", and your plugin gets the error `LimitExceeded`. The same goes for "Form refused: a field has no id." and "Form refused: a field has no label."
+
 What the person hears. The dialog is a list of setting rows, in the shape of the Pack dialog, and its title ends with your plugin's name: "Commit (Git)".
 
 - The first row is the default button, its words first and the summary after: "Commit: 2 files staged on main".
@@ -336,6 +338,8 @@ What the person hears. The dialog is a list of setting rows, in the shape of the
 
 The answer is `{"shown": true}`, as soon as the screens open.
 
+- Each side may hold at most 8 MiB. A larger one is refused before the screens open: "Diff refused: a 9 MiB side, at most 8 MiB. By Git.", and the plugin gets `LimitExceeded`.
+
 - The screens say, in order, the verdict and the counts, the direction, what was ignored, the files' facts, the change list, one change in full, the unified view, and Swap. They are named by the two side titles. Keep a side title short, a word or two such as "HEAD", because the screens say it often.
 - The view's title is your `title` with the plugin's name last: "hello.txt (Git)". It is said last.
 - The texts are compared in the plugin's own worker under the person's compare settings, never on the input thread. A text with a NUL or many control characters is compared byte by byte, and its words are the compare screens' own for binary files.
@@ -355,6 +359,23 @@ marker = ".git"
 - Answer `{"text": "main, no upstream, 2 changed here"}`. The title line says the panel after the folder, then your words, then your plugin's name in parentheses: "repo, left panel, main, no upstream, 2 changed here (Git), in D:\work". Your words and the name are cut at 40 characters together. A name as short as Git takes six of them, so keep your words to about 33 and put the meaning first.
 - An answer with no text removes your words. An error keeps the old ones. The old title stays until the answer arrives.
 - The words are kept for the folder until it is listed again, which a reload, a change the folder's watch sees or the end of a job does. The plugin is asked at every listing, so cache by something cheap, such as the times of the repository's index. The words are dropped when the plugin crashes, times out or is turned off, and kept across an idle stop.
+
+### Telling the panels a column changed
+
+A `[[column]]` that your plugin declares shows values in the panels. When a value changes, send the notification `column/changed`:
+
+```json
+{"method": "column/changed", "params": {"column": "git_state", "places": ["D:\\work\\a.txt"]}}
+```
+
+- `column` is the column's id, as your `[[column]]` table declares it. `places` is the list of places whose values are stale; leave it out for every place.
+- diroxide forgets the values it kept for those places, only in panels that show that column and folder, and asks your plugin again. A burst of notices asks once for each panel.
+- A notice is dropped, and said in the plugin's log, when it names no column, does not read, names more than 500 places, or holds a place that does not parse. A column your plugin does not declare matches no panel and asks nothing.
+- A plugin enabled while tabs are parked reaches those tabs too.
+
+## Hooks you can ask for
+
+Besides the events [hooks](hooks.md) lists, a `[[hook]]` table may ask for `folder_changed`, which carries only the folder and is paced, and `after_task`, which carries a task's counts and no file names. Both are told, never asked.
 
 ## Previewers and converters
 
