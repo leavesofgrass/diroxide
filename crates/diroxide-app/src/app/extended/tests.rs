@@ -199,7 +199,7 @@ fn edit_value_shows_the_present_value_and_is_one_job_with_one_undo() {
     cells(done, 28);
     assert!(said.iter().any(|s| s == done), "{said:?}");
     // Everything said, in order: the lane's start line, the shared
-    // run_plan's generic start line (lane LF1's to change), the result.
+    // start line for this kind of job, the result.
     assert_eq!(
         said,
         [
