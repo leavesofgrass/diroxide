@@ -24,7 +24,7 @@ In `fuzz/`:
 - `preview_image_header`: the picture words' header readers, with small limits; a header that reads must give words, and the bytes taken from the file must stay within the limit. The limit counts bytes taken, not the position reached: [What the nightly run found](#what-the-nightly-run-found) says why.
 - `preview_container`: the previews' read path for zip-based documents, through its member checks and its nesting cut, with small caps.
 - `component_manifest`: the optional components list, `components.toml`.
-- `plugin_framing`: the plugin protocol's line reader and message parser.
+- `plugin_framing`: the plugin protocol's line reader and message parser. Every message that parses must write back to a line that parses again, with no error, to the same message. The one part not compared exactly is a float (a fraction, an exponent, or a whole number no 64-bit integer holds): it must come back finite and within a few rounding steps, since the JSON reader does not promise to read every float exactly. Whole numbers that fit 64 bits, text and everything else must come back equal.
 - `manifest_toml`: the plugin manifest reader, `plugin.toml`, for each system.
 - `script_header`: the header of a one-file script command.
 - `meta_file_bytes`: every built-in metadata reader, the Exif reader and the internet mark's readers, on any bytes as a file.
