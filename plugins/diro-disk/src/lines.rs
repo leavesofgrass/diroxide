@@ -314,8 +314,9 @@ pub mod make {
         format!("Name not allowed: {name}")
     }
 
-    /// A typed size that is not read: the line, then the example.
-    pub const SIZE_NOT_READ: &str = "Size not read: type 64 MB or 2 GB";
+    /// A typed size that is not read: the line, then the example. It
+    /// names FAT, since the size is read only for "FAT, typed size" (37).
+    pub const SIZE_NOT_READ: &str = "FAT size not read: type 64 MB or 2 GB";
 
     /// A size under the least: "Size too small: 64 KB is the least".
     pub fn size_too_small(least: u64) -> String {
@@ -438,6 +439,14 @@ pub mod make {
     pub fn read_back_differs(name: &str) -> String {
         format!("Not kept: read back differs at {name}")
     }
+
+    /// The image just made does not open in the plugin's own reader, and
+    /// is not kept (33).
+    pub const IMAGE_NOT_OPEN: &str = "Not kept: the image does not open";
+
+    /// The image's top folder cannot be read back as it went in, and the
+    /// image is not kept (32).
+    pub const TOP_DIFFERS: &str = "Not kept: the top folder differs";
 
     /// Writing failed; nothing is left under the image's name: "Not made:
     /// CAUSE".
@@ -761,8 +770,8 @@ mod tests {
             (image_name_refused("a:b"), "Name not allowed: a:b", 21),
             (
                 SIZE_NOT_READ.to_owned(),
-                "Size not read: type 64 MB or 2 GB",
-                33,
+                "FAT size not read: type 64 MB or 2 GB",
+                37,
             ),
             (
                 size_too_small(65_536),
@@ -827,6 +836,16 @@ mod tests {
             (
                 read_back_differs("a"),
                 "Not kept: read back differs at a",
+                32,
+            ),
+            (
+                IMAGE_NOT_OPEN.to_owned(),
+                "Not kept: the image does not open",
+                33,
+            ),
+            (
+                TOP_DIFFERS.to_owned(),
+                "Not kept: the top folder differs",
                 32,
             ),
             (failed("no room"), "Not made: no room", 17),

@@ -295,12 +295,14 @@ impl Ctx<'_> {
         })
     }
 
-    /// Asks a yes or no question that starts on No; true only for Yes.
+    /// Asks a yes or no question that starts on No (its Cancel button):
+    /// destructive, so the host starts on Cancel and keeps both labels.
+    /// True only for Yes.
     pub fn confirm(&self, title: &str, lines: &[String], yes: &str) -> Result<bool, DiskError> {
         let answer = self.call(
             methods::UI_ASK,
             json!({"kind": "confirm", "title": title, "message": lines,
-                "destructive": false, "yes_label": yes, "no_label": "Cancel"}),
+                "destructive": true, "yes_label": yes, "no_label": "Cancel"}),
             OWNER_WAIT,
         )?;
         Ok(answer.get("answer").and_then(Value::as_bool) == Some(true))
@@ -833,7 +835,7 @@ pub fn read_back(
         ImageKind::Iso => crate::image::fs::iso::open(Arc::clone(&backing), &limits),
         ImageKind::Fat(_) => crate::image::fs::fat::open(Arc::clone(&backing), &limits),
     };
-    let mut fs = opened.map_err(|_| words::read_back_differs("the top"))?;
+    let mut fs = opened.map_err(|_| words::IMAGE_NOT_OPEN.to_owned())?;
     let cancelled = || meter.stopped();
     let mut progress = |done: u64| meter.set(done);
     let mut watch = verify::Watch {
@@ -844,6 +846,7 @@ pub fn read_back(
     match verify::verify(fs.as_mut(), &gathered.top, case_sensitive, &mut watch) {
         Ok(()) => Ok(size),
         Err(Differs::Cancelled) => Err(words::CANCELLED.to_owned()),
+        Err(Differs::Top) => Err(words::TOP_DIFFERS.to_owned()),
         Err(Differs::At(at)) => Err(words::read_back_differs(&at)),
     }
 }
@@ -863,13 +866,13 @@ mod tests {
         let again = create_form(
             "backups",
             "photos",
-            Some("Size not read: type 64 MB or 2 GB"),
+            Some("FAT size not read: type 64 MB or 2 GB"),
         );
         assert!(
             again["summary"]
                 .as_str()
                 .unwrap()
-                .starts_with("Size not read")
+                .starts_with("FAT size not read")
         );
     }
 }

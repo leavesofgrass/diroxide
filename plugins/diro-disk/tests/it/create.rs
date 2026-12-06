@@ -107,7 +107,10 @@ fn an_iso_of_the_active_folder_is_planned_asked_written_read_back_and_placed() {
     }
     let question = &host.seen.asked[0];
     assert_eq!(question["kind"], "confirm");
-    assert_eq!(question["destructive"], false);
+    // Destructive: the host starts it on Cancel, its own labels kept.
+    assert_eq!(question["destructive"], true);
+    assert_eq!(question["yes_label"], "Make image");
+    assert_eq!(question["no_label"], "Cancel");
     assert_eq!(question["message"][0], said[0]);
     assert_eq!(question["message"][1], "From 1 folder and 4 files");
     assert_eq!(question["message"][2], "Named photos.iso, in out");
@@ -230,6 +233,28 @@ fn a_no_to_the_question_makes_nothing() {
     assert_eq!(said[0], "Make FAT image: 8.0 MB, 4 files");
     assert_eq!(said.last().copied(), Some(words::CANCELLED));
     assert!(names_in(&into).is_empty());
+    assert!(host.seen.open_stages.is_empty());
+    assert_eq!(host.seen.asked[0]["destructive"], true);
+}
+
+#[test]
+fn an_escape_at_the_question_makes_nothing() {
+    let root = scratch();
+    let from = tree(root.path());
+    let into = root.path().join("out");
+    std::fs::create_dir(&into).unwrap();
+    let mut host = FakeHost::start();
+    host.create_form("FAT, typed size", "8 MB", "small", "");
+    // No answer queued: the question gets an Escape.
+    let answer = host.command("create_image", &from, &[], &into).unwrap();
+    assert_eq!(answer["done"], 0);
+    assert_eq!(host.seen.asked.len(), 1);
+    assert_eq!(
+        host.seen.sentences().last().copied(),
+        Some(words::CANCELLED)
+    );
+    assert!(names_in(&into).is_empty());
+    assert!(host.seen.open_stages.is_empty());
 }
 
 #[test]
@@ -335,6 +360,23 @@ fn a_read_back_that_differs_names_the_entry() {
         make::read_back(&path, &changed, &chosen.kind, &meter),
         Err("Not kept: read back differs at empty.txt".to_owned())
     );
+    // The top folder holds other entries than went in: its own line,
+    // never "the top" as a name.
+    let mut fewer = gathered.clone();
+    fewer.top.pop();
+    assert_eq!(
+        make::read_back(&path, &fewer, &chosen.kind, &meter),
+        Err(words::TOP_DIFFERS.to_owned())
+    );
+    assert_eq!(words::TOP_DIFFERS.chars().count(), 32);
+    // A file of the test's own that is not an image does not open.
+    let not_image = root.path().join("not-an-image.iso");
+    std::fs::write(&not_image, b"plain text, not an image\n").unwrap();
+    assert_eq!(
+        make::read_back(&not_image, &gathered, &chosen.kind, &meter),
+        Err(words::IMAGE_NOT_OPEN.to_owned())
+    );
+    assert_eq!(words::IMAGE_NOT_OPEN.chars().count(), 33);
 }
 
 #[test]

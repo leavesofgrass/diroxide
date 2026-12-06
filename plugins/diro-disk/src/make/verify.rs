@@ -17,6 +17,9 @@ const CHUNK: usize = 1024 * 1024;
 pub enum Differs {
     /// The image differs at this entry, by its path in the image.
     At(String),
+    /// The image's top folder cannot be listed, or holds other entries
+    /// than went in; told apart from a name, never passed as one.
+    Top,
     /// The command was cancelled.
     Cancelled,
 }
@@ -79,15 +82,21 @@ fn folder(
             format!("{shown}/{name}")
         }
     };
-    let here = if shown.is_empty() { "the top" } else { shown };
+    let here = || {
+        if shown.is_empty() {
+            Differs::Top
+        } else {
+            Differs::At(shown.to_owned())
+        }
+    };
     let listed: Vec<Node> = fs
         .list(path, node)
-        .map_err(|_| Differs::At(here.to_owned()))?
+        .map_err(|_| here())?
         .into_iter()
         .filter(|n| n.name != b"." && n.name != b"..")
         .collect();
     if listed.len() != entries.len() {
-        return Err(Differs::At(here.to_owned()));
+        return Err(here());
     }
     for entry in entries {
         if (watch.cancelled)() {
