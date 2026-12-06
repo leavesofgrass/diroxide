@@ -3,23 +3,31 @@
 //! new folder in the other panel (the orthodox rule: the originals never
 //! move).
 //!
-//! The steps, each said before it happens:
+//! The steps for a folder that is not yet a repository (alpha 6, lane
+//! GH2: nothing in the owner's folder changes and nothing is sent before
+//! the one Yes):
 //!
-//! 1. The form: the name first (the folder's, checked against the
+//! 1. Reads only: the folder, gh and git ready, git's name and email set
+//!    in its settings (never guessed).
+//! 2. The form: the name first (the folder's, checked against the
 //!    plain-name rule), Private or Public with Private the default, a
 //!    description, the owner (the account itself, never by its name, or
-//!    one of its organizations), and, for a folder that is not yet a
-//!    repository, a `.gitignore` template and the first commit's message.
-//! 2. On this computer only: the folder becomes a repository with a first
-//!    commit, when it is not one.
-//! 3. The scan for files that look like secrets, over every file the
-//!    commit holds.
-//! 4. The question, which starts on No: "New repository: private, 14
-//!    files, 2 MB", what was found, the visibility's words, the owner and
-//!    the name. A no sends nothing.
-//! 5. `gh repo create` with `--source` and `--remote origin`, then git's
-//!    own push with its progress, so a push that fails says git's words
-//!    and the repository on GitHub is said to exist.
+//!    one of its organizations), a `.gitignore` template and the first
+//!    commit's message.
+//! 3. The listing of what the first commit would hold, by git with a
+//!    throwaway git folder of the plugin's own ([`crate::github::listing`]),
+//!    each file with git's id of its content; the scan for files that look
+//!    like secrets over it.
+//! 4. The question, which starts on No: "Make a repository here and on
+//!    GitHub?", what was found first, then each act, here and on GitHub. A
+//!    No or an Escape changes nothing.
+//! 5. After the Yes: the folder checked again; `git init`, the
+//!    `.gitignore`, `git add --all` and the commit; the commit checked
+//!    against the listing by name and content id; then `gh repo create`
+//!    with `--source` and `--remote origin`, and git's own push.
+//!
+//! A repository that existed before keeps its own order: its scan and its
+//! question, then the sending.
 
 use std::path::Path;
 
@@ -32,6 +40,7 @@ use crate::error::GitError;
 use crate::folder;
 use crate::git::{self, LONG_TIMEOUT, Run};
 use crate::github::gh::{self, GhRun, Missing};
+use crate::github::listing::{self, Ask, Listing, Probe, check_commit, init_probe};
 use crate::github::secrets::{self, Finding};
 use crate::github::{NotReady, lines, ready};
 use crate::host::Host;
@@ -286,15 +295,21 @@ fn has_entries(folder: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// The scan, the question and the sending, for a repository with a
-/// commit. `fresh` says it became one in this command, so a no keeps it.
-pub fn send(ctx: &Ctx<'_>, repo: &Repo, choice: &Choice, fresh: bool) -> Result<Value, GitError> {
-    let root = repo.root.clone();
-    let branch = git_run(ctx, &root, &["symbolic-ref", "--short", "-q", "HEAD"])?;
+/// The branch a repository is on; a detached head is refused.
+fn branch_of(ctx: &Ctx<'_>, root: &Path) -> Result<String, GitError> {
+    let branch = git_run(ctx, root, &["symbolic-ref", "--short", "-q", "HEAD"])?;
     let branch = branch.text().trim().to_owned();
     if branch.is_empty() {
         return Err(GitError::refused(super::branch::DETACHED, None));
     }
+    Ok(branch)
+}
+
+/// The scan, the question and the sending, for a repository that existed
+/// before the command, with a commit. Nothing changes before its Yes.
+pub fn send(ctx: &Ctx<'_>, repo: &Repo, choice: &Choice) -> Result<Value, GitError> {
+    let root = repo.root.clone();
+    let branch = branch_of(ctx, &root)?;
     let tree = git_run(ctx, &root, &["ls-tree", "-r", "-z", "--long", "HEAD"])?;
     if !tree.ok() {
         return Err(GitError::refused(lines::NO_COMMITS, None));
@@ -307,12 +322,177 @@ pub fn send(ctx: &Ctx<'_>, repo: &Repo, choice: &Choice, fresh: bool) -> Result<
     let title = lines::new_repo_question(choice.private, paths.len(), bytes);
     let question = question_lines(choice, &found, &branch);
     if ctx.host.confirm(&title, &question, true)? != Some(true) {
-        if fresh {
-            ctx.plugin.statuses.drop_repository(&root);
-            return Ok(ctx.nothing(lines::NOTHING_SENT_KEPT));
-        }
         return Err(GitError::Cancelled);
     }
+    push_out(ctx, repo, choice, &branch, paths.len())
+}
+
+/// git's name and email, from its settings only, read where the
+/// repository will be made. Either one unset or empty is refused before
+/// anything is made: git would guess one from the account's and the
+/// machine's names.
+pub fn identity(ctx: &Ctx<'_>, cwd: &Path) -> Result<(), GitError> {
+    for key in ["user.name", "user.email"] {
+        let out = git_run(ctx, cwd, &["config", "--get", key])?;
+        if !out.ok() || out.text().trim().is_empty() {
+            return Err(GitError::refused(
+                git_lines::NO_IDENTITY,
+                Some(git_lines::SET_IDENTITY),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The template's text when it will write a `.gitignore`.
+pub fn template_body(choice: &Choice) -> Option<&'static str> {
+    TEMPLATES
+        .iter()
+        .find(|(name, body)| *name == choice.template && !body.is_empty())
+        .map(|(_, body)| *body)
+}
+
+/// The new repository's question lines: what the scan found first, then
+/// the act on this computer, the `.gitignore`, the act on GitHub, and who
+/// can read it, the owner, the name and the branch.
+pub fn fresh_question(
+    choice: &Choice,
+    found: &[Finding],
+    listing: &Listing,
+    acts: &[&str],
+) -> Vec<String> {
+    let mut all = question_lines(choice, found, "main");
+    let mut out: Vec<String> = all.drain(..all.len() - 4).collect();
+    out.extend(acts.iter().map(|a| (*a).to_owned()));
+    out.push(lines::on_github(
+        choice.private,
+        listing.len(),
+        listing.bytes(),
+    ));
+    out.extend(all);
+    out
+}
+
+/// After the Yes, the commit checked against the listing the owner was
+/// shown, by name and content id, before gh is called.
+pub fn check_sent(ctx: &Ctx<'_>, root: &Path, listing: &Listing) -> Result<(), GitError> {
+    let tree = git_run(ctx, root, &["ls-tree", "-r", "-z", "--long", "HEAD"])?;
+    if !tree.ok() || check_commit(listing, &tree.stdout).is_err() {
+        return Err(GitError::refused(lines::FILES_CHANGED, None));
+    }
+    Ok(())
+}
+
+/// A failure after the Yes in a folder that may now be a repository: its
+/// own lines, then what stays there. Nothing of the owner's is removed.
+pub fn left_here(ctx: &Ctx<'_>, folder: &Path, error: GitError) -> Result<Value, GitError> {
+    ctx.plugin.statuses.drop_repository(folder);
+    if std::fs::symlink_metadata(folder.join(".git")).is_err() {
+        return Err(error);
+    }
+    let committed =
+        git_run(ctx, folder, &["rev-parse", "--verify", "-q", "HEAD"]).is_ok_and(|out| out.ok());
+    let stays = if committed {
+        lines::LOCAL_STAYS
+    } else {
+        lines::NO_COMMIT_STAYS
+    };
+    match error {
+        error @ GitError::Refused { .. } => {
+            let rpc = error.to_rpc();
+            ctx.host
+                .announce(&super::capitalized(&rpc.message), "warning");
+            if let Some(hint) = rpc.hint() {
+                ctx.host.announce(hint, "info");
+            }
+            ctx.host.announce(stays, "info");
+            Ok(json!({"done": 0, "skipped": 0, "failed": []}))
+        }
+        other => {
+            ctx.host.announce(stays, "warning");
+            Err(other)
+        }
+    }
+}
+
+/// A plain folder: the listing, the scan and the one question, then,
+/// after a Yes, the repository, the check and the sending.
+fn from_plain_folder(ctx: &Ctx<'_>, folder: &Path, choice: &Choice) -> Result<Value, GitError> {
+    let state = ctx
+        .plugin
+        .state_folder()
+        .ok_or_else(|| GitError::refused(lines::NO_STATE_FOLDER, None))?;
+    let template = template_body(choice);
+    let writes_ignore =
+        template.is_some() && std::fs::symlink_metadata(folder.join(".gitignore")).is_err();
+    let excludes = match template {
+        Some(body) if writes_ignore => listing::patterns(body),
+        _ => Vec::new(),
+    };
+    let listing = {
+        let probe = Probe::make(&state, Some(ctx.host))
+            .map_err(|e| git_refused("Could not list the files", &e.to_string()))?;
+        init_probe(ctx.host, &probe)?;
+        let mut listing = listing::list(
+            ctx.host,
+            &probe,
+            &Ask {
+                root: folder,
+                marked: None,
+                excludes: &excludes,
+            },
+        )?;
+        if let Some(body) = template.filter(|_| writes_ignore) {
+            listing::add_template(ctx.host, &probe, &mut listing, body)?;
+        }
+        listing
+    };
+    if listing.is_empty() {
+        return Err(GitError::refused(lines::NOTHING_TO_SEND, None));
+    }
+    let found = secrets::scan(folder, &listing.scan_paths());
+    let mut acts = vec![lines::HERE_NEW_REPO];
+    if writes_ignore {
+        acts.push(lines::ADDS_IGNORE_HERE);
+    }
+    let question = fresh_question(choice, &found, &listing, &acts);
+    if ctx.host.confirm(lines::MAKE_HERE_TITLE, &question, true)? != Some(true) {
+        return Ok(ctx.nothing(lines::NOTHING_MADE));
+    }
+    // The owner may have waited at the question: the folder is checked
+    // again, exactly as before the form, before any act.
+    if ctx.plugin.find_repo(folder).is_some()
+        || std::fs::symlink_metadata(folder.join(".git")).is_ok()
+        || !has_entries(folder)
+    {
+        return Ok(ctx.nothing(lines::FOLDER_CHANGED));
+    }
+    let repo = match make_repository(ctx, folder, choice) {
+        Ok(repo) => repo,
+        Err(error) => return left_here(ctx, folder, error),
+    };
+    if let Err(error) = check_sent(ctx, folder, &listing) {
+        return left_here(ctx, folder, error);
+    }
+    let branch = match branch_of(ctx, folder) {
+        Ok(branch) => branch,
+        Err(error) => return left_here(ctx, folder, error),
+    };
+    match push_out(ctx, &repo, choice, &branch, listing.len()) {
+        Ok(value) => Ok(value),
+        Err(error) => left_here(ctx, folder, error),
+    }
+}
+
+/// The sending, after the Yes: `gh repo create`, the remote, git's push.
+pub fn push_out(
+    ctx: &Ctx<'_>,
+    repo: &Repo,
+    choice: &Choice,
+    branch: &str,
+    files: usize,
+) -> Result<Value, GitError> {
+    let root = repo.root.clone();
     ctx.progress.begin("Making the repository");
     let out = gh_run(
         ctx.host,
@@ -342,13 +522,7 @@ pub fn send(ctx: &Ctx<'_>, repo: &Repo, choice: &Choice, fresh: bool) -> Result<
         Some(ctx.host.cancel),
         &Run::new(
             &root,
-            &[
-                "push",
-                "--progress",
-                "--set-upstream",
-                "origin",
-                branch.as_str(),
-            ],
+            &["push", "--progress", "--set-upstream", "origin", branch],
         )
         .with_timeout(LONG_TIMEOUT)
         .with_progress(progress_sink(&ctx.progress, "Pushing")),
@@ -369,7 +543,7 @@ pub fn send(ctx: &Ctx<'_>, repo: &Repo, choice: &Choice, fresh: bool) -> Result<
             None,
         ));
     }
-    let result = ctx.done(Some(repo), &lines::repo_pushed(paths.len()), paths.len());
+    let result = ctx.done(Some(repo), &lines::repo_pushed(files), files);
     if let Some(address) = &address {
         ctx.host.announce(&lines::address(address), "info");
     }
@@ -418,16 +592,18 @@ pub fn from_folder(ctx: &Ctx<'_>) -> Result<Value, GitError> {
     } else {
         lines::REPO_SUMMARY
     };
+    if fresh {
+        identity(ctx, &folder)?;
+    }
     let orgs = organizations(ctx.host);
     let Some(values) = ctx.host.form(repo_form(&name, &orgs, fresh, summary))? else {
         return Err(GitError::Cancelled);
     };
     let choice = read_choice(&values, &name)?;
-    let repo = match existing {
-        Some(repo) => repo,
-        None => make_repository(ctx, &folder, &choice)?,
-    };
-    send(ctx, &repo, &choice, fresh)
+    match existing {
+        Some(repo) => send(ctx, &repo, &choice),
+        None => from_plain_folder(ctx, &folder, &choice),
+    }
 }
 
 #[cfg(test)]

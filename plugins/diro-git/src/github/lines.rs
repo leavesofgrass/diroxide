@@ -247,8 +247,80 @@ pub fn branch_line(branch: &str) -> String {
     format!("Sends the branch {branch}")
 }
 
-/// The question's line when the folder becomes a repository first.
-pub const MADE_HERE: &str = "This folder is a new repository now";
+/// The question for a folder that is not yet a repository (37): both
+/// acts, here and on GitHub. It starts on No.
+pub const MAKE_HERE_TITLE: &str = "Make a repository here and on GitHub?";
+
+/// The question's line for the act on this computer (37).
+pub const HERE_NEW_REPO: &str = "Here: a new repository and one commit";
+
+/// The question's line when a template writes a `.gitignore` here (27).
+pub const ADDS_IGNORE_HERE: &str = "Adds a .gitignore file here";
+
+/// The question for marked entries (33). It starts on No.
+pub const COPY_TITLE: &str = "Copy, make a repository and send?";
+
+/// "Copies 2 entries into bundle" (28): the count and the new folder.
+pub fn copies_into(entries: usize, folder: &str) -> String {
+    format!(
+        "Copies {} into {folder}",
+        count(entries as u64, "entry", "entries")
+    )
+}
+
+/// The question's line for the act in the new folder (38).
+pub const THERE_NEW_REPO: &str = "There: a new repository and one commit";
+
+/// The question's line when a template writes a `.gitignore` there (28).
+pub const ADDS_IGNORE_THERE: &str = "Adds a .gitignore file there";
+
+/// "On GitHub: private, 14 files, 2 MB" (34): the act on GitHub.
+pub fn on_github(private: bool, files: usize, bytes: u64) -> String {
+    let kind = if private { "private" } else { "public" };
+    format!(
+        "On GitHub: {kind}, {}, {}",
+        count(files as u64, "file", "files"),
+        whole_size(bytes)
+    )
+}
+
+/// A No or an Escape before anything was made (38).
+pub const NOTHING_MADE: &str = "Nothing was made and nothing was sent.";
+
+/// A No or an Escape for marked entries (33).
+pub const NOTHING_COPIED: &str = "Nothing was copied, made or sent.";
+
+/// After the Yes, the folder is not what it was when asked (37).
+pub const FOLDER_CHANGED: &str = "Stopped: folder changed; nothing sent";
+
+/// After the Yes, the commit holds what the owner was not shown (40).
+pub const FILES_CHANGED: &str = "Stopped: files changed; nothing was sent";
+
+/// What stays after a failure past the Yes, with its commit (32).
+pub const LOCAL_STAYS: &str = "The local repository stays here.";
+
+/// What stays when the first commit was not made (39).
+pub const NO_COMMIT_STAYS: &str = "A repository with no commit stays here.";
+
+/// What stays when the copy stopped after the Yes (36).
+pub const PARTLY_COPIED: &str = "The new folder stays, partly copied.";
+
+/// No state folder from the host, so nothing can be listed (35).
+pub const NO_STATE_FOLDER: &str = "No state folder: nothing was listed";
+
+/// The list of files passed git's output cap (36).
+pub const LIST_CUT: &str = "Too many files to list: nothing sent";
+
+/// A marked entry is, or holds, a link or a repository of its own (39).
+pub const LINK_OR_REPO: &str = "Refused: a link or repository is marked";
+
+/// A marked entry that is not directly in the active folder (32).
+pub const MARK_HERE_ONLY: &str = "Mark entries of this folder only";
+
+/// The plugin's own scratch folder could not be removed: its name.
+pub fn scratch_not_removed(name: &str) -> String {
+    format!("Scratch not removed: {name}")
+}
 
 /// A folder inside another repository (39).
 pub const INSIDE_REPOSITORY: &str = "Inside a repository: use its top folder";
@@ -283,9 +355,6 @@ pub fn repo_pushed(files: usize) -> String {
     )
 }
 
-/// The owner said no after the folder became a repository (40).
-pub const NOTHING_SENT_KEPT: &str = "Nothing sent; the local repository stays";
-
 /// The owner said no before anything changed (17).
 pub const NOTHING_SENT: &str = "Nothing was sent.";
 
@@ -301,14 +370,13 @@ pub const COPY_STOPPED: &str = "Copy stopped: nothing was sent";
 /// The form's summary for marked entries.
 pub fn copy_summary(entries: usize) -> String {
     format!(
-        "Copies {} into a new folder in the other panel, makes it a repository with a first commit, then asks before anything is sent.",
+        "Asks before anything is copied, made or sent. A Yes copies {} into a new folder in the other panel, makes it a repository with a first commit, then sends it.",
         count(entries as u64, "entry", "entries")
     )
 }
 
 /// The form's summary for a folder that is not a repository.
-pub const NEW_FOLDER_SUMMARY: &str =
-    "Makes this folder a repository with a first commit, then asks before anything is sent.";
+pub const NEW_FOLDER_SUMMARY: &str = "Asks before anything is made or sent. A Yes makes this folder a repository with a first commit, then sends it.";
 
 /// The form's summary for a repository.
 pub const REPO_SUMMARY: &str = "Asks before anything is sent; the current branch is pushed.";
@@ -387,12 +455,27 @@ mod tests {
             PRIVATE,
             PUBLIC,
             YOUR_ACCOUNT,
-            MADE_HERE,
+            MAKE_HERE_TITLE,
+            HERE_NEW_REPO,
+            ADDS_IGNORE_HERE,
+            COPY_TITLE,
+            THERE_NEW_REPO,
+            ADDS_IGNORE_THERE,
+            NOTHING_MADE,
+            NOTHING_COPIED,
+            FOLDER_CHANGED,
+            FILES_CHANGED,
+            LOCAL_STAYS,
+            NO_COMMIT_STAYS,
+            PARTLY_COPIED,
+            NO_STATE_FOLDER,
+            LIST_CUT,
+            LINK_OR_REPO,
+            MARK_HERE_ONLY,
             INSIDE_REPOSITORY,
             REMOTE_SET,
             NO_COMMITS,
             NOTHING_TO_SEND,
-            NOTHING_SENT_KEPT,
             NOTHING_SENT,
             MARK_ENTRIES,
             OTHER_NOT_LOCAL,
@@ -416,7 +499,23 @@ mod tests {
             (PUBLIC_GIST, 32),
             (DELETE_GIST, 29),
             (READ_ONLY, 29),
-            (NOTHING_SENT_KEPT, 40),
+            (MAKE_HERE_TITLE, 37),
+            (HERE_NEW_REPO, 37),
+            (ADDS_IGNORE_HERE, 27),
+            (COPY_TITLE, 33),
+            (THERE_NEW_REPO, 38),
+            (ADDS_IGNORE_THERE, 28),
+            (NOTHING_MADE, 38),
+            (NOTHING_COPIED, 33),
+            (FOLDER_CHANGED, 37),
+            (FILES_CHANGED, 40),
+            (LOCAL_STAYS, 32),
+            (NO_COMMIT_STAYS, 39),
+            (PARTLY_COPIED, 36),
+            (NO_STATE_FOLDER, 35),
+            (LIST_CUT, 36),
+            (LINK_OR_REPO, 39),
+            (MARK_HERE_ONLY, 32),
             (INSIDE_REPOSITORY, 39),
             (REMOTE_SET, 28),
             (GH_NOT_FOUND, 20),
@@ -479,6 +578,27 @@ mod tests {
                 37,
             ),
             (repo_pushed(14), "New repository pushed: 14 files", 31),
+            (
+                on_github(true, 14, 2_000_000),
+                "On GitHub: private, 14 files, 2 MB",
+                34,
+            ),
+            (
+                on_github(false, 14, 2_000_000),
+                "On GitHub: public, 14 files, 2 MB",
+                33,
+            ),
+            (
+                on_github(true, 3, 12),
+                "On GitHub: private, 3 files, 12 bytes",
+                37,
+            ),
+            (copies_into(2, "bundle"), "Copies 2 entries into bundle", 28),
+            (
+                scratch_not_removed("github-list-1"),
+                "Scratch not removed: github-list-1",
+                34,
+            ),
             (owner_line(YOUR_ACCOUNT), "Owner: Your account", 19),
             (branch_line("main"), "Sends the branch main", 21),
             (repo_about(true, "tools"), "Private: tools", 14),
@@ -506,7 +626,14 @@ mod tests {
             &secret_row("config/.env", "an environment file"),
             "config/.env"
         ));
-        assert!(within_cells(&copy_summary(3), "Copies 3 entries"));
+        assert!(within_cells(
+            &copy_summary(3),
+            "Asks before anything is copied"
+        ));
+        assert!(within_cells(
+            NEW_FOLDER_SUMMARY,
+            "Asks before anything is made or sent"
+        ));
     }
 
     #[test]

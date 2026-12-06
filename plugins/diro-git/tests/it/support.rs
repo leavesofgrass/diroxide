@@ -4,9 +4,11 @@
 //! and answers its `tools/run` by running that git.
 //!
 //! Every git the tests run, directly or for the plugin, gets
-//! `GIT_CONFIG_GLOBAL` (an empty file of the test's own),
+//! `GIT_CONFIG_GLOBAL` (a file of the test's own, holding only the
+//! placeholder identity, or nothing for [`Git::without_identity`]),
 //! `GIT_CONFIG_NOSYSTEM`, a `HOME` of the test's own, "Ada Example" with an
-//! `example.invalid` address, `GIT_TERMINAL_PROMPT=0` and
+//! `example.invalid` address (none without identity),
+//! `GIT_TERMINAL_PROMPT=0` and
 //! `GIT_CEILING_DIRECTORIES` at the test's folder, every inherited `GIT_*`
 //! variable removed, so the owner's identity, configuration and credential
 //! helpers never enter a test. Remotes are `file://` folders of the test's
@@ -52,16 +54,38 @@ pub struct Git {
     /// The test's folder; repositories live inside it.
     pub root: tempfile::TempDir,
     home: PathBuf,
+    /// Whether the placeholder identity is set, in the test's own git
+    /// settings and in the author and committer variables.
+    identity: bool,
 }
 
+/// The test's own git settings: the placeholder identity, a made-up name
+/// and an address that names nobody.
+const IDENTITY: &str = "[user]\n\tname = Ada Example\n\temail = ada@example.invalid\n";
+
 impl Git {
-    /// A new folder with an empty global configuration and a home.
+    /// A new folder with the placeholder identity in its own global
+    /// configuration, and a home.
     pub fn new() -> Self {
+        Self::make(true)
+    }
+
+    /// The same with no identity anywhere: an empty global configuration
+    /// and no author or committer variables.
+    pub fn without_identity() -> Self {
+        Self::make(false)
+    }
+
+    fn make(identity: bool) -> Self {
         let root = scratch();
         let home = root.path().join("home");
         std::fs::create_dir_all(&home).unwrap();
-        std::fs::write(home.join("gitconfig"), "").unwrap();
-        Self { root, home }
+        std::fs::write(home.join("gitconfig"), if identity { IDENTITY } else { "" }).unwrap();
+        Self {
+            root,
+            home,
+            identity,
+        }
     }
 
     /// The test's folder.
@@ -83,11 +107,15 @@ impl Git {
             .env("GIT_CONFIG_GLOBAL", self.home.join("gitconfig"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("HOME", &self.home)
-            .env("XDG_CONFIG_HOME", &self.home)
-            .env("GIT_AUTHOR_NAME", "Ada Example")
-            .env("GIT_AUTHOR_EMAIL", "ada@example.invalid")
-            .env("GIT_COMMITTER_NAME", "Ada Example")
-            .env("GIT_COMMITTER_EMAIL", "ada@example.invalid")
+            .env("XDG_CONFIG_HOME", &self.home);
+        if self.identity {
+            command
+                .env("GIT_AUTHOR_NAME", "Ada Example")
+                .env("GIT_AUTHOR_EMAIL", "ada@example.invalid")
+                .env("GIT_COMMITTER_NAME", "Ada Example")
+                .env("GIT_COMMITTER_EMAIL", "ada@example.invalid");
+        }
+        command
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_CEILING_DIRECTORIES", self.root.path())
             .env("LC_ALL", "C")
@@ -286,12 +314,45 @@ pub struct Seen {
     pub panel_sets: Vec<Value>,
     /// Each `tools/run` of gh: its parameters, whole.
     pub gh_calls: Vec<Value>,
+    /// One ordered record of what it saw that acts or asks: tool runs
+    /// with their folders, writes, folders made, copies and questions.
+    pub events: Vec<Event>,
+}
+
+/// One entry of the ordered record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Event {
+    /// "git", "gh", "ask", "write", "mkdir" or "copy".
+    pub kind: &'static str,
+    /// A tool's arguments; empty for the others.
+    pub args: Vec<String>,
+    /// The tool's folder, the written place, the folder made or the
+    /// copy's target; empty for a question.
+    pub place: String,
+}
+
+impl Event {
+    /// Whether this is a run of git with this word among its arguments.
+    pub fn git(&self, word: &str) -> bool {
+        self.kind == "git" && self.args.iter().any(|a| a == word)
+    }
 }
 
 impl Seen {
     /// Whether any git run had this word among its arguments.
     pub fn ran(&self, word: &str) -> bool {
         self.tools.iter().any(|args| args.iter().any(|a| a == word))
+    }
+
+    /// The ordered record's events before the first question, and from it
+    /// on.
+    pub fn around_question(&self) -> (Vec<Event>, Vec<Event>) {
+        let at = self
+            .events
+            .iter()
+            .position(|e| e.kind == "ask")
+            .unwrap_or(self.events.len());
+        (self.events[..at].to_vec(), self.events[at..].to_vec())
     }
 
     /// The last sentence said.
@@ -369,6 +430,9 @@ pub struct FakeHost {
     /// The other panel's folder for a command; the active one's when
     /// `None`.
     pub other: Option<PathBuf>,
+    /// Runs while a question is open, before it is answered: a test that
+    /// changes a folder while the owner waits.
+    pub while_asked: Option<Box<dyn FnMut() + Send>>,
     /// What it saw.
     pub seen: Seen,
 }
@@ -380,6 +444,13 @@ impl FakeHost {
     /// Starts the plugin and initializes it, its state folder inside the
     /// test's folder and its repository walk stopping there.
     pub fn start(git: Arc<Git>) -> Self {
+        let state = git.path().join("state");
+        Self::start_with_state(git, &state.display().to_string())
+    }
+
+    /// The same with this state folder; an empty one is a host that gives
+    /// none.
+    pub fn start_with_state(git: Arc<Git>, state: &str) -> Self {
         let plugin = Plugin::with_ceilings(vec![git.path().to_path_buf()]);
         let (to_plugin, rx) = mpsc::channel::<Vec<u8>>();
         let (tx, from_plugin) = mpsc::channel::<String>();
@@ -411,13 +482,13 @@ impl FakeHost {
             fake: None,
             gh: None,
             other: None,
+            while_asked: None,
             seen: Seen::default(),
         };
-        let state = host.git.path().join("state");
         let answer = host
             .request(
                 "initialize",
-                json!({"protocol": 1, "plugin_id": "git", "dirs": {"state": state.display().to_string()}}),
+                json!({"protocol": 1, "plugin_id": "git", "dirs": {"state": state}}),
             )
             .unwrap();
         assert_eq!(answer["plugin"]["name"], "Git");
@@ -490,6 +561,11 @@ impl FakeHost {
                 self.seen.tools.push(args.clone());
                 let program = params["tool"].as_str().unwrap_or("").to_owned();
                 self.seen.programs.push(program.clone());
+                self.seen.events.push(Event {
+                    kind: if program == "gh" { "gh" } else { "git" },
+                    args: args.clone(),
+                    place: params["cwd"].as_str().unwrap_or("").to_owned(),
+                });
                 if program == "gh" {
                     // Never the real gh: the test's recorded answers, or
                     // a gh the host does not find.
@@ -537,6 +613,14 @@ impl FakeHost {
             "ui/ask" | "ui/form" => {
                 if method == "ui/ask" {
                     self.seen.asked.push(params);
+                    self.seen.events.push(Event {
+                        kind: "ask",
+                        args: Vec::new(),
+                        place: String::new(),
+                    });
+                    if let Some(change) = self.while_asked.as_mut() {
+                        change();
+                    }
                 } else {
                     self.seen.forms.push(params);
                 }
@@ -565,12 +649,22 @@ impl FakeHost {
                 if self.write_answer {
                     std::fs::write(&place, &bytes).unwrap();
                 }
+                self.seen.events.push(Event {
+                    kind: "write",
+                    args: Vec::new(),
+                    place: place.clone(),
+                });
                 self.seen.writes.push((place, bytes));
                 self.answer(&id, json!({"written": self.write_answer}));
             }
             "fs/mkdir" => {
                 let place = params["place"].as_str().unwrap().to_owned();
                 std::fs::create_dir(&place).unwrap();
+                self.seen.events.push(Event {
+                    kind: "mkdir",
+                    args: Vec::new(),
+                    place: place.clone(),
+                });
                 self.seen.mkdirs.push(place);
                 self.answer(
                     &id,
@@ -584,6 +678,11 @@ impl FakeHost {
                     let from = PathBuf::from(item.as_str().unwrap());
                     copy_tree(&from, &to.join(from.file_name().unwrap()));
                 }
+                self.seen.events.push(Event {
+                    kind: "copy",
+                    args: Vec::new(),
+                    place: to.display().to_string(),
+                });
                 self.seen.copies.push(params);
                 self.answer(
                     &id,
