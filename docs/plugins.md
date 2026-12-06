@@ -72,7 +72,7 @@ What the rows mean:
 - "It overrides PowerShell's script policy." appears for a PowerShell script. diroxide starts PowerShell for that one run with the policy set aside, and changes nothing about your system's policy.
 - "While it runs it can do what you can." is always the last row before the question, and it is true. [Security](security.md) says what that means.
 
-A script's question is shorter, because a script has no manifest to read. It names the script, the interpreter and that last row.
+A script's question is shorter, because a script has no manifest to read. It names the script, the interpreter and that last row. Each time a script runs, diroxide also checks who besides you can change its file and its folder, and refuses if anyone can; a script whose header has errors never runs. On a second Windows drive, where every signed-in account can change files, the script is allowed and the question says so in a line of its own, "Others can change it: signed-in accounts". [Script commands](script-commands.md) has the words.
 
 ### When a plugin changes
 
@@ -284,13 +284,13 @@ Count lines, no key, Ctrl+Alt+L not bound: it already runs Copy, by Line counter
 Count lines, no key, not proposed, by Line counter
 ```
 
-Enter on such a row says how to change its key:
+Enter on such a row opens a short list, named for the command and its keys, for example "Count lines, Ctrl+Alt+K". Its rows:
 
-```text
-Count lines: change its key in keymap.toml under "line-counter.count_lines". By Line counter.
-```
+- "Change key", with "press the new key". The key you press goes through the same checks as any key, and is written to your `keymap.toml`.
+- "Remove a key", when the command has a key. It writes your line with the keys that remain, or `none` when there are none left, so the plugin's proposal does not come back on its own.
+- "Reset this key", with "back to the plugin's", when your own lines change this command. It removes those lines, and the key the plugin proposed returns.
 
-The Keys list cannot change a plugin's key itself yet. [Customizing keys](customizing-keys.md) describes the list.
+Escape goes back to the Keys list. A plugin's update keeps your line. One check is missing: the Keys list looks at the keys you and the presets have set, and not at the keys other plugins propose, so a clash with another plugin's proposed key is not found there. [Customizing keys](customizing-keys.md) describes the list.
 
 ### Settings
 
