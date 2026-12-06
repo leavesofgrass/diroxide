@@ -26,11 +26,13 @@ This section is for alpha 6, which has not been released. It lists what can be r
 
 - The extended attribute editor lists a file's attributes, or on Windows its streams, and adds, edits and removes them. Add never replaces. Only plain text is edited, and a system item is read only. Each change is one job with one Undo. [The details view](details.md) has the new part.
 - Edit tags writes the tags of MP3, FLAC, Ogg Vorbis and M4A files. The tags go into a checked copy, the copy is swapped in, and the old file goes to the trash last. Several files are all or nothing. The question starts on No. [Editing music tags](tags.md) is the new guide.
+- A tag write is refused, in words that start with the file's name, when the file has other names, or when the copy cannot take the original's rights or owner. The form's title says how many fields are filled, and the rows of a write start with the field, as "Title: New Title, was Example Song". The undo of a refused write's cleanup leaves the copies in the trash and says so.
 - Edit labels as text opens the labels of several files in your text editor, one line a file. diroxide lists what would change before it asks, and one Undo puts every file's labels back.
 
 ### Rename
 
 - Two new rules: "Plain letters for accented ones" and a Unicode form, composed or decomposed. A template can use a file's details, such as the date a picture was taken. Save as task and Save as script are rows at the end of the rules list. [Batch rename](rename.md) says how.
+- A row that changes only the Unicode form says "sounds the same" after the old name.
 - `diro rename` gains `--format`, `--accept-care`, `--skip-problems`, `--sort`, `--undo` and `--script`. Without `--accept-care` a batch with a care row is refused: the line says so.
 
 ### Duplicates
@@ -57,7 +59,7 @@ This section is for alpha 6, which has not been released. It lists what can be r
 
 ### Smaller changes
 
-- A lone locked tab says "locked". Free space that answers late is shown late. A terminal editor started from a terminal gets the terminal. The session remembers a minisign key after a good check. The duplicates job says "Deduplicating" while it works.
+- A lone locked tab says "locked". Free space that answers late is shown late. A terminal editor started from a terminal gets the terminal. The session remembers a minisign key after a good check, and never prints it in a debug line. A hex line of an attribute holds 8 bytes. A task's save tries again for a quarter second when another program holds the file. On a Mac, undoing a copy removes a made folder that holds only Finder's hidden file. The duplicates job says "Deduplicating" while it works.
 - Keep folders, when you copy or move out of a flat view, now works for a Copy too, to any depth.
 - An undo line counts the items that went to the trash, not the steps the job took.
 - `cargo xtask demo-tools` builds the demo set for alpha 6, with its own steps file.
