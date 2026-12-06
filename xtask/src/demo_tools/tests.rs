@@ -37,26 +37,28 @@ fn every_fixture_is_made_with_plain_names_and_the_same_bytes_twice() {
     for (line, name) in made.lines.iter().zip(FIXTURES) {
         assert!(line.starts_with(&format!("{name}, ")), "{line}");
     }
-    assert!(made.lines[FIXTURES.len()].starts_with(STEPS_FILE_ALPHA5));
-    assert_eq!(
-        made.lines[FIXTURES.len() + 1],
-        format!("Step 2's shell line: {}", rename_line(&first))
-    );
-    assert_eq!(
-        made.lines[FIXTURES.len() + 2],
-        format!("Step 8's cmd.exe line: {}", pipe_line(&first))
-    );
-    assert_eq!(
-        made.lines.last().unwrap(),
-        &format!("Start the check: {}", start_line(&first))
-    );
-    assert_eq!(made.lines.len(), FIXTURES.len() + 4);
+    let tail = &made.lines[FIXTURES.len()..];
+    let want = [
+        format!("{STEPS_FILE}, the alpha 6 check's steps"),
+        format!("{STEPS_FILE_ALPHA5}, the alpha 5 check's steps, kept"),
+        format!("Alpha 5, step 2's shell line: {}", rename_line(&first)),
+        format!("Alpha 5, step 8's cmd.exe line: {}", pipe_line(&first)),
+        format!("Alpha 5, start: {}", start_line(&first)),
+        format!("Step 0, in a terminal: {}", alpha6::tui_line(&first)),
+        format!("Step 1, the window: {}", alpha6::gui_line(&first)),
+        format!("Step 6, first line: {}", alpha6::SHELL_LINES[0]),
+        format!("Step 6, second line: {}", alpha6::SHELL_LINES[1]),
+        format!("Step 6, third line: {}", alpha6::SHELL_LINES[2]),
+    ];
+    assert_eq!(tail, want);
     let (_two, second, _) = make_set();
     let files = every_file(&first);
     assert_eq!(files, every_file(&second));
-    // Alpha 4's 28, and alpha 5's 101 (100 where no hard link is made).
+    // Alpha 4's 28, alpha 5's 101 (100 where no hard link is made), and
+    // alpha 6's 12: tree 4, xattr 1, dated 5, tidy-names.toml and the
+    // second steps file.
     let linked = first.join("dups/linked/two.txt").is_file();
-    assert_eq!(files.len(), if linked { 129 } else { 128 }, "{files:?}");
+    assert_eq!(files.len(), if linked { 141 } else { 140 }, "{files:?}");
     for file in &files {
         for part in file.components() {
             let name = part.as_os_str().to_str().unwrap();
@@ -65,6 +67,8 @@ fn every_fixture_is_made_with_plain_names_and_the_same_bytes_twice() {
         // The task file, the steps, the saved files and the pipe's list
         // name their own folder; everything else is the same.
         if file.ends_with("scans.toml")
+            || file.ends_with(alpha6::TIDY_FILE)
+            || file.ends_with(STEPS_FILE)
             || file.ends_with(STEPS_FILE_ALPHA5)
             || file.starts_with("state")
             || file.ends_with("paths.nul")
@@ -97,6 +101,17 @@ fn every_fixture_is_made_with_plain_names_and_the_same_bytes_twice() {
         "disk/example.iso",
         "disk/two-parts.img",
         "hot/scans.toml",
+        "hot/tidy-names.toml",
+        "tree/work/readme.txt",
+        "tree/work/2026/q3/notes.txt",
+        "tree/work/2026/q3/drafts/a.txt",
+        "tree/work/archive/old.txt",
+        "xattr/f1.txt",
+        "dated/picture-1.jpg",
+        "dated/picture-4.jpg",
+        "dated/no-date.png",
+        STEPS_FILE,
+        STEPS_FILE_ALPHA5,
     ] {
         assert!(first.join(name).is_file(), "{name}");
     }
@@ -474,6 +489,187 @@ fn every_step_has_built_words_and_every_quoted_line_fits_40_cells() {
         }
     }
     assert!(quoted >= 50, "{quoted}");
+}
+
+/// Alpha 6's steps name steps 0 to 11, the setup line and the three shell
+/// lines, and every quoted line to hear fits a 40-cell line.
+#[test]
+fn the_alpha6_steps_are_whole_and_every_quoted_line_fits_40_cells() {
+    let folder = Path::new(r"D:\dirocheck6");
+    let text = alpha6::steps_text(folder);
+    for step in 0..=11 {
+        assert!(text.contains(&format!("\nStep {step}, ")), "step {step}");
+    }
+    assert!(!text.contains("Step 12, "));
+    assert!(text.contains(alpha6::TIDY_FILE));
+    assert!(text.contains(&alpha6::tasks_folder()));
+    assert!(text.contains(&alpha6::tui_line(folder)));
+    assert!(text.contains(&alpha6::gui_line(folder)));
+    for line in alpha6::SHELL_LINES {
+        assert!(text.contains(line), "{line}");
+    }
+    let mut quoted = 0;
+    for line in text.lines() {
+        assert_eq!(line.matches('"').count() % 2, 0, "{line}");
+        for (at, part) in line.split('"').enumerate() {
+            if at % 2 == 1 {
+                quoted += 1;
+                assert!(part.chars().count() <= 40, "{part}");
+            }
+        }
+    }
+    assert!(quoted >= 60, "{quoted}");
+    // The levels follow the folder: D:\dirocheck6\tree\work is level 4.
+    assert!(text.contains("\"work, level 4, expanded, 2 folders\""));
+    assert!(text.contains("\"drafts, level 7, no folders inside\""));
+}
+
+/// No placeholder in braces is left in either steps file: a brace followed
+/// by a capital letter. The details field `{meta:...}` is meant.
+#[test]
+fn no_placeholder_is_left_in_either_steps_file() {
+    let folder = Path::new(r"D:\dirocheck6");
+    for text in [alpha6::steps_text(folder), steps_text(folder)] {
+        let bytes = text.as_bytes();
+        for (at, byte) in bytes.iter().enumerate() {
+            if *byte == b'{' {
+                let next = bytes.get(at + 1).copied().unwrap_or(b' ');
+                assert!(!next.is_ascii_uppercase(), "{}", &text[at..]);
+            }
+        }
+    }
+    assert!(alpha6::steps_text(folder).contains("{meta:image.taken_second}"));
+}
+
+/// The extended item is written and reads back as its twelve bytes, or
+/// the line says it was left out and step 7 is skipped.
+#[test]
+fn the_extended_item_is_written_or_its_line_says_step_7_is_skipped() {
+    let dir = temp();
+    let folder = dir.path().join("xattr");
+    let note = alpha6::xattr(&folder).unwrap();
+    let file = folder.join("f1.txt");
+    assert_eq!(fs::read(&file).unwrap(), alpha6::F1_TEXT);
+    let time = fs::metadata(&file).unwrap().modified().unwrap();
+    assert_eq!(time, utc(11, 2, 10, 0));
+    let made = alpha6::Made6 { note: note.clone() };
+    match note {
+        alpha6::Note::Written => {
+            assert_eq!(alpha6::read_note(&file).unwrap(), alpha6::NOTE_VALUE);
+            assert_eq!(alpha6::line("xattr", &made), None);
+            let said = alpha6::note("xattr", &made).unwrap();
+            assert!(said.contains(alpha6::note_name()), "{said}");
+            assert!(said.contains("12 bytes"), "{said}");
+        }
+        alpha6::Note::LeftOut(why) => {
+            eprintln!("left out here: {why}");
+            let line = alpha6::line("xattr", &made).unwrap();
+            assert!(line.starts_with("xattr, "), "{line}");
+            assert!(line.contains("not written"), "{line}");
+            assert!(line.ends_with("step 7 is skipped"), "{line}");
+            assert_eq!(alpha6::note("xattr", &made), None);
+        }
+    }
+    // The left-out line, made by hand, reads the same on any drive.
+    let left = alpha6::Made6 {
+        note: alpha6::Note::LeftOut("this drive holds none".to_owned()),
+    };
+    assert_eq!(
+        alpha6::line("xattr", &left).unwrap(),
+        "xattr, not written: this drive holds none; step 7 is skipped"
+    );
+}
+
+/// The rename task reads as a saved task: Tidy names, a rename with one
+/// rule, its top keys all known to the config crate's task keys.
+#[test]
+fn the_tidy_names_task_reads_as_a_saved_task() {
+    use diroxide_ops::tasks::{CheckedTask, Surroundings, TaskAction};
+    let dir = temp();
+    let here = dir.path().join("rename");
+    fs::create_dir_all(&here).unwrap();
+    let text = alpha6::tidy_names_task(&here);
+    let around =
+        Surroundings::of_this_computer(&dir.path().join("config"), &dir.path().join("state"));
+    let task = CheckedTask::from_toml(&text, "tasks/tidy-names.toml", &around)
+        .unwrap_or_else(|problems| panic!("{problems:?}"));
+    assert_eq!(task.title(), "Tidy names");
+    let TaskAction::Rename {
+        recipe: Some(recipe),
+        preset: None,
+    } = &task.action
+    else {
+        panic!("{:?}", task.action);
+    };
+    assert_eq!(recipe.rule_count(), 1);
+    // The config crate's TASK_KEYS, as of this wave; xtask does not
+    // depend on that crate, so the list is written out here.
+    const TASK_KEYS: [&str; 18] = [
+        "name",
+        "about",
+        "kind",
+        "recipe",
+        "script",
+        "plugin",
+        "to",
+        "trigger",
+        "run",
+        "say",
+        "places",
+        "here",
+        "there",
+        "mode",
+        "preset",
+        "rename",
+        "filter",
+        "on-question",
+    ];
+    let table: toml::Table = toml::from_str(&text).unwrap();
+    for key in table.keys() {
+        assert!(TASK_KEYS.contains(&key.as_str()), "{key}");
+    }
+}
+
+/// The dated pictures read their dates taken through the app's own
+/// readers; the PNG has none.
+#[test]
+fn the_dated_pictures_read_their_dates_and_the_png_has_none() {
+    let (_dir, folder, _) = make_set();
+    for (name, taken) in [
+        ("picture-1.jpg", "Taken: 2026-05-01 10:15"),
+        ("picture-2.jpg", "Taken: 2026-06-14 16:40"),
+        ("picture-3.jpg", "Taken: 2026-07-04 21:05"),
+        ("picture-4.jpg", "Taken: 2026-08-22 07:30"),
+    ] {
+        let (rows, said) = heard(&folder, &format!("dated/{name}"));
+        assert!(
+            rows.iter().any(|r| r.starts_with(taken)),
+            "{taken} in {rows:?}"
+        );
+        assert!(said.starts_with("JPEG, 64 by 48"), "{said}");
+    }
+    let (rows, _) = heard(&folder, "dated/no-date.png");
+    assert!(!rows.iter().any(|r| r.starts_with("Taken")), "{rows:?}");
+}
+
+/// The folder is written with the system's slash, however it was typed.
+#[test]
+fn the_folder_is_written_in_the_systems_form() {
+    if cfg!(windows) {
+        assert_eq!(
+            system_form(Path::new("D:/dirocheck6/")),
+            PathBuf::from(r"D:\dirocheck6")
+        );
+        assert_eq!(
+            system_form(Path::new(r"D:\dirocheck6")),
+            PathBuf::from(r"D:\dirocheck6")
+        );
+    } else {
+        assert_eq!(
+            system_form(Path::new("/check/six/")),
+            PathBuf::from("/check/six")
+        );
+    }
 }
 
 /// git makes both repositories when it is there; only the placeholder
