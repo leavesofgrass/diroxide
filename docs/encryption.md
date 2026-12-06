@@ -138,7 +138,7 @@ Verify signature checks one file's signature. Put the focus on the file or on it
 - With no signature: "No signature beside report.pdf".
 - A signature for the checksum list says so after the verdict: "That signature is on SHA256SUMS; Verify checksum uses it."
 
-An OpenPGP signature, `.asc` or `.sig`, is checked by gpg. "Checking the signature" says the check has started. A minisign signature, `.minisig`, is checked inside diroxide, and it needs the signer's public key, which is asked every time and kept nowhere. The field is "minisign public key: a file or pasted". Paste the one-line key that starts `RW`, or type the path of the `minisign.pub` file, which Tab completes; a path that is not whole is read from the signature's own folder. An empty answer says "No key given; nothing was checked."
+An OpenPGP signature, `.asc` or `.sig`, is checked by gpg. "Checking the signature" says the check has started. A minisign signature, `.minisig`, is checked inside diroxide, and it needs the signer's public key. The key is asked the first time, and after a good check it is remembered for this session only: in memory, never written to a file or a setting, and gone when diroxide ends. Said once after the check: "Key remembered for this session." The next Verify signature on a minisign signature opens a list titled "Check with which minisign key" before the field, with the rows "Remembered key: use it", "Another key" and "Forget the remembered key". Choosing the first says "Checked with the remembered key." with the verdict. Forget says "Remembered key forgotten." and then the empty field. What is kept is the key's own text, never a path. The field is "minisign public key: a file or pasted". Paste the one-line key that starts `RW`, or type the path of the `minisign.pub` file, which Tab completes; a path that is not whole is read from the signature's own folder. An empty answer says "No key given; nothing was checked."
 
 ### What you hear
 
@@ -175,7 +175,7 @@ Verify checksum looks for `NAME.asc`, `NAME.sig` and `NAME.minisig` beside the l
 
 - A passphrase is typed into a hidden field, kept in memory while a command needs it, and written nowhere: not a setting, a file, a log, a message or the system's keyring. The age plugin wipes it when the command ends. For gpg, diroxide wipes its own copy, but the bytes it hands gpg on its standard input travel in a request that does not wipe its copy yet. That is a known limit, and the request is never printed, logged or said.
 - An age identity file is asked for by its path each time, read for that one command, and not remembered.
-- A minisign public key is asked for each time.
+- A minisign public key is remembered for the session after a good check, in memory only, and is gone when diroxide ends. It is never written, and never a path.
 - gpg gets a passphrase on its standard input only, never in a command line or an environment variable. One passphrase that worked is held for the rest of that job, once for each key, so ten files for one key ask once.
 - No key is ever fetched from a server.
 - Nothing about any of this leaves your computer.
@@ -201,7 +201,7 @@ gpg keeps a small helper, its agent, that remembers a passphrase for a while. On
 - SSH keys, plugin keys and hardware keys are refused for age. The age program is not used as a road for them.
 - The commands are in the program. No dedicated `diro` command encrypts, decrypts, signs or checks a signature from a shell yet. `diro run` starts a command by its id, but it has nobody to type a passphrase, so a command that asks for one is left open and ends with exit code 1.
 - A gpg run that needs its agent is slow on Windows, as above, and a passphrase is not remembered between commands there.
-- A minisign public key is asked every time, and Verify checksum does not check a list's minisign signature.
+- A minisign public key is remembered for the session only, and Verify checksum does not check a list's minisign signature.
 - Nothing about how these dialogs and verdicts read on a Braille display has been heard yet.
 
 ## See also
