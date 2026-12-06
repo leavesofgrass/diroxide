@@ -48,6 +48,7 @@ If you are new, begin with the [quick start](quickstart.md).
 
 - [Archives](archives.md): opening zip, 7z, tar and xz archives like folders, copying out, unpacking, packing, testing, passwords, split archives, RAR and the other formats that 7-Zip reads, deleting, renaming and making folders inside a zip with the old copy kept in the trash, the limits that protect you, and `diro archive`.
 - [Disk images](disk-images.md): opening an ISO, a raw disk or a virtual disk like a folder, its partitions, copying files out, what the plugin reads itself and what it hands to 7-Zip, the limits that protect you, and what it does not do yet.
+- [Phones](phones.md): Android phones over USB, with the optional phone plugin; says no real phone was part of the checks.
 - [The viewer](viewer.md): F3, lines, wrap, jump, search, hex mode, following a log, large files, and code read by ear.
 - [The quick view](quick-view.md): a live preview of the focused file in the other panel, by heading, table and link, and the formats it reads.
 - [Conversions](conversions.md): Convert and its recipe list, the plan you answer first, a report and Undo, the 31 built-in recipes, a file type that names its recipe, your own `conversions.toml`, and `diro convert`.
