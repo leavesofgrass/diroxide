@@ -93,8 +93,11 @@ fn a_missing_author_is_said_with_the_next_step() {
     git.run(&repo, &["config", "user.useConfigOnly", "true"]);
     host.answers
         .push_back(json!({"values": {"message": "x", "amend": false, "signoff": false}}));
-    // The fake host gives git the placeholder author by environment; this
-    // test takes it away for the commit alone.
+    // The fake host gives git the placeholder author by environment and in
+    // the test's own git settings; this test takes both away for the
+    // commit alone.
+    let empty_settings = git.path().join("no-identity-gitconfig");
+    std::fs::write(&empty_settings, "").unwrap();
     host.fake = Some(Box::new({
         let git = std::sync::Arc::clone(&git);
         let repo = repo.clone();
@@ -105,6 +108,7 @@ fn a_missing_author_is_said_with_the_next_step() {
             let out = git
                 .command(&repo)
                 .args(args)
+                .env("GIT_CONFIG_GLOBAL", &empty_settings)
                 .env_remove("GIT_AUTHOR_NAME")
                 .env_remove("GIT_AUTHOR_EMAIL")
                 .env_remove("GIT_COMMITTER_NAME")
