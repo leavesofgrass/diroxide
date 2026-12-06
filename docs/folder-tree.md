@@ -1,26 +1,27 @@
 # Folder tree
 
-This guide covers the folder tree: a list of folders beside the two panels, to move around a drive by its folders and to copy or move files into one. It says where the tree is drawn today, how to turn it on, what each row says, the keys, how to copy or move into the focused folder, and where it is not available.
+This guide covers the folder tree: a list of folders beside the two panels, to move around a drive by its folders and to copy or move files into one. It says where the tree is drawn, how to turn it on, what each row says, the keys, how to copy or move into the focused folder, what a screen reader meets in the window, and where it is not available.
 
-The short version: the tree is folders only. A row says its name first, then its level, then whether it is open. Nothing is read until you open a folder. Copy and Move into the focused folder use the ordinary plan and the ordinary question, which starts on No. In a terminal the tree is drawn. In the window it is not drawn yet.
+The short version: the tree is folders only. A row says its name first, then its level, then whether it is open. Nothing is read until you open a folder. Copy and Move into the focused folder use the ordinary plan and the ordinary question, which starts on No. The tree is drawn in a terminal and in the window.
 
 What this guide says comes from the design and from the tests that check each sentence, run on a made-up set of folders. Nothing here had been heard on a screen reader or read on a Braille display when it was written. A folder tree over SFTP or a plugin's place was not tried, and nothing was tried natively on Linux or macOS. If your experience differs, that is a finding.
 
 ## Where it is drawn
 
 - In a terminal, the tree is drawn as a column on the left of the panels.
-- In the window, it is not drawn yet. The commands exist, so turning the tree on there says it is on, and shows nothing. Use a terminal until a later release draws it in the window.
+- In the window, the tree is drawn as a list box named "Folder tree", in a column at the left of the panels. Each row says what a terminal row says. [In the window](#in-the-window) says what a screen reader meets there.
 
-The rest of this guide describes the terminal.
+The sections below describe the rows and the keys for both, and say where the two differ.
 
 ## Turning it on
 
-The command is Folder tree. It is in the View menu (Alt+V) and the palette (Ctrl+P). It has no key in a terminal. You can give it one: [Customizing keys](customizing-keys.md) says how. It says one line: "Folder tree on, shared by both panels", or "Folder tree off." when it hides.
+The command is Folder tree. It is in the View menu (Alt+V) and the palette (Ctrl+P). In the window its key is Ctrl+Shift+E. It has no key in a terminal. You can give it one: [Customizing keys](customizing-keys.md) says how. It says one line: "Folder tree on, shared by both panels", or "Folder tree off." when it hides.
 
 - Go to the folder tree is in the palette. It turns the tree on if it was off, and moves the focus into it.
 - The setting "Folder tree at start" (`tree.show`) turns the tree on when diroxide starts. It is off by default.
 - The setting "Folder tree for" (`tree.mode`) says whether one tree follows the active panel, which is the default, or each panel has its own: "Folder tree on, one for each panel". It is read each time the tree is turned on.
-- The setting "Folder tree width" (`tree.width`) is the column's width in a terminal, 30 by default, 16 to 80.
+- The setting "Folder tree width" (`tree.width`) is the column's width, 30 by default, 16 to 80. In a terminal it counts cells. In the window it counts cells of the row font.
+- The setting "Folder tree read as" (`tree.roles`) is `list` by default, a list whose rows say their level, or `tree`, the system's tree. The window does not read it yet: it always draws the list.
 
 [Settings reference](settings-reference.md) lists them. The tree is not saved with the session: the next start follows the setting.
 
@@ -38,7 +39,7 @@ Each row says its name, then its level, then its state. The meaning is in the fi
 
 Only folders are in the tree, one level read at a time, sorted by name. Two folders of the same name in different places are two rows. Hidden folders follow what the panel shows: the tree reads them when the panel shows hidden files.
 
-A sighted row is indented two cells for each level. In screen reader mode the rows are not indented at all, and the words start at the line's first cell.
+A sighted row is indented two cells for each level, in the terminal and in the window. In the terminal's screen reader mode the rows are not indented at all, and the words start at the line's first cell. In the window the indent is only in the drawing: the words of a row never change.
 
 ## The keys
 
@@ -64,9 +65,30 @@ F5 in the tree copies, and F6 moves, the active panel's marked entries into the 
 
 It goes through the ordinary plan and its question, which starts on No. The question names the folder: it starts "Copy 1 item to q3, " and goes on with the size. [Operations and undo](operations.md) says what the plan lists, what is checked again, and how Undo works. Escape copies nothing. A link's row is refused, as above.
 
+## In the window
+
+The window draws the tree as a list box, so a screen reader reads each row as a list item, with its position, "N of M". The row's name is the same words as in a terminal, "work, level 4, expanded, 2 folders". Nothing is added to it.
+
+- The browse order of a screen reader is the tree, then the left panel, then the right panel. The Tab order is the left panel, the tree, the right panel, as in a terminal.
+- Tab into the tree moves the focus to "Folder tree" and then to the row, and the row is said once.
+- Down, Up, Right and Left that move are said through the focus alone.
+- Right on a closed folder, and Left on an open one, open and close it in place. The row's name changes, and a live region says the new row once: "2026, level 5, expanded, 1 folder". Listen for it twice: a screen reader may also say the focused row's changed name. That is the first thing that has to be heard.
+- Typing a letter moves the focus to the match and says only "1 match". When no folder is left, the list shows one line, "No folder name holds z".
+- Escape steps as in a terminal: "All folders shown.", then "Stopped reading folders.", the focus kept each time, and then the panel: "Left panel: work, 3 items". Tab out says "Right panel: there, no items", and Shift+Tab out says the left panel's line.
+- Before the first read lands it says "Reading folders". In an archive it says "Folder tree: not available in an archive".
+- A click, or a screen reader's focus or click, on a panel while the tree has the focus leaves the tree first and then acts on the panel. A click on a row focuses it, and a double click on the focused row shows the folder in the panel.
+- A dialog or the viewer over the tree takes every key. When it closes, the focus returns to the tree's row.
+- The list's help text and the key bar name the keys: F5 "Copy in..." and F6 "Move in...".
+- The column is `tree.width` cells wide, and the window has no minimum of 40 for a screen reader as the terminal has, so the drawing may cut a long row. The row's name for a screen reader is never cut. With the window narrow, or the panels in single layout, the tree takes the active panel's place while it has the focus, and is hidden otherwise.
+
+### On Linux, and on Windows
+
+On Windows the window gives a screen reader a list. The system's own tree was tried with the window's toolkit, and the Windows side passed in the tests: its level, position and open or closed state came through. That drawing is not in the window yet.
+
+On Linux, through AT-SPI, the system's tree gives a screen reader the roles and the counts, "1 of 3", but no level and no open or closed state, and no way to expand. That is why the list, with the level in words, is what the window draws, and why the setting `tree.roles` does not change it. Orca was never run on any of this. No screen reader of any system has been run on the window's tree: the tests read what the window offers, not what NVDA, JAWS, Narrator or Orca say.
+
 ## Where it is not available
 
-- The window does not draw it yet. See the first part.
 - An archive's panel: the tree says "Folder tree: not available in an archive", and has no rows.
 - A narrow terminal or the single layout. The column shows only when the panels keep at least 40 columns beside it. Otherwise the tree takes the active panel's place while the focus is in it, and the panel comes back when you leave. In screen reader mode the column is at least 40 cells wide, so no row is cut.
 - Remote places, SFTP and a plugin's places are read through their own provider, or its error is said. This was not tried against one.
@@ -74,7 +96,8 @@ It goes through the ordinary plan and its question, which starts on No. The ques
 
 ## Limits
 
-- It is not drawn in the window. When it is, this guide changes.
+- The window's tree has no door for its page size: Page Up and Page Down move by the app's default.
+- A picture opened while the tree has the focus was not tried in the window.
 - Commands that belong to a panel do not run while the focus is in the tree. They say how to leave it.
 - Nothing about how a tree row or its keys read on a Braille display has been heard yet.
 - The tree is not saved with the session.
