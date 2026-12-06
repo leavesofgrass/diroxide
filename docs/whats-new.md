@@ -58,6 +58,7 @@ This section is for alpha 6, which has not been released. It lists what can be r
 ### Smaller changes
 
 - A lone locked tab says "locked". Free space that answers late is shown late. A terminal editor started from a terminal gets the terminal. The session remembers a minisign key after a good check. The duplicates job says "Deduplicating" while it works.
+- Keep folders, when you copy or move out of a flat view, now works for a Copy too, to any depth.
 - An undo line counts the items that went to the trash, not the steps the job took.
 - `cargo xtask demo-tools` builds the demo set for alpha 6, with its own steps file.
 - The syntax highlighter has a ceiling of 500 bytes and 500 characters for a line, so one very long line cannot make it slow. The `zip` and `calamine` libraries were raised to versions that answer security advisories, RUSTSEC-2026-0548 and RUSTSEC-2026-0628. [The changelog](../CHANGELOG.md) says what each fixed.
