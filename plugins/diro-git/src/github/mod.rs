@@ -20,6 +20,7 @@
 pub mod auth;
 pub mod gh;
 pub mod lines;
+pub mod listing;
 pub mod place;
 pub mod secrets;
 

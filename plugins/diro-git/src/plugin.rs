@@ -56,6 +56,9 @@ pub struct Plugin {
     pub ceilings: Vec<PathBuf>,
     /// What the GitHub half keeps for the session, in memory only.
     pub github: crate::github::GhState,
+    /// The plugin's state folder, as `initialize` said; the new
+    /// repository's listing makes its throwaway folder inside it.
+    pub state: Mutex<Option<PathBuf>>,
 }
 
 impl Plugin {
@@ -80,6 +83,14 @@ impl Plugin {
     /// The repository a local folder is in.
     pub fn find_repo(&self, folder: &std::path::Path) -> Option<Repo> {
         repo::find_below(folder, &self.ceilings)
+    }
+
+    /// The plugin's state folder, when the host gave one.
+    pub fn state_folder(&self) -> Option<PathBuf> {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Marks a repository as asked about this session; false when it was
@@ -125,6 +136,8 @@ impl Handler for Plugin {
     fn initialize(&self, params: &InitializeParams) -> InitializeResult {
         if !params.dirs.state.is_empty() {
             self.trust.set_folder(PathBuf::from(&params.dirs.state));
+            *self.state.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some(PathBuf::from(&params.dirs.state));
         }
         InitializeResult {
             protocol: PROTOCOL,
