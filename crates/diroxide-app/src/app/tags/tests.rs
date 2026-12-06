@@ -361,10 +361,12 @@ fn one_file_is_read_into_the_form_written_and_undone() {
     assert_eq!(
         f.listing(),
         [
-            "Tag title: New Title, was Example Song",
-            "Tag track: 3 of 12, was empty",
+            "Title: New Title, was Example Song",
+            "Track: 3 of 12, was empty",
         ]
     );
+    assert_eq!(cells("Title: New Title, was Example Song"), 34);
+    assert_eq!(cells("Title: Crow song, was Example Song"), 34);
     for line in f.listing() {
         fits(&line);
     }
@@ -445,10 +447,11 @@ fn several_files_say_several_values_and_list_every_file() {
     assert_eq!(
         f.listing(),
         [
-            "a.mp3: title Same, was First",
-            "b.mp3: title Same, was Second",
+            "a.mp3, title: Same, was First",
+            "b.mp3, title: Same, was Second",
         ]
     );
+    assert_eq!(cells("a.mp3, title: Same, was First"), 29);
     let said = f.yes();
     assert!(
         said.iter()

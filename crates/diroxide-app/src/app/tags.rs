@@ -21,7 +21,7 @@
 //!   take says the field's rule alone ("Track takes a number, or 3 of
 //!   12"). The last row writes.
 //! - **Write** lists every value that will be written, one row a field a
-//!   file ("Tag title: Ada Example, was Untitled"), and asks "Write 3 tags
+//!   file ("Title: Ada Example, was Untitled"), and asks "Write 3 tags
 //!   to 2 files?", starting on No. Nothing is staged before the Yes
 //!   (ruling R34). Then every file is staged off the input thread, a job
 //!   Cancel stops; a refusal or a cancel swaps nothing and the staged
@@ -238,17 +238,18 @@ impl TagForm {
         rows
     }
 
-    /// A write row's words: "Tag title: Ada Example, was Untitled" for
-    /// one file; with several, the file's name first: "song.mp3: title
-    /// Ada Example, was Untitled".
+    /// A write row's words, one shape: the field, the new value, the old
+    /// one. "Title: Ada Example, was Untitled" for one file, the field's
+    /// label as the form's own row has it; with several, the file's name
+    /// first: "song.mp3, title: Ada Example, was Untitled".
     pub(super) fn write_row_words(&self, row: &WriteRow) -> String {
         let new = said(row.new.as_deref());
         let old = said(row.old.as_deref());
         if self.files.len() == 1 {
-            format!("Tag {}: {new}, was {old}", field_word(row.field))
+            format!("{}: {new}, was {old}", row.field.label())
         } else {
             let name = self.files.get(row.file).map_or("", |f| f.name.as_str());
-            format!("{name}: {} {new}, was {old}", field_word(row.field))
+            format!("{name}, {}: {new}, was {old}", field_word(row.field))
         }
     }
 
