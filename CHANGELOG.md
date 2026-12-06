@@ -30,12 +30,17 @@ Alpha 6 follows alpha 5 and is built, but not released: saved tasks, scripts sav
 
 ### Extended attributes, tags and labels
 
-- The extended attribute editor lists a file's attributes, or its streams on Windows, with Add, Edit value and Remove. Add never replaces, a system item is read only, only plain text is edited, and a size cap applies. Each change is one job with one Undo. [The details view](docs/details.md) has the new part.
+- The extended attribute editor lists a file's attributes, or its streams on Windows, with Add attribute, Edit value and Remove attribute. Add never replaces, a system item is read only, only plain text is edited, and a size cap applies. Each change is one job with one Undo. [The details view](docs/details.md) has the new part.
 - Edit tags writes the tags of MP3, FLAC, Ogg Vorbis and M4A files. The tags go into a copy beside the file, the copy is read back and checked, and the old file goes to the trash last. Several files are one job, all or nothing, one Undo. A leftover from a broken write refuses the next write. New guide: [Editing music tags](docs/tags.md).
+- A tag write is refused, in words that start with the file's name, when the file has other names ("other names keep the old tags") or when the copy cannot take the original's rights or owner. A listing says "may have other names" when the count could not be read, and, on Windows, how many streams are not kept. The copy is made with the original's mode from the start on Unix, and keeps the read-only flag and the creation time on Windows.
+- The form's title says how many fields are filled: "Tags of song.mp3: 3 filled, ID3 version 2". A write row starts with the field: "Title: New Title, was Example Song".
+- The Undo of a refused or cancelled write's cleanup says "Nothing undone: tag copies stay in trash" and leaves the staged copies in the trash. The Undo of a good write is unchanged.
+- Escape in the attribute editor names the item: "user.note was not added.", "user.note was not changed." and "user.icon was not removed."
 - Edit labels as text opens the labels of several files in the text editor and lists the change before the question. One Undo.
 
 ### Rename
 
+- A rename row that changes only the Unicode form says "Care, form only, to NFC: cafe.txt, sounds the same". A date format with no date letters says "no date letters in format yyyy", and then how to fix it.
 - New rules: "Plain letters for accented ones" and a Unicode form, composed or decomposed. A template can read a file's details, such as `{meta:image.taken_second}`. Save as task and Save as script are rows at the end of the rules list. [Batch rename](docs/rename.md) has the changes.
 
 ### Duplicates
@@ -67,7 +72,10 @@ Alpha 6 follows alpha 5 and is built, but not released: saved tasks, scripts sav
 
 ### Follow-ups, the window, the build and fixes
 
-- A lone locked tab says "locked". Free space that answers late is shown late. A terminal editor started from a terminal gets the terminal. The session remembers a minisign key after a good check.
+- A lone locked tab says "locked". Free space that answers late is shown late. A terminal editor started from a terminal gets the terminal. The session remembers a minisign key after a good check, and the key is never printed in a debug line.
+- A hex line in the attribute editor holds 8 bytes, as "00 01 02 03 04 05 06 07", so it fits a 40-cell line.
+- A task's save tries again for up to a quarter second when another program holds the task file.
+- On a Mac, an undo of a copy removes a folder the copy made when it holds only Finder's .DS_Store file. It has not been tried on a real Mac.
 - Copy and Move out of a flat view keep the folders, now for a Copy too and to any depth.
 - An undo line counts the items that went to the trash and not the steps the job took: "Undid copy: 3 copies are in the trash" for 3 copies and 3 folders, where it said 6 before.
 - All 179 dialog purposes of the window open in a test scenario, with the folder tree as a list box.

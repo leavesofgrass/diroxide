@@ -116,15 +116,15 @@ The last row is "Add attribute". A place that keeps no extended items, such as a
 
 Enter on a row shows the item's value in a list of its own. A text value is one row: "Value: hello there!". An empty one is "Value: empty". A system item says why it is read only first.
 
-Bytes are shown after "Bytes, read only: 4 bytes", in lines of 16 bytes as hexadecimal pairs, at most the first 4,096 bytes, and a last line says how many more there are: "904 more bytes not shown". The Zone.Identifier stream that Windows puts on a downloaded file holds line breaks, so it is shown as bytes and its value cannot be edited.
+Bytes are shown after "Bytes, read only: 4 bytes", in lines of 8 bytes as hexadecimal pairs, at most the first 4,096 bytes, and a last line says how many more there are: "904 more bytes not shown". The Zone.Identifier stream that Windows puts on a downloaded file holds line breaks, so it is shown as bytes and its value cannot be edited.
 
 After the value come the actions that are allowed: "Edit value" for plain text, and "Remove attribute" for anything that is not a system item and not too large. Escape goes back to the list.
 
 ### Add, Edit value and Remove
 
-- **Add attribute.** A field asks for the new item's name, and then another for its value. A name is refused before anything is written when it is empty ("No name typed; nothing was added."), longer than 255 bytes ("Name too long: over 255 bytes"), holds a hidden character or a private-use character, a colon ("Name has a colon: user.a:b"), a slash or a backslash, or is a system name ("System name, refused: security.selinux"). A name that is there already says "Already there: user.note. Use Edit value". A value that is not plain text says "Not text; only text values are written."
-- **Edit value.** The field holds the present value, so you hear what you are replacing before you type. The same value says "Same value; nothing was changed." A system item says "System item, read only: security.selinux", and bytes say "Bytes, read only: user.icon".
-- **Remove attribute.** The question is "Remove user.note from f1.txt?" and starts on No. The listing under it says "The old value is kept for Undo." Escape says the item stays, as in "user.icon stays."
+- **Add attribute.** A field asks for the new item's name, and then another for its value. A name is refused before anything is written when it is empty ("No name typed; nothing was added."), longer than 255 bytes ("Name too long: over 255 bytes"), holds a hidden character or a private-use character, a colon ("Name has a colon: user.a:b"), a slash or a backslash, or is a system name ("System name, refused: security.selinux"). A name that is there already says "Already there: user.note. Use Edit value". A value that is not plain text says "Not text; only text values are written." Escape in the name field says "Nothing was added." Escape in the value field says "user.note was not added."
+- **Edit value.** The field holds the present value, so you hear what you are replacing before you type. The same value says "Same value; nothing was changed." A system item says "System item, read only: security.selinux", and bytes say "Bytes, read only: user.icon". Escape says "user.note was not changed."
+- **Remove attribute.** The question is "Remove user.note from f1.txt?" and starts on No. The listing under it says "The old value is kept for Undo." Escape says the item was not removed, as in "user.icon was not removed."
 
 A change says what is starting, "Changing user.note on f1.txt", and what it did: "Changed user.note on f1.txt.", "Added user.note to f1.txt." or "Removed user.note from f1.txt." If the item changed in between: "Changed since read; not done: user.note". If it is gone: "Gone: user.gone. Nothing was changed." The list reads again, so it shows the new state.
 
