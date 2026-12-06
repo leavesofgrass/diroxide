@@ -46,7 +46,7 @@ Device /dev/sdb1
 
 The list opens at once. Each mounted row first says "checking free space", and the answer replaces it as it arrives. When the answer for the row under your cursor arrives, that row is said again once, quietly.
 
-A volume that has not answered in 2 seconds says "free space not known". That is never the same as zero, and the list does not wait for it, so a sleeping network share cannot hold the list.
+A volume that has not answered in the first 2 seconds keeps saying "checking free space", and is asked again in the background for up to 30 seconds. If the answer comes, the row changes in place to the number, and it is said once when your cursor is on that row, and nothing is said for another row. If it has not come after that wait, the row says "free space not known". That is never the same as zero. The list does not wait for any of this, so a sleeping network share cannot hold the list, and quitting does not wait for it. An answer that arrives after you closed the list is dropped.
 
 diroxide asks each volume for its label, its size and its free space, and nothing else. It does not list a drive or read a file on it. A device that is not mounted is not asked at all.
 

@@ -26,8 +26,25 @@ A manifest names an event in a `[[hook]]` table:
 - `before_mkdir` and `after_mkdir`: a new folder.
 - `enter_folder`: the active panel shows a new folder.
 - `select`: the marks or the focused row of the active panel changed.
+- `folder_changed`: a folder that diroxide is watching changed on disk.
+- `after_task`: a saved task's run ended.
 
-`enter_folder` and `select` are told, never asked. The manifest also accepts `folder_changed`, and diroxide does not send it yet.
+`enter_folder`, `select`, `folder_changed` and `after_task` are told, never asked.
+
+### When folder_changed is sent
+
+It carries the folder and nothing else: not which file changed, and not what happened to it. It is paced, so a plugin that writes into the folder it watches cannot start a loop:
+
+- It waits until the folder has been still for 2 seconds, and sends at the latest 10 seconds after the first change it has not yet told.
+- It sends at most 6 notices for one folder in a minute. At the sixth it rests for 60 seconds, drops the changes meanwhile, and says once: "Folder hook paused: too many changes", then the folder's name and the plugins' names last. The same line goes to each plugin's log.
+- Both panels on one folder count as one folder.
+- A folder that diroxide does not watch sends nothing.
+
+### When after_task is sent
+
+When a saved task's run ends, whether you started it or it ran unattended, each plugin with an `after_task` hook is told. The notice carries counts only: the task's name, how many steps were done, how many failed, whether it ran unattended, and why an unattended run stopped when it did. It carries no file's name and no place. When the run made a job, it also carries the job's number and its status. [Saved tasks](tasks.md) is the guide.
+
+One worker serves every plugin, one after another. A slow plugin can delay the others' notices. It never delays the program. A plugin that is not turned on is told nothing.
 
 ### When a before hook runs
 
@@ -83,9 +100,11 @@ or stop, with the reason in words, meaning first:
 
 `hook/after` is a notification that carries the job's `event`, its `job` number, its `status` (`done`, `failed` or `cancelled`) and the same list of items, each with a `result`: `done`, `skipped` or `failed`.
 
-For `enter_folder` and `select`, it carries the folder in `place`. For `select` it also carries `selection_count`, how many rows are marked, and `cursor`, the name of the focused row.
+For `enter_folder`, `select` and `folder_changed`, it carries the folder in `place`. For `after_task` it carries a `task` object with `name`, `done`, `failed`, `unattended` and, when a run stopped before any change, `stopped`.
 
-Navigation hooks are debounced. diroxide waits until the panels have been still for about a third of a second and sends the last of each kind once, so holding down an arrow key does not send a message for every row.
+For `select` it also carries `selection_count`, how many rows are marked, and `cursor`, the name of the focused row.
+
+Navigation hooks are debounced. The folder hook has its own pacing, above. diroxide waits until the panels have been still for about a third of a second and sends the last of each kind once, so holding down an arrow key does not send a message for every row.
 
 ## What you hear
 

@@ -18,7 +18,7 @@ What this guide says about the spoken lines comes from their design and from the
 
 A tab is said with its folder first, then its place in the row, as a list says its position last: "Documents, tab 2 of 3". A lock is said after the number, and only when one holds: "Documents, tab 2 of 3, locked".
 
-- With one tab in a panel, nothing about tabs is said. The title line and each arrival read as they always have.
+- With one tab in a panel, nothing about tabs is said, except a lock: a lone locked tab says "Documents, locked", and the title line "Documents, locked, left panel". The title line and each arrival read as they always have.
 - With more than one tab, the title line says the tab after the folder: "diroxide-app, tab 2 of 2, left panel, in ...". A locked tab adds the word: "diroxide-app, tab 1 of 2, locked, left panel".
 - Going into a folder in a tab says the tab too: "src, tab 2 of 2, " and then the count of items and where the folder is, as an arrival does.
 - diroxide draws no row of tab headers in this build. A tab's state is always in words, so a screen reader and a Braille display have all of it. [Known limits](known-limits.md#tabs) says what that leaves out.

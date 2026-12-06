@@ -29,7 +29,7 @@ The refining filter you type in the list matches the folder words too, so typing
 
 Copy or Move from a flat view asks a question first, and it starts on the safer answer: "Keep folders, or all in one folder?". Its two rows are "Keep folders, as below the flat view" and "All in one folder; taken names asked".
 
-- Keep folders puts each file in the same folder below the destination as it had below the flat view's folder. It works for a Move one folder level down. Copy says "Keep folders is for Move only, for now." and a file deeper than one level says "Keep folders: one folder level, for now."
+- Keep folders puts each file in the same folder below the destination as it had below the flat view's folder. It works for a Copy and for a Move, to any depth. Every folder that is missing is made, the shallowest first, and a Move's Undo takes the made folders away again. A name that is taken is asked about, never written over.
 - All in one folder puts every file in the destination folder. A name that is taken is asked about, never overwritten in silence.
 - Escape says "Nothing moved." or "Nothing copied."
 
@@ -54,7 +54,7 @@ The last two rows are "Rename a collection" and "Remove a collection".
 
 ### Inside a collection
 
-A collection's list has one row for each item, the name first and the folder after it. All the items are checked when it opens. A file that is gone says so after its name: "report.pdf, gone since this list was made". The title says how many are gone: "1 of 2 items gone from Trip photos."
+A collection's list has one row for each item, the name first and the folder after it. The items are checked in batches as the list opens, so it opens at once with no rows and fills in. It says "Trip photos, checking 3 items" as it opens, and with the last batch "Trip photos, collection, 2 items, 1 missing." Escape stops the checking and says the count so far; a long collection ends with "Big: stopped, 50 of 2,000 items checked." A file that is gone says so after its name: "report.pdf, gone since this list was made". The title says how many are gone: "1 of 2 items gone from Trip photos."
 
 - Delete, the trash key, takes the item out of the collection and never touches the file: "Removed 1 from Trip photos. The file was not touched." For several: "Removed 3 from Trip photos. The files were not touched."
 - Remove missing items takes out every item whose file is gone. "Nothing missing in Trip photos." when there are none. It is in the palette, the menus and the list's Actions, and no file is touched.
@@ -100,12 +100,11 @@ The exit codes are 0 when every path was read, 1 when none could be, or the list
 
 ## Limits
 
-- Keep folders works for a Move one folder level down. Copy and a deeper folder say "for now" (see [Copy and move out of a flat view](#copy-and-move-out-of-a-flat-view)).
-- A flat view's rows read "a.txt, in work/b/deep", with the folder as the list gives it.
-- The flat view's settings are not remembered from one time to the next.
-- A collection's items are all checked when it opens, which is slow for a very long one.
+- A flat view's rows read "a.txt, in work/b/deep", with the folder as the list gives it. A file directly in the flat view's folder says its name alone: "readme.txt".
+- The flat view's settings are kept for the session only, and only while the setting `flat.remember` is on.
+- A collection's items are checked as it opens, which takes a while for a very long one.
 - No command deletes a collection's file except Remove a collection, which sends it to the trash.
-- `diro -` does not handle `--cwd-file`. After it opens, the panel's arrival line may be said after the list's start line.
+- `diro -` writes the folder file for `--cwd-file` through the same code as `diro` does, and that route was not tried in a real terminal. After it opens, the panel's arrival line may be said after the list's start line.
 
 [Known limits](known-limits.md#lists-that-are-not-folders) keeps the list current.
 

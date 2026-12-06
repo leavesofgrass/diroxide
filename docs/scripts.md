@@ -14,7 +14,9 @@ Save as script takes one of three things:
 - The open synchronize plan. [Synchronize](synchronize.md) says how its plan is made.
 - The open batch rename. [Batch rename](rename.md) says how its preview is made.
 
-It is in the Tools menu (Alt+T) and the palette, and has no key of its own. With a plan open, the menus and the palette do not open, and say "Close this dialog first." So give Save as script a key before you open the plan, as [Customizing keys](customizing-keys.md) says. From the Tasks list the actions list reaches it without a key. With nothing to save it says "Save as script: open a plan first".
+With a plan open, it is a row of the plan itself: "Save as script" comes right after "Save as task" in the synchronize plan, and it is the last row of the batch rename's rules list. Enter on it. From the Tasks list the actions list reaches it. The command is also in the Tools menu (Alt+T) and the palette, with no key of its own, but with a plan open the menus and the palette do not open: they say "Close this dialog first." With nothing to save, the command says "Save as script: open a plan first".
+
+A script made from a synchronize plan whose result is old is refused: "Result is old: folders changed. Compare again first." Compare again, then save. A script chosen just before that notice arrives holds the rows as you saw them.
 
 The script goes into the folder the active panel shows, and that folder must be on this computer. A panel that shows another place, such as an archive, a remote place or a phone, says "No script: not a folder of this computer", and nothing is written.
 
@@ -83,9 +85,13 @@ The file goes into the folder the active panel shows, as a new file. A name that
 
 diroxide writes the file and stops. It never starts it, and nothing in the app starts it later. You read it, you keep it or move it, and you run it. The first lines are for reading by ear: what it does comes first.
 
+## From a shell
+
+`diro sync --script FORM` and `diro rename --script FORM` print the same script to standard output, where FORM is `diro`, `sh` or `powershell`. Redirect the output to a file you name. They run and rename nothing, ask nothing and never write a file themselves. They refuse the same plans as the command does, with the same line, before any script is written: for a synchronize that cannot be undone, "Refused: some changes cannot be undone." [Synchronize](synchronize.md#from-a-shell) and [Batch rename](rename.md#from-a-shell) list the options.
+
 ## Limits
 
-- Save as script needs a key while a plan is open, because the menus and the palette do not open over a plan.
+- A batch rename that reads file details can be saved as a script and not as a task.
 - Only a folder of this computer. Another place is refused.
 - The diro form of a synchronize compares again, so it acts on what is there when it runs.
 - No script was run by hand. The tests check each script's text, the quoting of every path, and that a plan that trashes is refused.

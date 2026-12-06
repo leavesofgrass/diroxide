@@ -51,11 +51,9 @@ The count line is the first row of the list and the name of the preview. It says
 - "Remove characters": take out some from a position: "Remove 4 characters from the end, in the name".
 - "Make the name from a template": build the part anew from placeholders: "Make the name from {stem}-{counter}".
 - "Change case": "Change case to lowercase, in the extension". The forms are lowercase, uppercase, title case and sentence case.
-- "Tidy spaces and characters": trim spaces at both ends, make runs of spaces one, swap spaces for a character and back, or remove every digit, space, punctuation mark or character outside ASCII.
+- "Tidy spaces and characters": trim spaces at both ends, make runs of spaces one, swap spaces for a character and back, remove every digit, space, punctuation mark or character outside ASCII, or use the plain letters and Unicode form rules, which are described [below](#plain-letters-and-the-unicode-form).
 
 A rule is made by prompts over the list. Escape goes back one step. To change a rule, Enter on it in the rules list.
-
-Two more tidy rules, plain letters and the Unicode form, are described [below](#plain-letters-and-the-unicode-form). They are not in the Tidy list yet.
 
 ### Plain letters and the Unicode form
 
@@ -64,7 +62,7 @@ Two tidy rules read a table of letters. Both are in the rule engine, and both wo
 - "Plain letters for accented ones" turns an accented Latin letter into its plain letters: `é` becomes `e`, `ß` becomes `ss` and `Ø` becomes `O`. The rule's own sentence in the list is "Plain letters for accented ones, in the name". It changes only accented Latin letters. Letters of other scripts, digits, symbols and emoji stay as they are, and a letter only ever becomes ASCII letters, so no slash, colon or other punctuation can come out of it. A name with nothing to change shows "Same name". The preview of "Café Müller.mp3" says "Café Müller.mp3 becomes Cafe Muller.mp3".
 - "Unicode form: composed (NFC)" and "Unicode form: decomposed (NFD)" write the part in one Unicode form. A letter with an accent can be one character (composed) or a letter and its accent mark (decomposed). The two look and sound the same, but the bytes of the name differ. Older Mac file systems wrote the decomposed form, and most other programs write the composed one. The rule's sentence is "Unicode form: composed (NFC), in the whole name". You cannot hear the change, so the preview says it for you: a row where only the form changes is a care row, and it starts "Care, form only, to NFC: ", then the two names. The count line says "1 needs care. 1 of 2 will change.", and the question counts it: "Rename 1 file in a, 1 needs care?"
 
-Neither rule is in the Tidy list of Add a rule yet. You use them from a preset or a recipe file, which you write by hand in the same shape the program saves. A recipe file for plain letters in the name:
+Both are rows of the Tidy list of Add a rule: "Plain letters for accented ones", "Unicode form: composed (NFC)" and "Unicode form: decomposed (NFD)". You can also use them from a preset or a recipe file, which you write by hand in the same shape the program saves. A recipe file for plain letters in the name:
 
 ```toml
 [[pass]]
@@ -97,7 +95,19 @@ A date placeholder writes the file's own time into the name. With no format it w
 - The hour is of 24 hours, with two digits. `YY` is the last two digits of the year.
 - No format of diroxide's own holds a colon, because Windows refuses one in a name. If you type a colon into a format, the row is a problem wherever the place refuses a colon, and it is said before anything is renamed. Use a period or a hyphen between the hour, minutes and seconds.
 - A format with none of the letters, such as `yyyy` in lowercase, is refused for the rule, in words, before the preview is made. The letters are case sensitive: `MM` is the month and `mm` is the minute.
-- The Details-based placeholders, such as `{meta:exif.date}`, are not fed values in this build. See the limits at the end of this guide.
+- A file-details placeholder, such as `{meta:image.taken_second}`, writes a fact read from the file itself. It is in the list of placeholders: the row says its name first, then what it is, "{meta:image.taken_second}: the date and time taken". A time in a name takes periods, so it comes out as `2026-03-05 14.30.22.jpg`. See [File details in a name](#file-details-in-a-name).
+
+### File details in a name
+
+A rule that uses a file-details placeholder needs the details read first, and reading takes a moment. So every plan of a batch rename is made in the background, and the count line says where it is:
+
+- "Reading the folder first", when the batch has just opened.
+- "Reading details: 40 of 120 files".
+- "Planning names: 120 files".
+
+While a plan is out, the rows wait in words: "Waiting for details: scan.jpg" and "Planning: scan.jpg". Rename now is not answered until the plan is ready: "Still reading the folder. Try again.", "Details not read yet. Try again." or "Still planning the names. Try again." If you cancel the reading, the count line says "Reading cancelled; nothing was renamed", and Enter on it reads again. If the details cannot be read, it says "Details not read; nothing was renamed", and the cause is a second line. If you change the rules while a Yes is on its way, "Rules changed; nothing was renamed yet."
+
+A rename that reads file details cannot be saved as a task: "Refused: this rename needs file details". It can be saved as a script. A script keeps the rows as you saw them.
 
 ### Regular expressions
 
@@ -152,7 +162,7 @@ With a problem left, it refuses and moves the focus to the first one: "Cannot re
 
 Without one, it asks, and the question starts on No: "Rename 3 files in photos? No is the default. y or n". It names the folder, not its whole path, so the meaning stays near the start; the listing under the question has the paths. For files in several folders it says how many: "Rename 12 files in 3 folders, 1 needs care?". No or Escape says "Nothing renamed."
 
-On Yes, diroxide says "Checking the folder again." and reads the folders once more. If a name changed since the preview, it refuses in words and makes you look again: "The names changed since the preview. Preview again." Otherwise the batch runs as one job, and a finished batch says "Renamed 3 files." Cancel in the Jobs list stops it. The job is one entry for Undo, and Ctrl+Z puts every name back in one step, even after the dialog is long closed.
+On Yes, diroxide says "Checking the folder again." and reads the folders once more. If a name changed since the preview, it refuses in words and makes you look again: "The names changed since the preview. Preview again." Otherwise the batch runs as one job, and a finished batch says "Renamed 3 files." If the job had to skip some because they changed while it waited, it never says more than it did: "2 renamed, 1 not: it changed since the plan: another entry has its name". Cancel in the Jobs list stops it. The job is one entry for Undo, and Ctrl+Z puts every name back in one step, even after the dialog is long closed.
 
 The plugins' `before_rename` and `after_rename` hooks hear the batch as they hear any rename. [Hooks](hooks.md) says how.
 
@@ -177,7 +187,7 @@ A preset is a set of rules saved under a name, for a rename you do the same way 
 
 ## Saving a batch for later
 
-With a batch open, two commands in the Tools menu keep it: Save as task and Save as script. A task runs the rename again later, and a script is a file you start yourself. [Saved tasks](tasks.md) and [Scripts](scripts.md) describe both.
+Two rows keep a batch: "Save as task" and "Save as script". They are the last two rows of the rules list. A task runs the rename again later, and a script is a file you start yourself. Save as task asks "Task name for this plan", and Escape says "No task was saved." Save as script asks "Save as script: choose a form", and Escape says "No script was saved." [Saved tasks](tasks.md) and [Scripts](scripts.md) describe both.
 
 Know one thing before you save a task. A task keeps the rules and the folder, not the names you marked. When it runs, it renames every file in that folder that its rules match, not only the files that were marked when you saved it.
 
@@ -206,20 +216,40 @@ diro rename --in photos --find IMG_ --replace trip- --dry-run
 - `--preset NAME` loads a preset from `rename-presets.toml`, `--recipe FILE` a file of the same shape, and `--portable` reads the presets beside the program.
 - `--dry-run` or `-n` prints the preview and renames nothing. The preview is a heading, the count line and one row a name, problems first. It ends "Nothing was renamed."
 - Without it the question starts on No, and `--yes` or `-y` renames without asking. A finished run says "Renamed 50 files."
+- `--accept-care` lets rows marked Care be renamed. Without it, a batch with Care rows is refused and nothing is renamed: "Not renamed: 1 needs care. Add --accept-care.", then "Nothing was renamed.", and exit code 1. This is the one place this guide explains it. In the app the same rows ask a question instead.
+- `--skip-problems` renames the rows without problems and lists the rest after the preview: "Skipped, with problems: 1", then each skipped row's own problem. A run with rows skipped exits 3. It never runs by itself: add `--yes`, or answer the question.
+- `--sort ORDER` sets the order the counter numbers in: `name`, `natural`, `modified`, `size` or `given`. With `--from-pairs` it is wrong use.
+- `--format FORM` prints the preview's rows as `text` (the default), `tsv` (status, old name, new name and detail, tab-separated) or `json` (one object a line). With a format other than text, every other word goes to standard error.
+- `--script FORM` prints the plan as a script, `diro`, `sh` or `powershell`, and renames nothing. Redirect it to a file. It asks nothing and claims no journal. It refuses what the command itself would refuse: rows that cannot be read, Care rows without `--accept-care`, and the plan's own refusal, on standard error. It is wrong use with `--yes`, `--dry-run`, `--format` or `--undo`.
+- `--undo` undoes the newest rename that has not been undone, and nothing else. See below.
 
-Nothing is ever overwritten. A name that is taken is a problem row, and the batch does not run. The exit codes are 0 for renamed, or a dry run with no problems; 1 for problems, a path that could not be read, a No, or nothing that could run; 2 for wrong use or a rule that cannot be read; and 3 for partly renamed.
+Nothing is ever overwritten. A name that is taken is a problem row, and the batch does not run. The exit codes are 0 for renamed, or a dry run with no problems; 1 for problems, a path that could not be read, a No, or nothing that could run; 2 for wrong use or a rule that cannot be read; and 3 for partly renamed, or with rows skipped.
+
+Every `diro rename` job that really runs is journaled, like a job in the app, with the command line as its origin. A dry run, a script and a listing never claim a journal. Paths from standard input (`--stdin`, with `--null` for NUL separators) work as above.
+
+### Undo a rename from a shell
+
+```bash
+diro rename --undo
+```
+
+It looks at the newest job in the journal that has not been undone. If that job is not a rename, it refuses and changes nothing: "Not undone: newest job is not a rename", then "Undo it in the app." and "Nothing was undone." With no rename at all: "Nothing to undo: no rename found." Both exit 1. A rename that a saved task made can be undone, and the listing says where it came from: "Made by diro rename", "Made by task Tidy names" or "Made in the app".
+
+The listing comes first: "Undo rename of 2 files", the origin, then one row a name, the present name first: "trip-0001.jpg back to IMG_0001.jpg". Then the question, starting on No: "Undo rename of 2 files? y or n". With no terminal to ask, it prints the question and "Answered no: there is no terminal to ask." and exits 1. `--yes` skips only that question, and `--dry-run` lists and says "Nothing was undone." The result is "Undone: 2 names back." or "Undone: 1 of 2 names back." and then "Not undone: NAME" with the reason for each. A second `--undo` finds the first one already undone. `--undo` stands alone: with names, rules or `--script` it is wrong use, exit 2.
+
+There is no `--edit` for the editor. The batch rename's editor stays in the app.
 
 ## Limits
 
-- Details placeholders such as `{meta:exif.date}` are not in the list of placeholders, since no values are fed to them in this build. A template typed by hand with one makes every row a problem: "Problem, no value for {meta:exif.date}". [Known limits](known-limits.md#batch-rename) says it too.
+- A rename that reads file details cannot be saved as a task, only as a script.
 - The commands inside a batch, Next problem, Say both names, Make names unique and the rest, have no keys. Each is reached by Enter on a row, since the palette cannot open over a dialog.
 - The plan is made again after every change, on the app's thread. That is fast for hundreds of files and has not been timed for 10,000.
 - Back from an editor in a terminal, diroxide says "Back in diroxide, photos", and the open "Done editing?" question is not said again.
 - No Windows editor other than the default has been tried.
-- Plain letters and the Unicode form are not in the Tidy list of Add a rule yet. A preset or recipe file holds them, as described above.
 - Plain letters changes only accented Latin letters. Letters of other scripts stay as they are.
 - Nothing about how the care row for a change of form reads on a screen reader or a Braille display has been heard yet.
-- `diro rename` has no `--format`, `--accept-care`, `--skip-problems`, `--sort`, `--undo` or `--edit` option yet.
+- `diro rename` has no `--edit` option. The editor for names is in the app only.
+- Nothing about the new rows and lines of this guide has been heard on a screen reader or a Braille display yet.
 
 ## See also
 
