@@ -18,7 +18,9 @@ use std::sync::Arc;
 
 use diroxide_config::{Paths, write_atomic};
 use diroxide_core::{JobId, Place};
-use diroxide_meta::tags::{TagLeftover, read_tags, tag_leftover, tag_swap_plan, write_tags};
+use diroxide_meta::tags::{
+    TagLeftover, read_tags, tag_leftover, tag_link_count, tag_swap_plan, write_tags,
+};
 use diroxide_vfs::{CancelToken, Registry};
 
 use super::{Runtime, lock};
@@ -68,6 +70,8 @@ fn read_one(place: &Place) -> TagsRead {
             place: place.clone(),
             result: Err(not_here_line(place)),
             leftovers: Vec::new(),
+            hard_links: None,
+            streams: 0,
         };
     };
     let path = Path::new(path);
@@ -75,6 +79,37 @@ fn read_one(place: &Place) -> TagsRead {
         place: place.clone(),
         result: read_tags(path).map_err(|refused| refused.line()),
         leftovers: leftovers_beside(path),
+        hard_links: tag_link_count(path),
+        streams: streams_not_kept(place),
+    }
+}
+
+/// How many streams the file carries that a tag write's copy would not
+/// keep: the streams only, never the file's own data and never an item
+/// the system manages. A place that cannot list them counts none; off
+/// Windows the count is none.
+fn streams_not_kept(place: &Place) -> usize {
+    #[cfg(windows)]
+    {
+        use diroxide_vfs::{ExtendedKind, LocalProvider, OpContext, Provider};
+        let local = LocalProvider::new();
+        let Some(extended) = local.as_extended() else {
+            return 0;
+        };
+        extended
+            .list_extended(place, &OpContext::new())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter(|item| item.kind == ExtendedKind::Stream && !item.system_managed)
+                    .count()
+            })
+            .unwrap_or(0)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = place;
+        0
     }
 }
 

@@ -11,15 +11,18 @@
 //!    Vorbis comments, Ogg Vorbis, M4A. An MP3 with an APE tag, a FLAC with
 //!    ID3 in front, every other kind, a read-only file, a file that is not
 //!    audio or is damaged, a file over its cap (256 MB for Ogg and M4A,
-//!    2 GB for MP3 and FLAC), and a folder with no room for a copy are
+//!    2 GB for MP3 and FLAC), a file with other names (hard links, which
+//!    would keep the old tags), and a folder with no room for a copy are
 //!    refused in words that start with the file's name ([`TagRefused`]).
 //! 2. **Write** ([`write_tags`]): the checks again; the original's fields,
 //!    its sound's facts and a fingerprint of its audio read; the file
-//!    copied beside itself under a plain new name; the tags written into
-//!    the copy (every writable tag it has, the ID3 version kept) and the
-//!    copy flushed; the copy read afresh and its fields, facts and
-//!    fingerprint compared. Any failure removes the copy and leaves the
-//!    original as it was.
+//!    copied beside itself under a plain new name, on Unix made with the
+//!    original's mode from the start; the tags written into the copy
+//!    (every writable tag it has, the ID3 version kept) and the copy
+//!    flushed; the copy read afresh and its fields, facts and fingerprint
+//!    compared; then the copy given the original's owner and group (Unix),
+//!    its permissions, and its creation time (Windows). Any failure removes
+//!    the copy and leaves the original as it was.
 //! 3. **The swap** ([`tag_swap_plan`]), one engine job of kind
 //!    `JobKind::EditTags` with one undo: the original renamed aside to a
 //!    numbered name, the copy renamed to the original's name, and the old
@@ -215,6 +218,13 @@ pub enum TagRefusal {
     NothingChanged,
     /// The file or its folder could not be reached; the system's words.
     Place(String),
+    /// The file has other names (hard links); a copy put in this name's
+    /// place would leave them with the old tags.
+    OtherNames,
+    /// The copy could not be given the original's permissions.
+    RightsNotKept,
+    /// The copy could not be given the original's owner or group (Unix).
+    OwnerNotKept,
 }
 
 impl TagRefusal {
@@ -269,6 +279,9 @@ impl TagRefused {
             TagRefusal::BadValue(field) => format!("{name}: {}.", field.tag_value_rule()),
             TagRefusal::NothingChanged => format!("{name}: no tag changed."),
             TagRefusal::Place(why) => format!("{name}: {why}."),
+            TagRefusal::OtherNames => format!("{name}: other names keep the old tags."),
+            TagRefusal::RightsNotKept => format!("{name}: rights not kept; not written."),
+            TagRefusal::OwnerNotKept => format!("{name}: owner not kept; not written."),
         }
     }
 }
@@ -296,6 +309,9 @@ fn check(path: &Path) -> Result<Checked, TagRefusal> {
         .map_err(|e| TagRefusal::from_io(&e))?
         .ok_or(TagRefusal::NotAudio)?;
     let kind = offered(file_type, &file_name(path)).ok_or(TagRefusal::KindNotWritten)?;
+    if tag_link_count(path).is_some_and(|links| links >= 2) {
+        return Err(TagRefusal::OtherNames);
+    }
     if meta.permissions().readonly() {
         return Err(TagRefusal::ReadOnly);
     }
@@ -310,6 +326,41 @@ fn check(path: &Path) -> Result<Checked, TagRefusal> {
     }
     room_for_copy(path, size)?;
     Ok(Checked { kind, size })
+}
+
+/// How many names (hard links) the file at `path` has, following a link
+/// to its file as the checks do; `None` when it cannot be read. On Unix
+/// the standard library's count; on Windows the local provider's, read
+/// from the file's handle. A symbolic link on Windows gives `None`, since
+/// the provider's count would be the link's own. A file with two or more
+/// is refused: the copy put in this name's place would leave the other
+/// names with the old tags.
+pub fn tag_link_count(path: &Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(path).ok().map(|meta| meta.nlink())
+    }
+    #[cfg(windows)]
+    {
+        if std::fs::symlink_metadata(path)
+            .ok()?
+            .file_type()
+            .is_symlink()
+        {
+            return None;
+        }
+        let place = Place::parse(&path.display().to_string()).ok()?;
+        LocalProvider::new()
+            .stat(&place, &OpContext::new())
+            .ok()?
+            .hard_links
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
+        None
+    }
 }
 
 /// Whether the file's folder has room for a copy of it and a margin, as
@@ -451,14 +502,17 @@ fn write_checked(
         return Err(TagRefusal::NothingChanged);
     }
 
-    let (staged, mut copy) = make_staged(path)?;
+    let original = std::fs::metadata(path).map_err(|e| TagRefusal::from_io(&e))?;
+    let (staged, mut copy) = make_staged(path, &original)?;
     let written = (|| {
         let mut source = File::open(path).map_err(|e| TagRefusal::from_io(&e))?;
         io::copy(&mut source, &mut copy).map_err(|e| TagRefusal::from_io(&e))?;
         copy.sync_all().map_err(|e| TagRefusal::from_io(&e))?;
         drop(copy);
         write_into(&staged, &asked, minor)?;
-        verify(&staged, checked.kind, &expected, sound, print)
+        let fields = verify(&staged, checked.kind, &expected, sound, print)?;
+        keep_original_rights(&staged, &original)?;
+        Ok(fields)
     })();
     match written {
         Ok(fields) => Ok(StagedTags {
@@ -472,25 +526,65 @@ fn write_checked(
             // untouched.
             let _ = std::fs::remove_file(&staged);
             Err(match why {
-                TagRefusal::NoRoom | TagRefusal::ReadOnly | TagRefusal::Place(_) => why,
+                TagRefusal::NoRoom
+                | TagRefusal::ReadOnly
+                | TagRefusal::Place(_)
+                | TagRefusal::RightsNotKept
+                | TagRefusal::OwnerNotKept => why,
                 _ => TagRefusal::FailedCheck,
             })
         }
     }
 }
 
+/// Gives the checked copy what the original has that a plain copy would
+/// not, in this order: on Unix its owner and group (a change of owner
+/// clears the set-id bits, so it comes first), then its permissions on
+/// every system, then on Windows its creation time. The modified time
+/// stays the time of the write. A creation time that cannot be set is
+/// not a refusal; permissions, an owner or a group that cannot be kept
+/// are.
+fn keep_original_rights(staged: &Path, original: &std::fs::Metadata) -> Result<(), TagRefusal> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::os::unix::fs::chown(staged, Some(original.uid()), Some(original.gid()))
+            .map_err(|_| TagRefusal::OwnerNotKept)?;
+    }
+    std::fs::set_permissions(staged, original.permissions())
+        .map_err(|_| TagRefusal::RightsNotKept)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileTimesExt;
+        if let Ok(created) = original.created()
+            && let Ok(file) = OpenOptions::new().write(true).open(staged)
+        {
+            let _ = file.set_times(std::fs::FileTimes::new().set_created(created));
+        }
+    }
+    Ok(())
+}
+
 /// Makes the staged copy's file beside the original, never over a file
-/// that exists.
-fn make_staged(path: &Path) -> Result<(PathBuf, File), TagRefusal> {
+/// that exists. On Unix the copy is made with the original's mode (its
+/// file-type bits masked off), so it is never more open than the
+/// original while its bytes are written; the system's mask can only
+/// narrow it.
+fn make_staged(path: &Path, original: &std::fs::Metadata) -> Result<(PathBuf, File), TagRefusal> {
     let folder = path.parent().unwrap_or_else(|| Path::new(""));
     let name = file_name(path);
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        options.mode(original.permissions().mode() & 0o777);
+    }
+    #[cfg(not(unix))]
+    let _ = original;
     for n in 1..1000 {
         let staged = folder.join(staged_tag_name(&name, n));
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&staged)
-        {
+        match options.open(&staged) {
             Ok(file) => return Ok((staged, file)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(TagRefusal::from_io(&e)),

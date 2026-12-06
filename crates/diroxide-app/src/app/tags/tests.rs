@@ -323,9 +323,11 @@ fn one_file_is_read_into_the_form_written_and_undone() {
     let mut f = fixture(&[("song.mp3", original.clone())]);
     let said = f.run(ids::EDIT_TAGS);
     assert_eq!(said[0], "Reading tags of song.mp3");
-    let title = "Tags of song.mp3: 3, ID3 version 2";
+    let title = "Tags of song.mp3: 3 filled, ID3 version 2";
     assert_eq!(f.title(), title);
-    assert_eq!(cells(title), 34);
+    assert_eq!(cells(title), 41);
+    // The count and its word end at cell 26.
+    assert_eq!(cells("Tags of song.mp3: 3 filled"), 26);
     let rows = f.rows();
     assert_eq!(rows[0], "Title: Example Song");
     assert_eq!(rows[1], "Artist: Ada Example");
@@ -359,10 +361,12 @@ fn one_file_is_read_into_the_form_written_and_undone() {
     assert_eq!(
         f.listing(),
         [
-            "Tag title: New Title, was Example Song",
-            "Tag track: 3 of 12, was empty",
+            "Title: New Title, was Example Song",
+            "Track: 3 of 12, was empty",
         ]
     );
+    assert_eq!(cells("Title: New Title, was Example Song"), 34);
+    assert_eq!(cells("Title: Crow song, was Example Song"), 34);
     for line in f.listing() {
         fits(&line);
     }
@@ -415,7 +419,7 @@ fn escape_writes_nothing() {
     let effects = f.app.dialog_escape();
     let said = f.settle(effects);
     assert_eq!(said.last().unwrap(), "Nothing written yet.");
-    assert_eq!(f.title(), "Tags of song.mp3: 3, ID3 version 2");
+    assert_eq!(f.title(), "Tags of song.mp3: 3 filled, ID3 version 2");
     let effects = f.app.dialog_escape();
     let said = f.settle(effects);
     assert_eq!(said.last().unwrap(), "Nothing written.");
@@ -443,10 +447,11 @@ fn several_files_say_several_values_and_list_every_file() {
     assert_eq!(
         f.listing(),
         [
-            "a.mp3: title Same, was First",
-            "b.mp3: title Same, was Second",
+            "a.mp3, title: Same, was First",
+            "b.mp3, title: Same, was Second",
         ]
     );
+    assert_eq!(cells("a.mp3, title: Same, was First"), 29);
     let said = f.yes();
     assert!(
         said.iter()
@@ -513,8 +518,178 @@ fn a_leftover_beside_a_file_is_said_first_and_refuses_the_write() {
     assert_eq!(said[first + 1], "song.mp3: no write until that is gone.");
     fits(&said[first]);
     fits(&said[first + 1]);
-    assert!(f.app.dialogs.is_empty() || f.title() != "Tags of song.mp3: 3, ID3 version 2");
+    assert!(f.app.dialogs.is_empty() || f.title() != "Tags of song.mp3: 3 filled, ID3 version 2");
     assert_eq!(f.names(), ["song.mp3", "song.mp3.diro-old-1"]);
+}
+
+// ---------------------------------------------------------------------
+// What the copy keeps (lane LF2, item 2a).
+
+#[test]
+fn a_hard_linked_file_is_refused_and_opens_no_form() {
+    let mut f = fixture(&[("song.mp3", song("Example Song"))]);
+    std::fs::hard_link(f.folder.join("song.mp3"), f.folder.join("other.mp3")).unwrap();
+    let said = f.run(ids::EDIT_TAGS);
+    let line = "song.mp3: other names keep the old tags.";
+    assert!(said.contains(&line.to_owned()), "{said:?}");
+    assert_eq!(cells(line), 40);
+    assert!(said.contains(&NO_FILE.to_owned()), "{said:?}");
+    assert!(f.app.dialogs.is_empty());
+    assert_eq!(f.names(), ["other.mp3", "song.mp3"]);
+}
+
+/// The form opened from a read made by hand, as the runtime answers it,
+/// with a count of names and of streams the harness sets.
+fn form_read_by_hand(f: &mut Fixture, hard_links: Option<u64>, streams: usize) {
+    let path = f.folder.join("song.mp3");
+    let read = TagsRead {
+        place: place(&path),
+        result: Ok(diroxide_meta::tags::read_tags(&path).unwrap()),
+        leftovers: Vec::new(),
+        hard_links,
+        streams,
+    };
+    let effects = f.app.tags_read(JobId::new(900), 900, vec![read], false);
+    f.settle(effects);
+    assert_eq!(f.title(), "Tags of song.mp3: 3 filled, ID3 version 2");
+}
+
+#[test]
+fn an_unknown_count_of_names_is_said_before_the_values() {
+    let mut f = fixture(&[("song.mp3", song("Example Song"))]);
+    form_read_by_hand(&mut f, None, 0);
+    f.enter("field-0");
+    f.answer("Crow song");
+    let said = f.enter("write");
+    assert_eq!(said[0], "Write 1 tag to 1 file? No is the default. y or n");
+    let listing = f.listing();
+    assert_eq!(listing[0], "song.mp3 may have other names.");
+    assert_eq!(cells(&listing[0]), 30);
+    assert_eq!(listing.len(), 2);
+    for line in &listing {
+        fits(line);
+    }
+}
+
+#[test]
+fn streams_a_copy_does_not_keep_are_said_before_the_values() {
+    let mut f = fixture(&[("song.mp3", song("Example Song"))]);
+    form_read_by_hand(&mut f, Some(1), 1);
+    f.enter("field-0");
+    f.answer("Crow song");
+    f.enter("write");
+    let listing = f.listing();
+    assert_eq!(listing[0], "song.mp3: 1 stream is not kept.");
+    assert_eq!(cells(&listing[0]), 31);
+    assert_eq!(listing.len(), 2);
+
+    let two = streams_not_kept_line("song.mp3", 2);
+    assert_eq!(two, "song.mp3: 2 streams are not kept.");
+    assert_eq!(cells(&two), 33);
+
+    // A file with none, and a known count, gets no such line.
+    let mut f = fixture(&[("song.mp3", song("Example Song"))]);
+    form_read_by_hand(&mut f, Some(1), 0);
+    f.enter("field-0");
+    f.answer("Crow song");
+    f.enter("write");
+    assert_eq!(f.listing().len(), 1);
+}
+
+#[test]
+fn the_runtime_reads_one_name_for_a_plain_file() {
+    let mut f = fixture(&[("song.mp3", song("Example Song"))]);
+    f.run(ids::EDIT_TAGS);
+    f.enter("field-0");
+    f.answer("Crow song");
+    f.enter("write");
+    // A file made here has one name and no stream: only its value.
+    assert_eq!(f.listing().len(), 1);
+}
+
+#[test]
+fn the_forms_help_says_where_cancel_stops() {
+    let sentence = "Cancel stops a write between files, never inside one.";
+    assert!(FORM_HELP.ends_with(sentence));
+    assert_eq!(cells(sentence), 53);
+    let mut f = fixture(&[("song.mp3", song("Example Song"))]);
+    f.run(ids::EDIT_TAGS);
+    match f.app.dialogs.last() {
+        Some((_, Dialog::Choose { list, .. })) => {
+            assert!(list.help().ends_with(sentence), "{}", list.help());
+        }
+        other => panic!("not the form: {other:?}"),
+    }
+}
+
+// ---------------------------------------------------------------------
+// The cleanup's undo (lane LF2, item 2).
+
+/// A trash record as the journal gives it back.
+fn trash_record(places: &[Place]) -> UndoRecord {
+    UndoRecord {
+        job: Some(JobId::new(41)),
+        kind: Some(JobKind::Trash),
+        trashed: places.to_vec(),
+        ..UndoRecord::default()
+    }
+}
+
+#[test]
+fn undo_of_a_cleanup_says_the_copies_stay_and_starts_nothing() {
+    let mut f = fixture(&[("song.mp3", song("Example Song"))]);
+    let copy = place(&f.folder.join("song.mp3.diro-tags.tmp"));
+    // A rename before it, as the log would hold it.
+    let rename = UndoRecord {
+        job: Some(JobId::new(40)),
+        kind: Some(JobKind::Rename),
+        moves: vec![(
+            place(&f.folder.join("old.mp3")),
+            place(&f.folder.join("song.mp3")),
+        )],
+        ..UndoRecord::default()
+    };
+    f.app.undo.record(rename.clone());
+    let cleanup = trash_record(std::slice::from_ref(&copy));
+    assert!(is_tag_cleanup(&cleanup));
+    f.app.undo.record(cleanup);
+    f.app.requests.clear();
+    let effects = f.app.dispatch(&Command::new(ids::UNDO));
+    let said: Vec<String> = effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Announce(message) => Some(message.text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(said, [CLEANUP_NOT_UNDONE]);
+    assert_eq!(cells(CLEANUP_NOT_UNDONE), 40);
+    // No job was started: no flow, nothing asked of the runtime.
+    assert!(f.app.flows.is_empty());
+    assert!(f.app.requests.is_empty());
+    // The next Undo reaches the rename.
+    assert_eq!(f.app.undo.last(), Some(&rename));
+}
+
+#[test]
+fn a_trash_record_of_an_ordinary_file_is_not_a_cleanup() {
+    let dir = tempfile::tempdir().unwrap();
+    let song = place(&dir.path().join("song.mp3"));
+    let copy = place(&dir.path().join("song.mp3.diro-tags-2.tmp"));
+    let old = place(&dir.path().join("song.mp3.diro-old-1"));
+    assert!(is_tag_cleanup(&trash_record(std::slice::from_ref(&copy))));
+    assert!(!is_tag_cleanup(&trash_record(std::slice::from_ref(&song))));
+    // Every trashed place must be a copy's.
+    assert!(!is_tag_cleanup(&trash_record(&[copy.clone(), song])));
+    assert!(!is_tag_cleanup(&trash_record(&[old])));
+    assert!(!is_tag_cleanup(&trash_record(&[])));
+    // A job of another kind, or one that also moved, is not.
+    let mut other = trash_record(std::slice::from_ref(&copy));
+    other.kind = Some(JobKind::DeletePermanently);
+    assert!(!is_tag_cleanup(&other));
+    let mut moved = trash_record(std::slice::from_ref(&copy));
+    moved.moves = vec![(copy.clone(), copy)];
+    assert!(!is_tag_cleanup(&moved));
 }
 
 // ---------------------------------------------------------------------

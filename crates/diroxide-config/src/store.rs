@@ -20,6 +20,7 @@ use std::fmt;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use toml_edit::{DocumentMut, Item, Table as EditTable};
 
@@ -215,6 +216,13 @@ pub(crate) fn back_up(path: &Path, text: &str) -> String {
 
 /// Writes a file atomically: to `NAME.new` beside it, flushed to the disk,
 /// then renamed over the old file. The folder is made when it is missing.
+///
+/// On Windows another program (a scanner, the indexer) may hold a file
+/// just written open without sharing it for delete, and the rename over
+/// it is then refused with os error 5 for a moment. The temporary file's
+/// create and the rename are tried again then, a few milliseconds apart,
+/// at most a quarter of a second in all for one save
+/// (`when_held_briefly`); a refusal that lasts is said as before.
 pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
     if let Some(folder) = path.parent()
         && !folder.as_os_str().is_empty()
@@ -224,12 +232,45 @@ pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
     let mut temporary = path.as_os_str().to_owned();
     temporary.push(".new");
     let temporary = PathBuf::from(temporary);
+    let mut waited = Duration::ZERO;
     {
-        let mut file = fs::File::create(&temporary)?;
+        let mut file = when_held_briefly(&mut waited, || fs::File::create(&temporary))?;
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
     }
-    fs::rename(&temporary, path)
+    when_held_briefly(&mut waited, || fs::rename(&temporary, path))
+}
+
+/// Runs a step of a save, and on Windows tries it again while another
+/// program holds a file for a moment: access denied (os error 5), a
+/// sharing violation (32) or a lock violation (33), decided by the
+/// error's code, never its kind or its words, which change with the
+/// system's language. The wait starts at 5 milliseconds and doubles; it
+/// comes only after a failure, and `waited`, shared by one save's steps,
+/// keeps the whole within 250 milliseconds. Then the last error is
+/// returned as it is. Elsewhere the step runs once.
+pub(crate) fn when_held_briefly<T>(
+    waited: &mut Duration,
+    mut step: impl FnMut() -> io::Result<T>,
+) -> io::Result<T> {
+    /// The most one save waits in all for files held by another program.
+    const MOST_HELD_WAIT: Duration = Duration::from_millis(250);
+    let mut pause = Duration::from_millis(5);
+    loop {
+        match step() {
+            Err(error)
+                if cfg!(windows)
+                    && matches!(error.raw_os_error(), Some(5 | 32 | 33))
+                    && *waited < MOST_HELD_WAIT =>
+            {
+                let wait = pause.min(MOST_HELD_WAIT - *waited);
+                std::thread::sleep(wait);
+                *waited += wait;
+                pause = pause.saturating_mul(2);
+            }
+            other => return other,
+        }
+    }
 }
 
 /// Writes one of the read-only references beside the owner's files, such

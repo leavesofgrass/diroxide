@@ -32,7 +32,8 @@ use toml_edit::DocumentMut;
 
 use crate::paths::Paths;
 use crate::store::{
-    ConfigProblem, Loaded, ReadText, line_of, read_text, set_in_document, write_atomic,
+    ConfigProblem, Loaded, ReadText, line_of, read_text, set_in_document, when_held_briefly,
+    write_atomic,
 };
 use crate::tasks::TaskConfig;
 
@@ -463,20 +464,35 @@ fn put_new(
     }
     let unfinished = unfinished_name(path);
     let leftover = fs::symlink_metadata(&unfinished).is_ok_and(|meta| meta.is_file());
-    let written = fs::File::create(&unfinished).and_then(|mut file| {
-        write(&mut file, text.as_bytes())?;
-        file.sync_all()
-    });
-    let placed = written.and_then(|()| match fs::hard_link(&unfinished, path) {
-        Ok(()) => {
-            // The task is in place; a second name left here is replaced
-            // by the next save under it.
-            let _ = fs::remove_file(&unfinished);
-            Ok(())
+    // On Windows a file another program holds for a moment refuses the
+    // create or the link; each is tried again briefly, by the error's
+    // code, before the fallbacks below (so "exists already" is never
+    // tried again, and a refused link is not taken for no hard links).
+    let mut waited = std::time::Duration::ZERO;
+    let written =
+        when_held_briefly(&mut waited, || fs::File::create(&unfinished)).and_then(|mut file| {
+            write(&mut file, text.as_bytes())?;
+            file.sync_all()
+        });
+    let placed = written.and_then(|()| {
+        match when_held_briefly(&mut waited, || fs::hard_link(&unfinished, path)) {
+            Ok(()) => {
+                // The task is in place; a second name left here is replaced
+                // by the next save under it.
+                let _ = fs::remove_file(&unfinished);
+                Ok(())
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(error),
+            // Still held after the wait: said, never taken for a volume with
+            // no hard links.
+            Err(error) if cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33)) => {
+                Err(error)
+            }
+            Err(_) if fs::symlink_metadata(path).is_ok() => {
+                Err(io::ErrorKind::AlreadyExists.into())
+            }
+            Err(_) => fs::rename(&unfinished, path),
         }
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(error),
-        Err(_) if fs::symlink_metadata(path).is_ok() => Err(io::ErrorKind::AlreadyExists.into()),
-        Err(_) => fs::rename(&unfinished, path),
     });
     if placed.is_err() {
         // Only this save's own unfinished file, never the task's.
@@ -857,4 +873,124 @@ mod tests {
         }
         assert_eq!(cuts, text.len() + 1);
     }
+
+    // -----------------------------------------------------------------
+    // A save over a task file another program holds (lane LF2, item 8).
+
+    /// The task saved new, then the same task with one value changed.
+    fn saved_and_changed(paths: &Paths) -> (PathBuf, TaskConfig, TaskConfig) {
+        let photos = read_task(PHOTOS, "photos-to-nas").unwrap();
+        let path = save_task(paths, &photos, None).unwrap().path;
+        let mut changed = photos.clone();
+        changed.mode = Some(crate::tasks::TaskSyncMode::BothWays);
+        (path, photos, changed)
+    }
+
+    /// The task file opened as a scanner might: sharing reads and writes,
+    /// not delete, so a rename over it is refused while it is open.
+    #[cfg(windows)]
+    fn held_without_delete(path: &Path) -> fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        const SHARE_READ_AND_WRITE: u32 = 1 | 2;
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(SHARE_READ_AND_WRITE)
+            .open(path)
+            .unwrap()
+    }
+
+    /// The step 1 proof, turned into the test of the fix: an edit while
+    /// the task file is held is refused by the system (os error 5 or 32
+    /// before the fix); a hold let go from another thread after a few
+    /// tens of milliseconds is waited out.
+    #[cfg(windows)]
+    #[test]
+    fn an_edit_waits_out_a_short_hold_on_the_task_file() {
+        let dir = scratch();
+        let paths = Paths::new(dir.path().join("config"), dir.path().join("state"));
+        let (path, photos, changed) = saved_and_changed(&paths);
+        let held = held_without_delete(&path);
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+            drop(held);
+        });
+        let saved = save_task(&paths, &changed, Some(&photos));
+        release.join().unwrap();
+        saved.unwrap();
+        let after = fs::read_to_string(&path).unwrap();
+        assert!(after.contains("mode = \"both-ways\""), "{after}");
+        assert!(!unfinished_name(&path).exists());
+    }
+
+    /// A hold that lasts still gives the error after the bounded wait,
+    /// in diroxide's words with the system's after them; the task file
+    /// is as it was.
+    #[cfg(windows)]
+    #[test]
+    fn a_hold_that_lasts_is_said_after_a_bounded_wait() {
+        let dir = scratch();
+        let paths = Paths::new(dir.path().join("config"), dir.path().join("state"));
+        let (path, photos, changed) = saved_and_changed(&paths);
+        let before = fs::read_to_string(&path).unwrap();
+        let held = held_without_delete(&path);
+        let started = std::time::Instant::now();
+        let refused = save_task(&paths, &changed, Some(&photos)).unwrap_err();
+        let waited = started.elapsed();
+        drop(held);
+        assert!(
+            refused.starts_with("Task photos-to-nas not saved: "),
+            "{refused}"
+        );
+        assert!(
+            waited >= std::time::Duration::from_millis(200),
+            "{waited:?}"
+        );
+        assert!(waited < std::time::Duration::from_secs(2), "{waited:?}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), before);
+    }
+
+    /// The other reading, ruled out: a removed name whose file is still
+    /// open (sharing everything) can be made again at once.
+    #[cfg(windows)]
+    #[test]
+    fn a_removed_temporary_name_can_be_made_again_at_once() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const SHARE_ALL: u32 = 1 | 2 | 4;
+        let dir = scratch();
+        let name = dir.path().join("task.toml.new");
+        fs::write(&name, "first").unwrap();
+        let open = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(SHARE_ALL)
+            .open(&name)
+            .unwrap();
+        fs::remove_file(&name).unwrap();
+        fs::write(&name, "second").unwrap();
+        drop(open);
+        assert_eq!(fs::read_to_string(&name).unwrap(), "second");
+    }
+
+    /// Many new saves, each followed by an edit, each in its own folder:
+    /// on every system. Each save flushes to the disk twice, so on
+    /// Windows 200 took about 1.9 seconds here; 100 are checked within a
+    /// bound that load cannot break.
+    #[test]
+    fn many_saves_each_followed_by_an_edit_pass() {
+        let started = std::time::Instant::now();
+        for _ in 0..SAVES_THEN_EDITS {
+            let dir = scratch();
+            let paths = Paths::new(dir.path().join("config"), dir.path().join("state"));
+            let (path, photos, changed) = saved_and_changed(&paths);
+            save_task(&paths, &changed, Some(&photos)).unwrap();
+            assert!(!unfinished_name(&path).exists());
+        }
+        let took = started.elapsed();
+        assert!(
+            took < std::time::Duration::from_secs(SAVES_LIMIT_SECS),
+            "{took:?}"
+        );
+    }
+
+    const SAVES_THEN_EDITS: usize = 100;
+    const SAVES_LIMIT_SECS: u64 = 5;
 }

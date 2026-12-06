@@ -547,8 +547,8 @@ mod tests {
     }
 
     /// Safety rule 4: the asks and notes that carry the key print none of
-    /// it. (`SignatureCheck` is ops', whose own `Debug` prints the key: a
-    /// contract request; no line of this crate formats it alone.)
+    /// it. (`SignatureCheck` is ops', whose own `Debug` hides the key as
+    /// "set, hidden" since lane LF2.)
     #[test]
     fn the_verify_ask_and_its_note_print_no_key_and_no_key_path() {
         use diroxide_ops::crypt::MinisignKey;

@@ -75,7 +75,7 @@ pub enum RuleError {
     #[error("no placeholder {0}")]
     UnknownPlaceholder(String),
     /// A date format holds none of the date's letters.
-    #[error("date format {0} has no YYYY, MM or DD")]
+    #[error("no date letters in format {0}")]
     BadDateFormat(String),
     /// The counter is padded wider than [`MAX_COUNTER_WIDTH`].
     #[error("counter wider than 20 digits")]
@@ -104,7 +104,8 @@ impl RuleError {
                 "Choose one from the list of placeholders.".to_owned()
             }
             RuleError::BadDateFormat(_) => {
-                "Use capital YYYY, MM and DD, and HH, mm, ss for the time.".to_owned()
+                "Use YYYY, YY, MM, DD, HH, mm or ss. Capitals count: MM is the month, mm the minutes."
+                    .to_owned()
             }
             RuleError::CounterTooWide => "Use a width of 20 digits or fewer.".to_owned(),
         }
@@ -669,6 +670,19 @@ mod tests {
         assert_eq!(
             read_template("{modified:yyyy}"),
             Err(RuleError::BadDateFormat("yyyy".into()))
+        );
+        // The meaning first, then the format, then every letter.
+        let error = RecipeError {
+            pass: 1,
+            rule: 2,
+            several_passes: false,
+            error: RuleError::BadDateFormat("yyyy-mm-dd".into()),
+        };
+        assert_eq!(error.line(), "Rule 2: no date letters in format yyyy-mm-dd");
+        assert_eq!("Rule 2: no date letters in format".chars().count(), 33);
+        assert_eq!(
+            error.next_step(),
+            "Use YYYY, YY, MM, DD, HH, mm or ss. Capitals count: MM is the month, mm the minutes."
         );
         assert!(read_template("{meta:exif.date}").is_ok());
         assert!(read_template("{meta:}").is_err());

@@ -504,4 +504,29 @@ mod tests {
             assert!(verdict.line().chars().count() <= 40, "{}", verdict.line());
         }
     }
+
+    /// Safety rule 4: `{:?}` of a check holds no part of the key and no
+    /// part of its file's path.
+    #[test]
+    fn a_checks_debug_never_prints_the_minisign_key_or_its_path() {
+        let key_text = "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
+        let check =
+            SignatureCheck::detached(local("/work/report.pdf.minisig"), local("/work/report.pdf"));
+        let path = PathBuf::from("secretfolder").join("owner-key.pub");
+        for key in [
+            MinisignKey::Text(key_text.to_owned()),
+            MinisignKey::File(path),
+        ] {
+            let printed = format!("{:?}", check.clone().with_minisign_key(key));
+            assert!(printed.contains("set, hidden"), "{printed}");
+            assert!(!printed.contains("RWQf6"), "{printed}");
+            assert!(!printed.contains("Y7GFO3"), "{printed}");
+            assert!(!printed.contains("secretfolder"), "{printed}");
+            assert!(!printed.contains("owner-key"), "{printed}");
+        }
+        // With no key set it prints as before.
+        let printed = format!("{check:?}");
+        assert!(printed.contains("minisign_key: None"), "{printed}");
+        assert!(printed.contains("report.pdf"), "{printed}");
+    }
 }

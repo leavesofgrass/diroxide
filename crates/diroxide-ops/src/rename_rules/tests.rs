@@ -158,10 +158,20 @@ fn plain_letters_and_the_unicode_form_preview_like_any_rule() {
     let line = plan.rows()[0].line();
     assert_eq!(
         line,
-        "Care, form only, to NFC: cafe\u{301}.txt becomes caf\u{e9}.txt"
+        "Care, form only, to NFC: cafe\u{301}.txt, sounds the same"
     );
     assert!(line.starts_with("Care, form only, to NFC: "));
     assert_eq!(cells("Care, form only, to NFC: "), 25);
+    assert_eq!(
+        cells("Care, form only, to NFC: cafe.txt, sounds the same"),
+        50
+    );
+    // Without a form: the present name once, then the fact.
+    let mut no_form = plan.rows()[0].clone();
+    no_form.state = RowState::FormOnly { to: None };
+    no_form.old = "cafe.txt".into();
+    assert_eq!(no_form.line(), "Care, form only: cafe.txt, sounds the same");
+    assert_eq!(no_form.detail(), "form only, cafe.txt, sounds the same");
     assert_eq!(plan.needs_care(), 1);
     assert!(plan.rows()[0].state.renames());
     assert_eq!(plan.count_line(), "1 needs care. 1 of 2 will change.");

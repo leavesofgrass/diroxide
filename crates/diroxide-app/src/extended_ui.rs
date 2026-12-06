@@ -20,7 +20,7 @@
 //!   [`extended_name_problem`] (R30);
 //! - only text is edited, and text means valid UTF-8 with no control
 //!   character at all and no U+FEFF: [`extended_text`] (R31);
-//! - bytes are shown read only, the size first, then hex in lines of 16,
+//! - bytes are shown read only, the size first, then hex in lines of 8,
 //!   at most the first 4,096 bytes: [`extended_hex_lines`] (R32);
 //! - an item over the engine's cap is never changed, since Undo could not
 //!   keep it: [`EXTENDED_MOST_BYTES`].
@@ -39,8 +39,9 @@ pub const EXTENDED_MOST_BYTES: usize = 1 << 20;
 /// The most bytes of a value shown as hex (ruling R32).
 pub const EXTENDED_HEX_SHOWN: usize = 4096;
 
-/// The bytes on one hex line (ruling R32).
-const HEX_LINE: usize = 16;
+/// The bytes on one hex line: 8, so a full line is 23 cells (ruling R32
+/// said 16, 47 cells; the lead overruled it for a 40-cell display).
+const HEX_LINE: usize = 8;
 
 /// The longest new name, in bytes (ruling R30).
 pub const EXTENDED_NAME_MOST_BYTES: usize = 255;
@@ -372,7 +373,8 @@ pub fn already_there_line(name: &str) -> String {
 }
 
 /// A value shown read only (ruling R32): the size first, then hex in
-/// lines of 16 bytes, at most the first 4,096 bytes, then how many more.
+/// lines of 8 bytes (23 cells), at most the first 4,096 bytes (512
+/// lines), then how many more.
 pub fn extended_hex_lines(bytes: &[u8]) -> Vec<String> {
     let mut lines = vec![format!(
         "Bytes, read only: {}",
@@ -604,21 +606,22 @@ mod tests {
     }
 
     #[test]
-    fn bytes_are_shown_as_hex_in_lines_of_16_up_to_4096() {
+    fn bytes_are_shown_as_hex_in_lines_of_8_up_to_4096() {
         let lines = extended_hex_lines(&[0x00, 0x41, 0xff]);
         assert_eq!(lines, ["Bytes, read only: 3 bytes", "00 41 ff"]);
         cells(&lines[0], 25);
         let bytes: Vec<u8> = (0..=255u8).cycle().take(5000).collect();
         let lines = extended_hex_lines(&bytes);
         assert_eq!(lines[0], "Bytes, read only: 5.0 KB");
-        // 4,096 bytes are 256 lines of 16, then the count of the rest.
-        assert_eq!(lines.len(), 1 + 256 + 1);
-        assert_eq!(lines[1], "00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f");
+        // 4,096 bytes are 512 lines of 8, then the count of the rest.
+        assert_eq!(lines.len(), 1 + 512 + 1);
+        assert_eq!(lines[1], "00 01 02 03 04 05 06 07");
+        assert_eq!(lines[2], "08 09 0a 0b 0c 0d 0e 0f");
         let last = lines.last().unwrap();
         assert_eq!(last, "904 more bytes not shown");
         cells(last, 24);
-        // A line of 16 bytes fits the display less one cell.
-        assert_eq!(lines[1].chars().count(), 47);
+        // A full line of 8 bytes is 23 cells, well inside the display.
+        cells(&lines[1], 23);
     }
 
     #[test]

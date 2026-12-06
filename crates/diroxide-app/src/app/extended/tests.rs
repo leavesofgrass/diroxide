@@ -199,7 +199,7 @@ fn edit_value_shows_the_present_value_and_is_one_job_with_one_undo() {
     cells(done, 28);
     assert!(said.iter().any(|s| s == done), "{said:?}");
     // Everything said, in order: the lane's start line, the shared
-    // run_plan's generic start line (lane LF1's to change), the result.
+    // start line for this kind of job, the result.
     assert_eq!(
         said,
         [
@@ -238,7 +238,8 @@ fn the_same_value_changes_nothing_and_escape_says_so() {
     assert_eq!(same, ["Same value; nothing was changed."]);
     cells(&same[0], 32);
     let escaped = said(app.dialog_escape());
-    assert_eq!(escaped, ["Nothing was changed."]);
+    assert_eq!(escaped, ["user.note was not changed."]);
+    cells(&escaped[0], 26);
     // A value with a line break is not text, and is refused.
     enter(&mut app, &mut runtime, "edit");
     let refused = typed(&mut app, &mut runtime, "a\nb");
@@ -260,7 +261,8 @@ fn remove_asks_first_starting_on_no() {
     );
     // No: nothing changes.
     let no = run(&mut app, &mut runtime, ids::NO);
-    assert_eq!(no, ["user.icon stays."]);
+    assert_eq!(no, ["user.icon was not removed."]);
+    cells(&no[0], 26);
     assert!(fake.extended_now(&file, "user.icon").is_some());
     // From the value's list, then Yes.
     enter(&mut app, &mut runtime, "item:user.note");
@@ -316,6 +318,27 @@ fn add_checks_the_name_and_never_replaces() {
         "{said:?}"
     );
     assert_eq!(fake.extended_now(&file, "user.new").unwrap(), b"theirs");
+}
+
+#[test]
+fn escape_from_add_names_the_item_once_it_has_a_name() {
+    let fake = folder();
+    let (mut app, mut runtime) = started(&fake);
+    opened(&mut app, &mut runtime);
+    // The name field: no name exists yet.
+    enter(&mut app, &mut runtime, "add");
+    assert_eq!(app.dialog_purpose(), Some("ExtendedAddName"));
+    let escaped = said(app.dialog_escape());
+    assert_eq!(escaped, ["Nothing was added."]);
+    cells(&escaped[0], 18);
+    // The new item's value: its name is said.
+    enter(&mut app, &mut runtime, "add");
+    typed(&mut app, &mut runtime, "user.new");
+    assert_eq!(app.dialog_purpose(), Some("ExtendedAddValue"));
+    let escaped = said(app.dialog_escape());
+    assert_eq!(escaped, ["user.new was not added."]);
+    cells(&escaped[0], 23);
+    cells("user.note was not added.", 24);
 }
 
 #[test]

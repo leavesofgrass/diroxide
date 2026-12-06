@@ -14,14 +14,14 @@
 //!   file is said first, by name, and that file takes no new write until
 //!   it is gone (ruling R36). A file that is refused says why, its name
 //!   first.
-//! - **The form** is named "Tags of song.mp3: 5, ID3 version 2". Its rows
+//! - **The form** is named "Tags of song.mp3: 5 filled, ID3 version 2". Its rows
 //!   are the fields, the label first ("Title: Ada Example", "Artist:
 //!   empty"); with several files a field that differs says "several
 //!   values". Enter on a field types its value; a value the field cannot
 //!   take says the field's rule alone ("Track takes a number, or 3 of
 //!   12"). The last row writes.
 //! - **Write** lists every value that will be written, one row a field a
-//!   file ("Tag title: Ada Example, was Untitled"), and asks "Write 3 tags
+//!   file ("Title: Ada Example, was Untitled"), and asks "Write 3 tags
 //!   to 2 files?", starting on No. Nothing is staged before the Yes
 //!   (ruling R34). Then every file is staged off the input thread, a job
 //!   Cancel stops; a refusal or a cancel swaps nothing and the staged
@@ -31,7 +31,9 @@
 //! - **Undo** of a write this session holds runs the library's own undo
 //!   of each swap, the last file first (ruling R33); after a restart the
 //!   engine's undo puts the old file back and keeps the newer copy beside
-//!   it, and says so.
+//!   it, and says so. Undo of the trash job that sent a refused write's
+//!   staged copies away restores none: "Nothing undone: tag copies stay
+//!   in trash", and the next Undo reaches the job before it.
 //!
 //! **Edit labels as text** (ruling R35), the second half of this file:
 //! the marked files, one line a file ("report.pdf: Work, Urgent"), in a
@@ -68,7 +70,7 @@ use crate::tags_ui::{
 };
 
 /// The form's help.
-const FORM_HELP: &str = "Enter on a field changes it. The last row writes. Escape closes; nothing is written until you say yes.";
+const FORM_HELP: &str = "Enter on a field changes it. The last row writes. Escape closes; nothing is written until you say yes. Cancel stops a write between files, never inside one.";
 
 /// Edit tags on a place that is not of this computer (38 cells).
 pub(super) const NOT_HERE: &str = "Edit tags: files on this computer only";
@@ -93,6 +95,41 @@ pub(super) struct FormFile {
     pub(super) name: String,
     /// Its tags as read.
     pub(super) tags: Tags,
+    /// Its names (hard links); `None` when the count is not known.
+    pub(super) hard_links: Option<u64>,
+    /// The streams it carries that the write's copy would not keep.
+    pub(super) streams: usize,
+}
+
+/// A file whose count of names could not be read (30 cells for
+/// `song.mp3`): the write's copy would leave any other name with the old
+/// tags.
+pub(super) fn may_have_other_names_line(name: &str) -> String {
+    format!("{name} may have other names.")
+}
+
+/// A file's streams the write's copy does not keep: "song.mp3: 1 stream
+/// is not kept." (31 cells), "song.mp3: 2 streams are not kept." (33).
+pub(super) fn streams_not_kept_line(name: &str, streams: usize) -> String {
+    match streams {
+        1 => format!("{name}: 1 stream is not kept."),
+        n => format!("{name}: {n} streams are not kept."),
+    }
+}
+
+impl FormFile {
+    /// What the write's copy of this file would not keep, said before the
+    /// write's rows: an unknown count of names, then its streams.
+    fn not_kept_lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        if self.hard_links.is_none() {
+            lines.push(may_have_other_names_line(&self.name));
+        }
+        if self.streams > 0 {
+            lines.push(streams_not_kept_line(&self.name, self.streams));
+        }
+        lines
+    }
 }
 
 impl FormFile {
@@ -201,17 +238,18 @@ impl TagForm {
         rows
     }
 
-    /// A write row's words: "Tag title: Ada Example, was Untitled" for
-    /// one file; with several, the file's name first: "song.mp3: title
-    /// Ada Example, was Untitled".
+    /// A write row's words, one shape: the field, the new value, the old
+    /// one. "Title: Ada Example, was Untitled" for one file, the field's
+    /// label as the form's own row has it; with several, the file's name
+    /// first: "song.mp3, title: Ada Example, was Untitled".
     pub(super) fn write_row_words(&self, row: &WriteRow) -> String {
         let new = said(row.new.as_deref());
         let old = said(row.old.as_deref());
         if self.files.len() == 1 {
-            format!("Tag {}: {new}, was {old}", field_word(row.field))
+            format!("{}: {new}, was {old}", row.field.label())
         } else {
             let name = self.files.get(row.file).map_or("", |f| f.name.as_str());
-            format!("{name}: {} {new}, was {old}", field_word(row.field))
+            format!("{name}, {}: {new}, was {old}", field_word(row.field))
         }
     }
 
@@ -247,13 +285,13 @@ impl TagForm {
             .collect()
     }
 
-    /// The form's name: "Tags of song.mp3: 5, ID3 version 2"; with
+    /// The form's name: "Tags of song.mp3: 5 filled, ID3 version 2"; with
     /// several files "Tags of 3 files: ID3 version 2", the kind left out
     /// when they differ.
     pub(super) fn title(&self) -> String {
         match self.files.as_slice() {
             [one] => format!(
-                "Tags of {}: {}, {}",
+                "Tags of {}: {} filled, {}",
                 one.name,
                 one.tags.filled(),
                 one.tags.kind
@@ -387,6 +425,30 @@ pub(super) fn stopped_lines(swaps: &[TagSwap], report: &JobReport) -> (Vec<Strin
         lines.push(leftover_line(&swap.staged));
     }
     (lines, whole)
+}
+
+/// Undo of the trash job that sent a refused or cancelled write's staged
+/// copies away (40 cells).
+pub(super) const CLEANUP_NOT_UNDONE: &str = "Nothing undone: tag copies stay in trash";
+
+/// Whether an undo record is the cleanup of a tag write: a trash job that
+/// trashed at least one place, moved and made nothing, and every place it
+/// trashed is a staged copy's by name. By the names, so it holds for a
+/// record read back from the journal after a restart; a staged copy sent
+/// to the trash by hand is the same record, and stays in the trash too.
+pub(super) fn is_tag_cleanup(record: &UndoRecord) -> bool {
+    record.kind == Some(JobKind::Trash)
+        && !record.trashed.is_empty()
+        && record.moves.is_empty()
+        && record.created.is_empty()
+        && record.trashed.iter().all(|place| {
+            place.name().is_some_and(|name| {
+                matches!(
+                    tag_leftover(name),
+                    Some(diroxide_meta::tags::TagLeftover::Copy { .. })
+                )
+            })
+        })
 }
 
 /// The newer copies an engine undo of a tag write leaves beside the old
@@ -596,6 +658,8 @@ impl App {
                     place: file.place,
                     name,
                     tags,
+                    hard_links: file.hard_links,
+                    streams: file.streams,
                 }),
                 Err(line) => refused.push(line),
             }
@@ -777,14 +841,22 @@ impl App {
         effects
     }
 
-    /// The write row: every value listed, then the question, starting on
-    /// No (ruling R34). Nothing is staged before the Yes.
+    /// The write row: what a file's copy would not keep, one line a file
+    /// in the files' order; then every value; then the question, starting
+    /// on No (ruling R34). Nothing is staged before the Yes.
     fn ask_tag_write(&mut self, form: TagForm) -> Vec<Effect> {
         let rows = form.write_rows();
         if rows.is_empty() {
             return vec![self.say(Message::info("No tag changed."))];
         }
-        let listing = rows.iter().map(|row| form.write_row_words(row)).collect();
+        let mut listing: Vec<String> = form
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| rows.iter().any(|row| row.file == *at))
+            .flat_map(|(_, file)| file.not_kept_lines())
+            .collect();
+        listing.extend(rows.iter().map(|row| form.write_row_words(row)));
         let question = with_default_no(Message::question(&form.write_words()));
         self.open_organize(
             Dialog::Confirm {
@@ -960,6 +1032,12 @@ impl App {
     /// which keeps the newer copy beside the old file and says so. `None`
     /// for any other record.
     pub(super) fn tags_undo(&mut self, record: &UndoRecord) -> Option<Vec<Effect>> {
+        if is_tag_cleanup(record) {
+            // The staged copies of a refused or cancelled write stay in
+            // the trash: the record is dropped and nothing starts.
+            self.undo.pop();
+            return Some(vec![self.say(Message::info(CLEANUP_NOT_UNDONE))]);
+        }
         if record.kind != Some(JobKind::EditTags) {
             return None;
         }

@@ -1,6 +1,7 @@
 //! Tag editing and labels as text, their types in the app (alpha 6, lane
-//! GA): an audio file's tag form ("Tags of song.mp3: 5, ID3 version 2"),
-//! the write plan of changed fields, one job (`JobKind::EditTags`) with
+//! GA): an audio file's tag form ("Tags of song.mp3: 5 filled, ID3
+//! version 2"), the write plan of changed fields, one job
+//! (`JobKind::EditTags`) with
 //! one undo, the old files to the trash; and Edit labels as text, one line
 //! a file in the keyed editor buffer. Over the metadata crate's
 //! `diroxide_meta::tags` (lane RT).
@@ -97,6 +98,12 @@ pub struct TagsRead {
     /// The names an interrupted tag write left beside it, each as its
     /// line: "song.mp3.diro-old-1: left by a tag write".
     pub leftovers: Vec<String>,
+    /// How many names (hard links) the file has; `None` when the count
+    /// cannot be read, said before the write's question.
+    pub hard_links: Option<u64>,
+    /// How many streams it carries that the tag write's copy would not
+    /// keep: not the file's own data, not the system's; none off Windows.
+    pub streams: usize,
 }
 
 /// What the runtime answers a [`TagsAsk`].

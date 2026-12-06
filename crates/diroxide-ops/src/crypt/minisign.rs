@@ -27,14 +27,21 @@ pub const LEGACY_MAX: u64 = 256 * 1024 * 1024;
 /// How much of the data is read at a time.
 const CHUNK: usize = 64 * 1024;
 
-/// A minisign public key, as the owner gives it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A minisign public key, as the owner gives it. Its `Debug` says only
+/// that a key is set: never the key's text, never its file's path.
+#[derive(Clone, PartialEq, Eq)]
 pub enum MinisignKey {
     /// A pasted key: the one base64 line, or a `minisign.pub` file's two
     /// lines.
     Text(String),
     /// A public key file by its path.
     File(std::path::PathBuf),
+}
+
+impl std::fmt::Debug for MinisignKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("set, hidden")
+    }
 }
 
 /// A small file's text.
