@@ -60,6 +60,8 @@ When the panels' folder watchers report a change under either compared folder, t
 
 ### Keeping a plan
 
+"Save as task" and "Save as script" are the two rows right after "Compare again" in the plan, so they are there to choose while the plan is open. Save as task asks "Task name for this plan" and Escape says "No task was saved." Save as script lists the forms, "Save as script: choose a form", and Escape says "No script was saved." Save as script from a plan whose result is old stops with "Result is old: folders changed. Compare again first." A script chosen just before the notice arrives holds the rows as you saw them.
+
 Save as task keeps the plan's mode and its two folders as a saved task, to run again, and [Tasks](tasks.md) says how. Save as script writes the plan as a file to read and start yourself, and [Save as script](scripts.md) says what it holds and refuses. Neither one runs anything. A saved task, and a script in the diro form, compare again each time they run, so rows you left out or turned around are not kept.
 
 ## The question
@@ -78,7 +80,9 @@ The run is one job in the Jobs list, with one undo record. Cancel stops it and t
 
 Before it writes, the job reads again every place it will write over or remove. A step whose file changed after the compare is skipped, and says why: "changed since the compare; compare again". A name that is taken since then is skipped too, so a synchronize never overwrites what the compare did not see.
 
-Replacing a file sends the old one to the trash first. A removal goes to the trash. Where the place has no trash, such as some remote places, the row says "Delete for good there" before you answer, and the notes count them.
+Replacing a file sends the old one to the trash first. A removal goes to the trash. Where the place has no trash, such as some remote places, the plan says so before the rows: "1 change cannot be undone: no trash there.", and a row reads for example "Replace for good there: notes.txt, newer here, no trash there". The notes count them.
+
+Two places are refused in words before anything is planned. "Cannot compare: a panel shows a list" when a panel shows a plugin's list instead of a folder, and "No writing into an archive: backup.zip" when the mode would write into an archive, at the mode and at a row's direction. The modes stay open.
 
 Nothing here is a hidden step: the plan is what runs, in this order: the copies there, the copies here, each folder before what is inside it, and then the removals.
 
@@ -95,6 +99,9 @@ diro sync --dry-run photos backup
 - `--tolerance SECONDS`: times this close count as the same. 2 by default.
 - `--dry-run` or `-n`: print the plan and change nothing. The plan is lines, problems first, in the same short words as the window: "Copy there: plan.md, only here", "Replace there: notes.txt, newer here", "Trash there: old.txt, only there".
 - `--yes` or `-y`: run without asking. Without it the question starts on No: "Synchronize 2 items? y or n". With nobody to answer: "Nothing synchronized. Add --yes to run."
+- `--script FORM` prints the plan as a script, `diro`, `sh` or `powershell`, and runs nothing. Redirect it to a file. It asks nothing, and it refuses the same plans as the command does, with the same line and before any script is written: "Refused: some changes cannot be undone." and "Nothing was synchronized." on standard error. It is wrong use with `--yes` or `--dry-run`. [Save as script](scripts.md) says what a script holds.
+
+Every `diro sync` run that really starts is journaled like a job in the app, with the command line as its origin. A dry run and a `--script` never claim a journal. If the journal cannot be made: "Not run: no journal id: CAUSE".
 
 Nothing is replaced or removed for good from a shell. A plan that would change a place with no trash is refused before anything runs: "Refused: some changes cannot be undone." The run reads every place again first, as above, and Ctrl+C stops it.
 
@@ -103,7 +110,7 @@ The exit codes are 0 for done or a dry run, 1 for could not run, refused, a No, 
 ## Limits
 
 - The compare and the run start at once. They do not wait in the queue behind other jobs.
-- Compare progress is spoken but does not update the Jobs list's line.
+- Compare progress is said on the Jobs line: "Comparing: 1,200 entries, in photos". The Jobs list keeps both folders in its rows: "Compare started: photos to backup", "Synchronize started: photos to backup".
 - "By contents" is covered by the engine's tests, and has not been tried by hand on a large tree.
 - No rsync engine.
 - The staleness notice depends on the panels' folder watchers, as said above.
