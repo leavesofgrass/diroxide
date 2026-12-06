@@ -70,7 +70,7 @@ use crate::tags_ui::{
 };
 
 /// The form's help.
-const FORM_HELP: &str = "Enter on a field changes it. The last row writes. Escape closes; nothing is written until you say yes.";
+const FORM_HELP: &str = "Enter on a field changes it. The last row writes. Escape closes; nothing is written until you say yes. Cancel stops a write between files, never inside one.";
 
 /// Edit tags on a place that is not of this computer (38 cells).
 pub(super) const NOT_HERE: &str = "Edit tags: files on this computer only";

@@ -602,6 +602,21 @@ fn the_runtime_reads_one_name_for_a_plain_file() {
     assert_eq!(f.listing().len(), 1);
 }
 
+#[test]
+fn the_forms_help_says_where_cancel_stops() {
+    let sentence = "Cancel stops a write between files, never inside one.";
+    assert!(FORM_HELP.ends_with(sentence));
+    assert_eq!(cells(sentence), 53);
+    let mut f = fixture(&[("song.mp3", song("Example Song"))]);
+    f.run(ids::EDIT_TAGS);
+    match f.app.dialogs.last() {
+        Some((_, Dialog::Choose { list, .. })) => {
+            assert!(list.help().ends_with(sentence), "{}", list.help());
+        }
+        other => panic!("not the form: {other:?}"),
+    }
+}
+
 // ---------------------------------------------------------------------
 // The cleanup's undo (lane LF2, item 2).
 
