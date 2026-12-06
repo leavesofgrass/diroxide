@@ -1,8 +1,11 @@
 //! `cargo xtask demo-tools PATH`: the owner's demo set, written into a
-//! new or empty folder on drive D: with plain names only. The alpha 5
-//! check's fixtures (R34's commits 37 and 38, section 5.2) are in
-//! [`alpha5`]: `rename`, `sync`, `dups`, `flat`, `state`, `open` and
-//! `paths.nul`. Alpha 4's (R30's commits 118 and 119) stay beside them:
+//! new or empty folder on drive D: with plain names only, such as
+//! `D:\dirocheck6`. The alpha 6 check's fixtures (R36's commit 102,
+//! section 7.2) are in [`alpha6`]: `tree`, `xattr`, `dated` and the task
+//! file `hot/tidy-names.toml`. The alpha 5 check's (R34's commits 37 and
+//! 38, section 5.2) are in [`alpha5`]: `rename`, `sync`, `dups`, `flat`,
+//! `state`, `open` and `paths.nul`. Alpha 4's (R30's commits 118 and
+//! 119) stay beside them:
 //!
 //! - `photos`: the sample folder's twelve PNGs and `broken.png`, the PNG
 //!   signature then noise;
@@ -34,19 +37,20 @@
 //!   and `failed`, and its task file `scans.toml` for the config folder's
 //!   `tasks`;
 //! - `out`, empty;
-//! - `check-steps.txt`: the alpha 5 check's steps in plain lines, one a
-//!   line.
+//! - `check-steps.txt`: the alpha 6 check's steps in plain lines, one a
+//!   line;
+//! - `check-steps-alpha5.txt`: the alpha 5 check's steps, kept for the
+//!   check that may not have happened yet.
 //!
 //! Every file has fixed bytes and a fixed modified time, nothing is
 //! downloaded, and no hostile name is on the disk. The command lists each
-//! fixture with its size, one line each, the name first, then the shell
-//! lines of steps 2 and 8, and ends with the one `diro` line that starts
-//! the check.
+//! fixture with its size, one line each, the name first; then the two
+//! steps files, alpha 6's first; alpha 5's three lines; and ends with
+//! alpha 6's terminal and window lines (steps 0 and 1) and the three shell
+//! lines of step 6.
 
 use std::fs;
-use std::path::Path;
-#[cfg(test)]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -60,10 +64,14 @@ use crate::demo::{NOTES_ORG, REPORT_MD, checked_folder};
 use crate::sample::{PHOTOS, png};
 
 mod alpha5;
+mod alpha6;
 
-/// The fixtures, in the order the command lists them: alpha 5's, then
-/// alpha 4's.
-pub const FIXTURES: [&str; 17] = [
+/// The fixtures, in the order the command lists them: alpha 6's, alpha
+/// 5's, then alpha 4's.
+pub const FIXTURES: [&str; 20] = [
+    "tree",
+    "xattr",
+    "dated",
     "rename",
     "sync",
     "dups",
@@ -83,11 +91,14 @@ pub const FIXTURES: [&str; 17] = [
     "out",
 ];
 
-/// The owner's steps, written beside the fixtures.
+/// The owner's steps for the alpha 6 check, written beside the fixtures.
 pub const STEPS_FILE: &str = "check-steps.txt";
 
+/// The owner's steps for the alpha 5 check, written beside the fixtures.
+pub const STEPS_FILE_ALPHA5: &str = "check-steps-alpha5.txt";
+
 const USAGE: &str =
-    "Usage: cargo xtask demo-tools PATH, a new or empty folder on drive D:, such as D:\\dirocheck5";
+    "Usage: cargo xtask demo-tools PATH, a new or empty folder on drive D:, such as D:\\dirocheck6";
 
 /// The placeholder identity of the demo repositories.
 const GIT_NAME: &str = "Ada Example";
@@ -1371,8 +1382,14 @@ pub fn build(folder: &Path, staging: &Path, with_git: bool) -> Result<Made> {
     disk(&folder.join("disk"))?;
     hot(&folder.join("hot"))?;
     make_folder(&folder.join("out"))?;
+    let made6 = alpha6::build(folder)?;
     write_file(
         &folder.join(STEPS_FILE),
+        alpha6::steps_text(folder).as_bytes(),
+        taken(),
+    )?;
+    write_file(
+        &folder.join(STEPS_FILE_ALPHA5),
         steps_text(folder).as_bytes(),
         taken(),
     )?;
@@ -1384,16 +1401,40 @@ pub fn build(folder: &Path, staging: &Path, with_git: bool) -> Result<Made> {
             ));
             continue;
         }
+        if let Some(line) = alpha6::line(name, &made6) {
+            lines.push(line);
+            continue;
+        }
         let line = fixture_line(folder, name);
-        lines.push(match alpha5::note(name, &made5) {
+        let note = alpha5::note(name, &made5)
+            .map(str::to_owned)
+            .or_else(|| alpha6::note(name, &made6));
+        lines.push(match note {
             Some(note) => format!("{line}; {note}"),
             None => line,
         });
     }
-    lines.push(format!("{STEPS_FILE}, the owner's steps in plain lines"));
-    lines.push(format!("Step 2's shell line: {}", rename_line(folder)));
-    lines.push(format!("Step 8's cmd.exe line: {}", pipe_line(folder)));
-    lines.push(format!("Start the check: {}", start_line(folder)));
+    lines.push(format!("{STEPS_FILE}, the alpha 6 check's steps"));
+    lines.push(format!(
+        "{STEPS_FILE_ALPHA5}, the alpha 5 check's steps, kept"
+    ));
+    lines.push(format!(
+        "Alpha 5, step 2's shell line: {}",
+        rename_line(folder)
+    ));
+    lines.push(format!(
+        "Alpha 5, step 8's cmd.exe line: {}",
+        pipe_line(folder)
+    ));
+    lines.push(format!("Alpha 5, start: {}", start_line(folder)));
+    lines.push(format!(
+        "Step 0, in a terminal: {}",
+        alpha6::tui_line(folder)
+    ));
+    lines.push(format!("Step 1, the window: {}", alpha6::gui_line(folder)));
+    for (word, line) in ["first", "second", "third"].iter().zip(alpha6::SHELL_LINES) {
+        lines.push(format!("Step 6, {word} line: {line}"));
+    }
     Ok(Made {
         lines,
         all_good: true,
@@ -1414,13 +1455,20 @@ fn is_empty_or_new(path: &Path) -> Result<bool> {
         .is_none())
 }
 
+/// The folder written in the system's form, whatever slash it was typed
+/// with: `D:/dirocheck6/` becomes `D:\dirocheck6` on Windows, so every
+/// path the set writes and prints has one kind of slash.
+pub fn system_form(path: &Path) -> PathBuf {
+    path.components().collect()
+}
+
 /// `cargo xtask demo-tools PATH`.
 pub fn run(root: &Path, args: &[&str]) -> Result<bool> {
     let [text] = args else {
         eprintln!("{USAGE}");
         return Ok(false);
     };
-    let folder = checked_folder(text)?;
+    let folder = system_form(&checked_folder(text)?);
     let parent = folder
         .parent()
         .context("the folder has no parent; name one below the top of D:")?;
