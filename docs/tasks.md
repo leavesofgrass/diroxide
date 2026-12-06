@@ -37,19 +37,19 @@ What protects you:
 What does not protect you, said plainly:
 
 - An approved task that trashes by a filter, or an update that replaces older files, acts on whatever matches at each run. Nobody reads a listing before a run that a scheduler starts. What bounds it is the approval of the task as written, and the trash. Only a mirror has an approved listing.
-- There is no limit today on how many items a task may trash when nobody is there. Whether there should be one, and how many, is an open question.
-- A place with no trash refuses an unattended run, in words. It does not delete for good. A trash task in such a place is refused when you run it too, and from a shell a synchronize that would delete for good is refused. In the app, a synchronize you run yourself in such a place lists its "Delete for good there" rows in the listing, as [Synchronize](synchronize.md#the-plan) says, and a Yes to the question then deletes those for good. Read those rows.
+- There is no limit on how many items an unattended task may trash or replace in one run. The owner decided that: it does not stop at a number. Three things bound it, and only these: your approval of the task as written, which is asked again when the task changes; the trash, where one Undo brings everything back; and a place with no trash, which refuses.
+- A place with no trash refuses an unattended run, in words. It does not delete for good. A trash task in such a place is refused when you run it too, and from a shell a synchronize that would delete for good is refused. In the app, a synchronize you run yourself in such a place lists its "for good" rows in the listing, for example "Replace for good there: notes.txt, newer here, no trash there", as [Synchronize](synchronize.md#the-plan) says, and a Yes to the question then does those for good. Read those rows.
 - The compare a synchronize task makes looks at hidden files and every folder below, by size and time, whatever the panels showed when you saved it.
 - A task saved from a batch rename renames every file in that folder that its rules match, not only the files you marked when you saved it. Names you edited by hand in the preview are not kept either.
 
 ## Save as task
 
-Save as task makes a task from the open plan. It is in the Tools menu (Alt+T) and the palette, without a key or a menu letter of its own. It works from two plans: an open synchronize plan, and an open batch rename.
+Save as task makes a task from the open plan. It works from two plans: an open synchronize plan, and an open batch rename. It is a row inside each: "Save as task" is the row right after "Compare again" in the synchronize plan, and the second to last row of the batch rename's rules list. The command is also in the Tools menu (Alt+T) and the palette, without a key of its own. With no plan open, it says "Save as task: open a plan first".
 
-While a plan or the rules list is open, the menus and the palette do not open: they say "Close this dialog first." So give Save as task a key before you open the plan. [Customizing keys](customizing-keys.md) says how. This is a gap, and it is listed in the limits below.
+While a plan or the rules list is open, the menus and the palette do not open: they say "Close this dialog first." So the row is how you reach it.
 
 1. Open the plan: [Synchronize](synchronize.md) up to its plan list, or [Batch rename](rename.md) with its rules.
-2. Press the key you gave Save as task. With no plan open it says "Save as task: open a plan first".
+2. Enter on the row "Save as task".
 3. A field asks "Task name for this plan, empty". Type a plain name: letters, digits, `-` and `_`. A space is offered back as a hyphen: "Spaces become hyphens: photos-to-nas". Press Enter again to take it.
 4. A list titled "Places for" and the task's name asks where the task works. "These folders" keeps the folders written down, and its details spell them out. "Whatever the panels show" takes this panel and the other panel's folders at the moment the task runs. A rename's "These folders" says "every file in it".
 5. Enter on one of them saves the task: "Saved task Photos to nas." Nothing runs.
@@ -260,7 +260,7 @@ A key that does not belong to the kind is refused, not ignored, and every proble
 
 ## Limits
 
-- Save as task and Save as script need a key while a plan is open, because the menus and the palette do not open over a plan. They have no default keys.
+- A rename that reads file details is refused as a task, and can be saved as a script.
 - A task's filter knows file types and groups, and not labels. A filter that names a label is refused before anything is listed: "Refused: the filter names a label". Otherwise `not label keep` would have matched every file.
 - A rename that reads file details, such as `{meta:exif.date}`, is refused: "Refused: this rename needs file details".
 - A task never renames or trashes a folder.
