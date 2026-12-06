@@ -539,6 +539,17 @@ impl JobSink for Quiet {
     }
 }
 
+/// The file names this system's own tools leave in folders they touch:
+/// Finder's `.DS_Store` on macOS, none elsewhere. An undo removes a
+/// folder it made even when such a file is all that is in it.
+pub fn system_litter() -> Vec<String> {
+    if cfg!(target_os = "macos") {
+        vec![".DS_Store".to_owned()]
+    } else {
+        Vec::new()
+    }
+}
+
 /// The job engine. Planning is quick; running blocks, so the app runs it
 /// on a worker thread.
 #[derive(Clone, Debug)]
@@ -546,6 +557,7 @@ pub struct Engine {
     registry: Arc<Registry>,
     options: EngineOptions,
     pacer: Arc<dyn Pacer>,
+    litter: Vec<String>,
     journal: Option<Journal>,
     gates: Gates,
     ledger: Arc<Ledger>,
@@ -575,6 +587,7 @@ impl Engine {
             registry,
             options: EngineOptions::default(),
             pacer: Arc::new(SystemPacer::new()),
+            litter: system_litter(),
             journal: None,
             gates: Gates::new(),
             ledger: Arc::new(Ledger::in_memory()),
@@ -738,6 +751,21 @@ impl Engine {
     /// The engine's clock.
     pub fn pacer(&self) -> &dyn Pacer {
         &*self.pacer
+    }
+
+    /// The same engine taking these file names as system litter: a plain
+    /// file with one of these names, alone in a folder an undo removes,
+    /// is removed for good with the folder. The default is
+    /// [`system_litter`]; tests set the list so they run the same on
+    /// every system.
+    pub fn with_litter(mut self, names: Vec<String>) -> Self {
+        self.litter = names;
+        self
+    }
+
+    /// The file names the engine takes as system litter.
+    pub fn litter(&self) -> &[String] {
+        &self.litter
     }
 
     /// The same engine writing the undo journal into this journal's

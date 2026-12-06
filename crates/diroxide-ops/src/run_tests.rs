@@ -1708,6 +1708,183 @@ fn undo_of_a_copy_trashes_only_unchanged_copies_never_the_sources() {
     );
 }
 
+// ----- system litter in folders an undo removes (Finder's .DS_Store) -----
+
+const KEPT: &str = "Folder kept: it is not empty";
+
+/// An engine taking `litter` as system litter, with waits that take no
+/// time, whatever system the test runs on.
+fn litter_engine(fake: &FakeProvider, litter: &[&str]) -> Engine {
+    engine(fake)
+        .with_pacer(Arc::new(FakePacer::new()))
+        .with_litter(litter.iter().map(|name| (*name).to_owned()).collect())
+}
+
+/// Copies `source` into `into`, lets `between` change the tree as the
+/// system would, then undoes the copy.
+fn undo_a_copy(
+    fake: &FakeProvider,
+    engine: &Engine,
+    source: &str,
+    into: &str,
+    between: impl FnOnce(&FakeProvider),
+) -> JobReport {
+    let report = run(
+        engine,
+        &request(JobKind::Copy, &[source]).to(p(into)),
+        &Script::default(),
+    );
+    assert!(report.failed.is_empty(), "{report:?}");
+    between(fake);
+    let mut log = UndoLog::default();
+    log.record(report.undo);
+    engine
+        .undo_last(
+            &mut log,
+            JobId::new(30),
+            &JobControl::new(),
+            &Script::default(),
+        )
+        .unwrap()
+}
+
+fn kept(report: &JobReport) -> Vec<String> {
+    report
+        .skipped
+        .iter()
+        .filter(|(_, reason)| reason == KEPT)
+        .map(|(place, _)| place.to_string())
+        .collect()
+}
+
+#[test]
+fn an_undo_removes_a_made_folder_that_holds_only_litter_and_the_litter() {
+    let fake = tree();
+    let engine = litter_engine(&fake, &[".DS_Store"]);
+    let undo = undo_a_copy(&fake, &engine, "/a/photos", "/b", |fake| {
+        fake.add_file(&p("/b/photos/.DS_Store"), b"finder");
+    });
+    assert!(undo.failed.is_empty() && kept(&undo).is_empty(), "{undo:?}");
+    assert!(!fake.exists(&p("/b/photos")));
+    assert!(fake.exists(&p("/b")), "the folder copied into stays");
+    assert!(fake.exists(&p("/a/photos/one.jpg")), "the source stays");
+}
+
+#[test]
+fn an_undo_removes_three_levels_of_made_folders_each_with_litter() {
+    let fake = FakeProvider::new();
+    fake.add_file(&p("/src/a.txt"), b"a");
+    fake.add_file(&p("/src/b/deep/c/c.txt"), b"c");
+    fake.add_folder(&p("/out"));
+    let engine = litter_engine(&fake, &[".DS_Store"]);
+    let undo = undo_a_copy(&fake, &engine, "/src/b", "/out", |fake| {
+        fake.add_file(&p("/out/b/deep/.DS_Store"), b"finder");
+        fake.add_file(&p("/out/b/deep/c/.DS_Store"), b"finder");
+    });
+    assert!(undo.failed.is_empty() && kept(&undo).is_empty(), "{undo:?}");
+    assert!(!fake.exists(&p("/out/b")));
+    assert!(fake.exists(&p("/out")));
+    assert!(fake.exists(&p("/src/b/deep/c/c.txt")));
+}
+
+#[test]
+fn a_made_folder_with_litter_and_anything_else_is_kept_with_its_litter() {
+    let fake = tree();
+    let engine = litter_engine(&fake, &[".DS_Store"]);
+    let undo = undo_a_copy(&fake, &engine, "/a/photos", "/b", |fake| {
+        fake.add_file(&p("/b/photos/.DS_Store"), b"finder");
+        fake.add_file(&p("/b/photos/mine.txt"), b"mine");
+    });
+    assert_eq!(kept(&undo), vec![p("/b/photos").to_string()], "{undo:?}");
+    assert!(fake.exists(&p("/b/photos/.DS_Store")), "nothing removed");
+    assert!(fake.exists(&p("/b/photos/mine.txt")));
+    assert!(!fake.exists(&p("/b/photos/trip")), "the emptied one went");
+}
+
+#[test]
+fn a_folder_named_like_litter_is_not_litter() {
+    let fake = tree();
+    let engine = litter_engine(&fake, &[".DS_Store"]);
+    let undo = undo_a_copy(&fake, &engine, "/a/photos", "/b", |fake| {
+        fake.add_folder(&p("/b/photos/.DS_Store"));
+    });
+    assert_eq!(kept(&undo), vec![p("/b/photos").to_string()], "{undo:?}");
+    assert!(fake.exists(&p("/b/photos/.DS_Store")));
+}
+
+#[test]
+fn with_no_litter_list_a_made_folder_with_ds_store_is_kept_as_before() {
+    let fake = tree();
+    let engine = litter_engine(&fake, &[]);
+    let undo = undo_a_copy(&fake, &engine, "/a/photos", "/b", |fake| {
+        fake.add_file(&p("/b/photos/.DS_Store"), b"finder");
+    });
+    assert_eq!(kept(&undo), vec![p("/b/photos").to_string()], "{undo:?}");
+    assert!(fake.exists(&p("/b/photos/.DS_Store")));
+}
+
+#[test]
+fn litter_that_comes_back_once_is_cleared_again() {
+    let fake = tree();
+    fake.switches_mut()
+        .respawn
+        .push((p("/b/photos/.DS_Store"), 1));
+    let engine = litter_engine(&fake, &[".DS_Store"]);
+    let undo = undo_a_copy(&fake, &engine, "/a/photos", "/b", |fake| {
+        fake.add_file(&p("/b/photos/.DS_Store"), b"finder");
+    });
+    assert!(undo.failed.is_empty() && kept(&undo).is_empty(), "{undo:?}");
+    assert!(!fake.exists(&p("/b/photos")));
+}
+
+#[test]
+fn litter_that_always_comes_back_ends_after_the_bound_and_is_kept() {
+    let fake = tree();
+    fake.switches_mut()
+        .respawn
+        .push((p("/b/photos/.DS_Store"), 1_000));
+    let engine = litter_engine(&fake, &[".DS_Store"]);
+    let undo = undo_a_copy(&fake, &engine, "/a/photos", "/b", |fake| {
+        fake.add_file(&p("/b/photos/.DS_Store"), b"finder");
+    });
+    assert_eq!(kept(&undo), vec![p("/b/photos").to_string()], "{undo:?}");
+    assert!(fake.exists(&p("/b/photos/.DS_Store")));
+    let left = fake.switches_mut().respawn[0].1;
+    assert_eq!(1_000 - left, 3, "three clearings, no more");
+}
+
+#[test]
+fn a_moves_emptied_source_folder_keeps_litter_the_plan_did_not_list() {
+    let fake = two_drives();
+    let engine = litter_engine(&fake, &[".DS_Store"]);
+    let plan = engine
+        .plan(&request(JobKind::Move, &["/a/photos"]).to(p("/usb")))
+        .unwrap();
+    fake.add_file(&p("/a/photos/.DS_Store"), b"finder");
+    let report = engine.run(&plan, &JobControl::new(), &Script::default());
+    assert_eq!(
+        kept(&report),
+        vec![p("/a/photos").to_string()],
+        "{report:?}"
+    );
+    assert!(fake.exists(&p("/a/photos/.DS_Store")), "never deleted");
+    assert!(fake.exists(&p("/usb/photos/one.jpg")));
+}
+
+#[test]
+fn a_delete_for_good_does_not_clear_litter_it_did_not_list() {
+    let fake = tree();
+    let engine = litter_engine(&fake, &[".DS_Store"]);
+    let plan = engine
+        .plan(&request(JobKind::DeletePermanently, &["/a/photos"]))
+        .unwrap();
+    fake.add_file(&p("/a/photos/trip/.DS_Store"), b"finder");
+    let report = engine.run(&plan, &JobControl::new(), &Script::default());
+    assert!(fake.exists(&p("/a/photos/trip/.DS_Store")), "{report:?}");
+    assert!(!fake.exists(&p("/a/photos/trip/two.jpg")));
+    assert!(kept(&report).contains(&p("/a/photos/trip").to_string()));
+}
+
 #[test]
 fn undo_of_a_replace_brings_the_old_file_back() {
     let fake = conflict_tree();
