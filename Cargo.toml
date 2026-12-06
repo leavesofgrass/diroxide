@@ -88,17 +88,18 @@ globset = "0.4.18"
 grep-regex = "0.1.14"
 grep-searcher = "0.1.17"
 # Archives (research/archives.md section 15 F; plan question 6 closed by
-# answer 26). zip 9.0.5 exactly since alpha 6's contract step (O2, the
-# orchestrator's ruling): 9.0.1 was pinned so zip and sevenz-rust2 share
-# one lzma-rust2, but RUSTSEC-2026-0548 (ZipStreamReader trusts the local
-# headers' names) is fixed only from 9.0.5, which takes lzma-rust2 0.22.
-# So two copies compile now: 0.22 for zip, and the 0.21 line below for
+# answer 26). zip 9.1.0 exactly since lane CB of alpha 6 (the lead's
+# ruling): 9.0.1 was pinned so zip and sevenz-rust2 share one lzma-rust2,
+# and 9.0.5 followed for RUSTSEC-2026-0548 (ZipStreamReader trusts the
+# local headers' names). Then RUSTSEC-2026-0628 moved calamine to 0.39.0,
+# which needs zip 9.1 or later, and zip 9.1.0 takes lzma-rust2 0.23.
+# So two copies compile now: 0.23 for zip, and the 0.21 line below for
 # sevenz-rust2 0.23, until sevenz-rust2 moves too. `optimization` on
 # (owner question 5's default, hand-written `unsafe` inside the crate).
 # liblzma has left the main workspace under the plugin boundary; there is
 # no `xz-c` feature. Since the alpha.2 contract step (P2) the archive
 # crate depends on these, so the license and native gates read them.
-zip = { version = "=9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs", "bzip2", "aes-crypto", "lzma", "xz", "ppmd", "deflate64"] }
+zip = { version = "=9.1.0", default-features = false, features = ["deflate-flate2-zlib-rs", "bzip2", "aes-crypto", "lzma", "xz", "ppmd", "deflate64"] }
 lzma-rust2 = { version = "0.21.0", default-features = false, features = ["std", "encoder", "xz", "optimization"] }
 sevenz-rust2 = { version = "=0.23.0", default-features = false, features = ["compress", "aes256", "bzip2", "ppmd", "util"] }
 tar = { version = "0.4.46", default-features = false }
@@ -224,8 +225,10 @@ md-5 = "0.10.6"
 png = "0.18.1"
 # Detached minisign signatures, checked in the main binary (R29 Q12; MIT).
 minisign-verify = "=0.3.0"
-# Spreadsheets as rows: XLSX, XLS, XLSB and ODS (MIT).
-calamine = { version = "0.38.0", default-features = false }
+# Spreadsheets as rows: XLSX, XLS, XLSB and ODS (MIT). At 0.39.0 for
+# RUSTSEC-2026-0628: crafted XLS, XLSB and ODS files made 0.38 panic or
+# allocate without bound.
+calamine = { version = "0.39.0", default-features = false }
 # PDF properties for the details view (answer 120), without its clock and
 # its thread pool (MIT).
 lopdf = { version = "0.47.0", default-features = false }
