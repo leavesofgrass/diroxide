@@ -323,9 +323,11 @@ fn one_file_is_read_into_the_form_written_and_undone() {
     let mut f = fixture(&[("song.mp3", original.clone())]);
     let said = f.run(ids::EDIT_TAGS);
     assert_eq!(said[0], "Reading tags of song.mp3");
-    let title = "Tags of song.mp3: 3, ID3 version 2";
+    let title = "Tags of song.mp3: 3 filled, ID3 version 2";
     assert_eq!(f.title(), title);
-    assert_eq!(cells(title), 34);
+    assert_eq!(cells(title), 41);
+    // The count and its word end at cell 26.
+    assert_eq!(cells("Tags of song.mp3: 3 filled"), 26);
     let rows = f.rows();
     assert_eq!(rows[0], "Title: Example Song");
     assert_eq!(rows[1], "Artist: Ada Example");
@@ -415,7 +417,7 @@ fn escape_writes_nothing() {
     let effects = f.app.dialog_escape();
     let said = f.settle(effects);
     assert_eq!(said.last().unwrap(), "Nothing written yet.");
-    assert_eq!(f.title(), "Tags of song.mp3: 3, ID3 version 2");
+    assert_eq!(f.title(), "Tags of song.mp3: 3 filled, ID3 version 2");
     let effects = f.app.dialog_escape();
     let said = f.settle(effects);
     assert_eq!(said.last().unwrap(), "Nothing written.");
@@ -513,7 +515,7 @@ fn a_leftover_beside_a_file_is_said_first_and_refuses_the_write() {
     assert_eq!(said[first + 1], "song.mp3: no write until that is gone.");
     fits(&said[first]);
     fits(&said[first + 1]);
-    assert!(f.app.dialogs.is_empty() || f.title() != "Tags of song.mp3: 3, ID3 version 2");
+    assert!(f.app.dialogs.is_empty() || f.title() != "Tags of song.mp3: 3 filled, ID3 version 2");
     assert_eq!(f.names(), ["song.mp3", "song.mp3.diro-old-1"]);
 }
 
@@ -546,7 +548,7 @@ fn form_read_by_hand(f: &mut Fixture, hard_links: Option<u64>, streams: usize) {
     };
     let effects = f.app.tags_read(JobId::new(900), 900, vec![read], false);
     f.settle(effects);
-    assert_eq!(f.title(), "Tags of song.mp3: 3, ID3 version 2");
+    assert_eq!(f.title(), "Tags of song.mp3: 3 filled, ID3 version 2");
 }
 
 #[test]

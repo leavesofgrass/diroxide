@@ -14,7 +14,7 @@
 //!   file is said first, by name, and that file takes no new write until
 //!   it is gone (ruling R36). A file that is refused says why, its name
 //!   first.
-//! - **The form** is named "Tags of song.mp3: 5, ID3 version 2". Its rows
+//! - **The form** is named "Tags of song.mp3: 5 filled, ID3 version 2". Its rows
 //!   are the fields, the label first ("Title: Ada Example", "Artist:
 //!   empty"); with several files a field that differs says "several
 //!   values". Enter on a field types its value; a value the field cannot
@@ -284,13 +284,13 @@ impl TagForm {
             .collect()
     }
 
-    /// The form's name: "Tags of song.mp3: 5, ID3 version 2"; with
+    /// The form's name: "Tags of song.mp3: 5 filled, ID3 version 2"; with
     /// several files "Tags of 3 files: ID3 version 2", the kind left out
     /// when they differ.
     pub(super) fn title(&self) -> String {
         match self.files.as_slice() {
             [one] => format!(
-                "Tags of {}: {}, {}",
+                "Tags of {}: {} filled, {}",
                 one.name,
                 one.tags.filled(),
                 one.tags.kind

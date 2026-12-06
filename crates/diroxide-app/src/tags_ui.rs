@@ -1,6 +1,7 @@
 //! Tag editing and labels as text, their types in the app (alpha 6, lane
-//! GA): an audio file's tag form ("Tags of song.mp3: 5, ID3 version 2"),
-//! the write plan of changed fields, one job (`JobKind::EditTags`) with
+//! GA): an audio file's tag form ("Tags of song.mp3: 5 filled, ID3
+//! version 2"), the write plan of changed fields, one job
+//! (`JobKind::EditTags`) with
 //! one undo, the old files to the trash; and Edit labels as text, one line
 //! a file in the keyed editor buffer. Over the metadata crate's
 //! `diroxide_meta::tags` (lane RT).
