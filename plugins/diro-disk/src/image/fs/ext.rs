@@ -337,3 +337,183 @@ impl FileSystem for Ext {
         })?
     }
 }
+
+/// The claims check's arithmetic at its edges (lane FZ8, after the nightly
+/// fuzz run of Sunday, December 6, 2026). Superblocks only, written by
+/// hand; nothing here opens the crate.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A superblock: the blocks count (both words), first data block,
+    /// blocks per group, block log, incompatible features and descriptor
+    /// size; the magic and 32 inodes per group.
+    fn sb(blocks: u64, first: u32, per_group: u32, log: u32, incompat: u32, desc: u16) -> Vec<u8> {
+        let mut sb = vec![0u8; 1024];
+        let mut put = |at: usize, bytes: &[u8]| sb[at..at + bytes.len()].copy_from_slice(bytes);
+        put(0x04, &(blocks as u32).to_le_bytes());
+        put(0x14, &first.to_le_bytes());
+        put(0x18, &log.to_le_bytes());
+        put(0x20, &per_group.to_le_bytes());
+        put(0x28, &32u32.to_le_bytes());
+        put(0x38, &0xef53u16.to_le_bytes());
+        put(0x60, &incompat.to_le_bytes());
+        put(0xfe, &desc.to_le_bytes());
+        put(0x150, &((blocks >> 32) as u32).to_le_bytes());
+        sb
+    }
+
+    /// The plain 1 KiB volume of the tests' `ext2()`: one group.
+    fn small() -> Vec<u8> {
+        sb(1024, 1, 8192, 0, 0x2, 0)
+    }
+
+    fn geometry(sb: &[u8]) -> Geometry {
+        Geometry::of(sb).unwrap()
+    }
+
+    const BIG: u64 = 1 << 40;
+
+    #[test]
+    fn one_group_of_1_kib_blocks_ends_after_its_one_descriptor() {
+        let g = geometry(&small());
+        assert_eq!(
+            g,
+            Geometry {
+                log: 0,
+                groups: 1,
+                desc: 32
+            }
+        );
+        assert_eq!(g.table_bytes(), 32);
+        assert_eq!(g.table_end(), Some(2 * 1024 + 32));
+        assert_eq!(check_claims(&small(), 2080, &Limits::strict()), Ok(()));
+        assert_eq!(
+            check_claims(&small(), 2079, &Limits::strict()),
+            Err(DiskError::damaged(
+                "ext",
+                "its group descriptors run past the image"
+            ))
+        );
+    }
+
+    #[test]
+    fn the_u32_maximum_of_groups_is_checked_and_one_more_is_the_crates() {
+        let most = u64::from(u32::MAX);
+        let at_most = sb(most, 0, 1, 0, 0x2, 0);
+        assert_eq!(geometry(&at_most).groups, most);
+        // The strict limit, 16 MiB: the table claims about 137 GB.
+        assert_eq!(
+            check_claims(&at_most, BIG, &Limits::strict()),
+            Err(DiskError::Refused(
+                "its group descriptor table claims 137 GB, over the 16.8 MB limit".to_owned()
+            ))
+        );
+        let over = sb(most + 1, 0, 1, 0, 0x2, 0);
+        assert_eq!(Geometry::of(&over), None);
+        assert_eq!(check_claims(&over, 0, &Limits::strict()), Ok(()));
+    }
+
+    #[test]
+    fn descriptor_sizes_32_64_and_1024_place_as_the_crate_does() {
+        // 32: four 1 KiB blocks' worth of groups, 32 to a block.
+        let g = geometry(&sb(64 * 8192, 0, 8192, 0, 0x2, 0));
+        assert_eq!((g.groups, g.desc), (64, 32));
+        assert_eq!(g.table_end(), Some(2 * 1024 + 64 * 32));
+        // 64 (64-bit), 4 KiB blocks from block 1: 64 to a block.
+        let g = geometry(&sb(65 * 32768, 0, 32768, 2, 0x2 | 0x80, 64));
+        assert_eq!((g.groups, g.desc), (65, 64));
+        assert_eq!(g.table_end(), Some(2 * 4096 + 64));
+        // 1,024 (64-bit), 1 KiB blocks: one to a block.
+        let g = geometry(&sb(3 * 8192, 0, 8192, 0, 0x2 | 0x80, 1024));
+        assert_eq!((g.groups, g.desc), (3, 1024));
+        assert_eq!(g.table_end(), Some(5 * 1024));
+    }
+
+    #[test]
+    fn a_descriptor_size_that_does_not_divide_the_block_leaves_a_gap() {
+        // 96 bytes in a 1 KiB block: ten to a block, 64 bytes unused, so
+        // the eleventh starts the next block. Groups times size would say
+        // 2,048 + 1,056; the crate reads up to 3 * 1,024 + 96.
+        let g = geometry(&sb(11 * 8192, 0, 8192, 0, 0x2 | 0x80, 96));
+        assert_eq!(g.groups, 11);
+        assert_eq!(g.table_end(), Some(3 * 1024 + 96));
+        let raw = sb(11 * 8192, 0, 8192, 0, 0x2 | 0x80, 96);
+        assert_eq!(check_claims(&raw, 3 * 1024 + 96, &Limits::strict()), Ok(()));
+        assert!(check_claims(&raw, 3 * 1024 + 95, &Limits::strict()).is_err());
+    }
+
+    #[test]
+    fn a_descriptor_larger_than_its_block_is_left_to_the_crate() {
+        let raw = sb(8192, 0, 8192, 0, 0x2 | 0x80, 2048);
+        assert_eq!(geometry(&raw).table_end(), None);
+        assert_eq!(check_claims(&raw, 1, &Limits::strict()), Ok(()));
+    }
+
+    #[test]
+    fn blocks_of_64_kib_open_and_larger_are_refused() {
+        // 64 KiB: the table starts at block 1.
+        let raw = sb(16384, 0, 16384, 6, 0x2, 0);
+        assert_eq!(geometry(&raw).table_end(), Some(65536 + 32));
+        assert_eq!(check_claims(&raw, 65536 + 32, &Limits::strict()), Ok(()));
+        for log in [7, 21] {
+            let raw = sb(16384, 0, 16384, log, 0x2, 0);
+            assert_eq!(
+                check_claims(&raw, BIG, &Limits::strict()),
+                Err(DiskError::damaged("ext", "its block size is over 64 KiB")),
+                "log {log}"
+            );
+        }
+    }
+
+    #[test]
+    fn what_the_crate_refuses_first_is_left_to_it() {
+        let mut cases: Vec<(&str, Vec<u8>)> = vec![
+            ("short", small()[..1023].to_vec()),
+            ("block log 22", sb(16384, 0, 16384, 22, 0x2, 0)),
+            ("blocks per group 0", sb(1024, 1, 0, 0, 0x2, 0)),
+            (
+                "first data block past the count",
+                sb(1024, 1025, 8192, 0, 0x2, 0),
+            ),
+            ("no groups", sb(1, 1, 8192, 0, 0x2, 0)),
+            (
+                "64-bit descriptor of 32",
+                sb(1024, 1, 8192, 0, 0x2 | 0x80, 32),
+            ),
+            ("meta block groups", sb(1024, 1, 8192, 0, 0x2 | 0x10, 0)),
+            (
+                "an unknown feature",
+                sb(1024, 1, 8192, 0, 0x2 | 0x10_0000, 0),
+            ),
+            (
+                "no file types in folder entries",
+                sb(1024, 1, 8192, 0, 0, 0),
+            ),
+        ];
+        let mut magic = small();
+        magic[0x38] = 0;
+        cases.push(("magic", magic));
+        let mut inodes = small();
+        inodes[0x28..0x2c].copy_from_slice(&[0; 4]);
+        cases.push(("inodes per group 0", inodes));
+        for (name, raw) in cases {
+            assert_eq!(Geometry::of(&raw), None, "{name}");
+            assert_eq!(check_claims(&raw, 0, &Limits::strict()), Ok(()), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_high_word_of_the_blocks_count_is_joined_without_64_bit() {
+        // As the crate does, so a plain ext2 superblock can claim over a
+        // billion groups: the nightly run's shape.
+        let raw = sb(3000 << 32 | 1024, 1, 8192, 0, 0x2, 0);
+        assert_eq!(geometry(&raw).groups, 1_572_864_001);
+        assert_eq!(
+            check_claims(&raw, BIG, &Limits::default()),
+            Err(DiskError::Refused(
+                "its group descriptor table claims 50.3 GB, over the 268 MB limit".to_owned()
+            ))
+        );
+    }
+}
