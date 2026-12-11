@@ -75,18 +75,22 @@ jobs:
       - name: Disk, git, crypt and phone plugins, clippy and tests from their own workspaces
         if: ${{ !cancelled() }}
         shell: bash
+        # A plugin that fails does not hide the plugins after it: the loop
+        # goes on and the step fails at its end.
         run: |
+          failed=0
           for plugin in diro-disk diro-git diro-crypt diro-mtp; do
-            cargo clippy --manifest-path "plugins/$plugin/Cargo.toml" --all-targets --all-features --locked -- -D warnings
-            cargo nextest run --manifest-path "plugins/$plugin/Cargo.toml" --all-features --locked --no-fail-fast
+            cargo clippy --manifest-path "plugins/$plugin/Cargo.toml" --all-targets --all-features --locked -- -D warnings || failed=1
+            cargo nextest run --manifest-path "plugins/$plugin/Cargo.toml" --all-features --locked --no-fail-fast || failed=1
           done
+          exit "$failed"
       # The SFTP plugin against a real OpenSSH server (answer 99), on the
       # Linux leg only: in the development image, which holds Debian's
       # openssh-server. The tests start and stop their own sshd on a
       # loopback port inside the container, with keys and a password made
       # for the run; nothing listens outside it (docker/sftp/).
       - name: SFTP plugin against OpenSSH, in the development container
-        if: runner.os == 'Linux'
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: |
           docker build --file docker/Dockerfile --tag diroxide-dev .
           docker run --rm --user root --volume "$PWD:/work" --workdir /work \
