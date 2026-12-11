@@ -523,10 +523,15 @@ mod tests {
         };
         let title = windows.title("f1.txt");
         // The count of the system's items follows the platform's own rule
-        // for a name as well as the listed mark (ruling R30): off Windows
-        // a name without the `user.` lead, such as these two made-up
-        // stream names, is the system's.
-        let by_system = if cfg!(windows) { 1 } else { 2 };
+        // for a name as well as the listed mark (ruling R30): on Linux and
+        // the other Unix systems a name without the `user.` lead, such as
+        // these two made-up stream names, is the system's; on a Mac only a
+        // `com.apple.` name is, so there only the marked one counts.
+        let by_system = if cfg!(windows) || cfg!(target_vendor = "apple") {
+            1
+        } else {
+            2
+        };
         assert_eq!(
             title,
             format!("Streams of f1.txt: 2, {by_system} by the system")
