@@ -43,6 +43,7 @@ This section is for alpha 6, which has not been released. It lists what can be r
 ### Disk images
 
 - Create disk image makes a new ISO image or a new FAT image from files, without any outside program. The plan comes first, the image is written to a part file, read back and compared, and only a whole, checked image is put in place. A name that is taken is refused, so an image is never written over a file. The question starts on Cancel. [Disk images](disk-images.md) says the rest.
+- A damaged or hostile ext disk image that claims an impossibly large table, or blocks over 64 KiB, is refused with a line that says why. Before, it stopped the disk image plugin, which then started again at its next use.
 
 ### GitHub
 
