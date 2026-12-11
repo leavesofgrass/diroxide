@@ -68,7 +68,7 @@ diroxide-components = { path = "crates/diroxide-components", version = "0.1.0-al
 # Used by the contract (Phase 0 and the Wave 1 amendments).
 anyhow = "1.0.100"
 serde = { version = "1.0.228", features = ["derive"] }
-serde_json = "1.0.146"
+serde_json = "1.0.157"
 thiserror = "2.0.18"
 toml = "1.1.6"
 # The pattern module of diroxide-core (globs and `re:` patterns).

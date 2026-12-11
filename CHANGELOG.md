@@ -84,6 +84,7 @@ Alpha 6 follows alpha 5 and is built, but not released: saved tasks, scripts sav
 - The fuzz harness for plugin framing compares numbers by nearness: a number too large for 64 bits was read as an inexact float and a second read moved it by a rounding step, which failed the nightly run in `plugin_framing` from November 29 to December 5, 2026. The harness was wrong, not the product.
 - `zip` 9.0.5 answers RUSTSEC-2026-0548, found after alpha 5.
 - `zip` 9.1.0 and `calamine` 0.39.0 answer RUSTSEC-2026-0628.
+- `serde_json` 1.0.157 answers RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659, in the program and in all five plugins. The second one matters most here: deeply nested JSON from a file or a plugin could have ended the program.
 - The spreadsheet preview runs `calamine` in the program's own process, on a guard thread under `catch_unwind`. It has a 2-second limit and takes files of at most 50 MB. A crafted file made a failed preview, and an unbounded allocation could have ended the program.
 - `cargo xtask demo-tools` writes the alpha 6 demo set, with `check-steps.txt` for alpha 6 and `check-steps-alpha5.txt` for alpha 5.
 
