@@ -41,6 +41,24 @@ test-group = 'heavy'
 filter = 'test(conformance)'
 test-group = 'conformance'
 
+# The task save waits up to 250 ms when Windows holds a task file, then
+# refuses in words. Under a full run's load a hold by the system can
+# outlast that wait: on Friday, December 11, 2026 the stress test failed
+# twice in a row in full runs on 8 threads ("Access is denied. (os error
+# 5)") and passed five times alone. So these two tests run with no other
+# test beside them, and are tried again after a pause when the system
+# still holds a file. A pass on a later try shows as "flaky" in the
+# summary.
+[[profile.default.overrides]]
+filter = '''
+package(diroxide-config) & (
+  test(=task_files::tests::many_saves_each_followed_by_an_edit_pass)
+  | test(=task_files::tests::the_writer_keeps_comments_and_never_overwrites_another_task)
+)
+'''
+threads-required = 'num-test-threads'
+retries = { backoff = "fixed", count = 2, delay = "2s" }
+
 # The slow tests (docs/dev/building.md, "Slow tests"): the tests that took
 # ten seconds or more in the full run, natively or in the container, as
 # timed on Tuesday, November 3, 2026. Each runs only when DIRO_SLOW is 1,
