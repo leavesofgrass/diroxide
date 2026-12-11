@@ -42,7 +42,7 @@ diroxide-plugins = { path = "../../crates/diroxide-plugins", version = "0.1.0-al
 diroxide-vfs = { path = "../../crates/diroxide-vfs", version = "0.1.0-alpha.5" }
 # The envelopes' serialization, as the host's and the other plugins'.
 serde = "1.0.228"
-serde_json = "1.0.146"
+serde_json = "1.0.157"
 # Wipes a decrypted identity file's bytes from memory; already in age's
 # tree.
 zeroize = "1.8.1"
