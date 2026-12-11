@@ -300,6 +300,37 @@ pub fn ext2() -> Vec<u8> {
     img
 }
 
+/// The tests' `ext2()` with 32-bit superblock fields set, each at its
+/// offset in the superblock: `(0x150, 3000)` sets the blocks count's high
+/// word.
+pub fn ext2_with(fields: &[(usize, u32)]) -> Vec<u8> {
+    let mut img = ext2();
+    for (at, value) in fields {
+        let at = 1024 + at;
+        img[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    img
+}
+
+/// Superblocks that claim what `ext4-view` would reserve tens of GiB for
+/// before it reads a descriptor (the nightly fuzz run of Sunday, December
+/// 6, 2026, target `image`), each on the tests' `ext2()`, by name:
+/// - "over a billion groups": the blocks count's high word 3000, so
+///   1,572,864,001 groups;
+/// - "blocks per group 1": with a blocks count of `u32::MAX`, so
+///   4,294,967,294 groups;
+/// - "block log 21": 2 GiB blocks.
+pub fn ext_claims() -> Vec<(&'static str, Vec<u8>)> {
+    vec![
+        ("over a billion groups", ext2_with(&[(0x150, 3000)])),
+        (
+            "blocks per group 1",
+            ext2_with(&[(0x04, u32::MAX), (0x20, 1)]),
+        ),
+        ("block log 21", ext2_with(&[(0x18, 21)])),
+    ]
+}
+
 /// Two tebibytes, what each sparse bomb claims.
 pub const TWO_TIB: u64 = 2 << 40;
 

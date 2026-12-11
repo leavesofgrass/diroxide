@@ -6,7 +6,9 @@
 use diro_disk::fuzzing;
 
 use crate::fixtures::fixture;
-use crate::make::{IsoNames, ext2, fat_volume, fedora_iso, qcow2_bomb, vdi_bomb, vhd_bomb};
+use crate::make::{
+    IsoNames, ext_claims, ext2, fat_volume, fedora_iso, qcow2_bomb, vdi_bomb, vhd_bomb,
+};
 
 /// Every image the tests know, by name.
 fn seeds() -> Vec<(String, Vec<u8>)> {
@@ -103,6 +105,22 @@ fn the_nightly_crash_inputs_pass_every_target() {
     fuzzing::all(b"conectix\xff\xff\x83\x0a");
     fuzzing::all(&[b"conectix".as_slice(), &[0u8; 511]].concat());
     fuzzing::all(&[&[0u8; 500], b"conectix".as_slice()].concat());
+}
+
+/// The nightly fuzz run's ext crash (Sunday, December 6, 2026, target
+/// `image`; the crash file was not kept): a superblock that claimed over a
+/// billion block groups, for which `ext4-view` reserved about 24 GiB
+/// before it read a descriptor. These inputs claim that, groups of one
+/// block, and 2 GiB blocks; every target body runs them (the strict
+/// limits, an index of 16 MiB) and must return. Never run them on code
+/// without the claims check in `src/image/fs/ext.rs`: each would ask for
+/// tens of GiB.
+#[test]
+fn the_nightly_ext_claims_pass_every_target() {
+    for (name, img) in ext_claims() {
+        eprintln!("claim: {name}");
+        fuzzing::all(&img);
+    }
 }
 
 /// The nightly fuzz run's VMDK crash (first found Monday, November 9,
