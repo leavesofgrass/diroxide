@@ -10,6 +10,13 @@
 //! - **The words** come from the superblock, read here: ext4 when it has
 //!   extents, 64-bit numbers or flexible groups, ext3 when it has a
 //!   journal, else ext2; its label; and its free space.
+//! - **No allocation by a claimed size.** Before the crate loads, the
+//!   superblock's claims are checked ([`check_claims`]): the crate
+//!   reserves memory for every group descriptor and for blocks of the
+//!   claimed size before it reads one, so a block over 64 KiB, a table
+//!   over the index limit, or a table that runs past the image is
+//!   refused in words here (the nightly fuzz run of Sunday, December 6,
+//!   2026).
 
 use std::sync::Arc;
 
@@ -20,7 +27,8 @@ use crate::error::{DiskError, HostIo};
 use crate::image::fs::pinned::Pinned;
 use crate::image::fs::{Facts, FileSystem, Node, NodeKind};
 use crate::image::source::{Backing, read_exact_at, read_vec};
-use crate::image::table::le32;
+use crate::image::table::{le16, le32};
+use crate::lines::cause;
 
 /// An ext volume.
 pub struct Ext {
@@ -61,11 +69,10 @@ fn from_ext4(error: &Ext4Error) -> DiskError {
     }
 }
 
-/// The superblock's words, label and free space.
-fn facts_of(backing: &dyn Backing) -> Facts {
-    let sb = read_vec(backing, 1024, 1024).unwrap_or_default();
-    let compat = le32(&sb, 0x5c);
-    let incompat = le32(&sb, 0x60);
+/// The superblock's words, label and free space, from its bytes.
+fn facts_of(sb: &[u8]) -> Facts {
+    let compat = le32(sb, 0x5c);
+    let incompat = le32(sb, 0x60);
     let words = if incompat & (0x40 | 0x80 | 0x200) != 0 {
         "ext4"
     } else if compat & 0x4 != 0 {
@@ -82,10 +89,10 @@ fn facts_of(backing: &dyn Backing) -> Facts {
                 .to_owned()
         })
         .filter(|l| !l.is_empty());
-    let block = 1024u64.checked_shl(le32(&sb, 0x18)).unwrap_or(0);
-    let mut free_blocks = u64::from(le32(&sb, 0x0c));
+    let block = 1024u64.checked_shl(le32(sb, 0x18)).unwrap_or(0);
+    let mut free_blocks = u64::from(le32(sb, 0x0c));
     if incompat & 0x80 != 0 {
-        free_blocks |= u64::from(le32(&sb, 0x158)) << 32;
+        free_blocks |= u64::from(le32(sb, 0x158)) << 32;
     }
     Facts {
         words: words.to_owned(),
@@ -95,9 +102,135 @@ fn facts_of(backing: &dyn Backing) -> Facts {
     }
 }
 
+/// The incompatible features `ext4-view` 1.0.0 opens: the bits it knows
+/// less the ones it refuses (its `superblock.rs`, `check_incompat_features`,
+/// and `features.rs`): file types in folder entries, recovery, extents,
+/// 64-bit, flexible groups, the checksum seed, encrypted inodes.
+const CRATE_OPENS_INCOMPAT: u32 = 0x2 | 0x4 | 0x40 | 0x80 | 0x200 | 0x2000 | 0x1_0000;
+
+/// The incompatible feature `ext4-view` 1.0.0 requires (the same place):
+/// file types in folder entries.
+const CRATE_NEEDS_INCOMPAT: u32 = 0x2;
+
+/// The largest block the plugin opens: 64 KiB, a block log of 6.
+const MAX_BLOCK_LOG: u32 = 6;
+
+/// What the superblock claims about its group descriptor table, as the
+/// crate computes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Geometry {
+    /// The block log: the block is 1,024 bytes shifted by it.
+    log: u32,
+    /// Block groups.
+    groups: u64,
+    /// Bytes per group descriptor.
+    desc: u64,
+}
+
+impl Geometry {
+    /// The superblock's claims, or `None` wherever the crate would refuse
+    /// it by its own validation before it allocates (so the crate's words
+    /// stay), and for no groups at all. The crate's order, in its
+    /// `superblock.rs`: the block log under 22, the magic, the
+    /// incompatible features, a first data block within the count, blocks
+    /// per group not 0, at most `u32::MAX` groups, inodes per group not 0,
+    /// a 64-bit descriptor of at least 64 bytes.
+    fn of(sb: &[u8]) -> Option<Self> {
+        if sb.len() < 1024 {
+            return None;
+        }
+        let log = le32(sb, 0x18);
+        if log >= 22 || le16(sb, 0x38) != 0xef53 {
+            return None;
+        }
+        let incompat = le32(sb, 0x60);
+        if incompat & !CRATE_OPENS_INCOMPAT != 0 || incompat & CRATE_NEEDS_INCOMPAT == 0 {
+            return None;
+        }
+        // The crate joins the high word always, 64-bit or not.
+        let blocks = u64::from(le32(sb, 0x04)) | u64::from(le32(sb, 0x150)) << 32;
+        let data = blocks.checked_sub(u64::from(le32(sb, 0x14)))?;
+        let per_group = u64::from(le32(sb, 0x20));
+        if per_group == 0 {
+            return None;
+        }
+        let groups = data.div_ceil(per_group);
+        if groups > u64::from(u32::MAX) || le32(sb, 0x28) == 0 {
+            return None;
+        }
+        let desc = if incompat & 0x80 != 0 {
+            let size = le16(sb, 0xfe);
+            if size < 64 {
+                return None;
+            }
+            u64::from(size)
+        } else {
+            32
+        };
+        (groups > 0).then_some(Self { log, groups, desc })
+    }
+
+    /// The table's length: groups times descriptor size.
+    fn table_bytes(self) -> u64 {
+        self.groups.saturating_mul(self.desc)
+    }
+
+    /// Where the last descriptor ends, by the crate's own placement
+    /// (`block_group.rs`, `get_start_byte`): from block 2 for a 1 KiB
+    /// block, else block 1, a whole number of descriptors to a block.
+    /// `None` when a descriptor is larger than a block, which the crate
+    /// reports itself.
+    fn table_end(self) -> Option<u64> {
+        let block = 1024u64 << self.log;
+        let per_block = block / self.desc;
+        if per_block == 0 {
+            return None;
+        }
+        let start = if block == 1024 { 2 } else { 1 };
+        let last = self.groups - 1;
+        Some(
+            (start + last / per_block)
+                .saturating_mul(block)
+                .saturating_add((last % per_block) * self.desc)
+                .saturating_add(self.desc),
+        )
+    }
+}
+
+/// Refuses, before the crate loads, what it would otherwise reserve
+/// memory for by a claimed size: a block over 64 KiB, a group descriptor
+/// table over the index limit, and a table that runs past the volume's
+/// `len` bytes. Whatever the crate refuses by its own validation first is
+/// left to it.
+fn check_claims(sb: &[u8], len: u64, limits: &Limits) -> Result<(), DiskError> {
+    let Some(geometry) = Geometry::of(sb) else {
+        return Ok(());
+    };
+    if geometry.log > MAX_BLOCK_LOG {
+        return Err(DiskError::damaged("ext", "its block size is over 64 KiB"));
+    }
+    let table = geometry.table_bytes();
+    if table > limits.max_index_bytes {
+        return Err(DiskError::Refused(cause::claims_too_much(
+            "group descriptor table",
+            table,
+            limits.max_index_bytes,
+        )));
+    }
+    match geometry.table_end() {
+        Some(end) if end > len => Err(DiskError::damaged(
+            "ext",
+            "its group descriptors run past the image",
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// Opens an ext volume.
 pub fn open(backing: Arc<dyn Backing>, limits: &Limits) -> Result<Box<dyn FileSystem>, DiskError> {
-    let facts = facts_of(backing.as_ref());
+    let sb = read_vec(backing.as_ref(), 1024, 1024).unwrap_or_default();
+    check_claims(&sb, backing.len(), limits)?;
+    let facts = facts_of(&sb);
     let reader = Reader(Arc::clone(&backing));
     let fs = Pinned::spawn("disk-ext4", move || {
         Ext4::load(Box::new(reader)).map_err(|e| from_ext4(&e))
