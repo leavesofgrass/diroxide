@@ -53,27 +53,32 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
-      - run: cargo nextest run --workspace --all-features
+      # --no-fail-fast here and in the plugin steps: a failing test does
+      # not stop the run, so one run shows every failure on every leg. The
+      # plugin steps run even when the workspace tests failed. A local
+      # cargo nextest run and scripts/dev-check.sh still stop at the first.
+      - run: cargo nextest run --workspace --all-features --no-fail-fast
       # The SFTP plugin from its own workspace, on the Windows and macOS legs
       # (the Linux leg runs it in the container below, against OpenSSH):
       # the release builds it for each computer, and no other job compiles
       # it there. --locked, as the release does.
       - name: SFTP plugin, clippy and tests from its own workspace
-        if: runner.os != 'Linux'
+        if: ${{ !cancelled() && runner.os != 'Linux' }}
         run: |
           cargo clippy --manifest-path plugins/diro-sftp/Cargo.toml --all-targets --all-features --locked -- -D warnings
-          cargo nextest run --manifest-path plugins/diro-sftp/Cargo.toml --all-features --locked
+          cargo nextest run --manifest-path plugins/diro-sftp/Cargo.toml --all-features --locked --no-fail-fast
       # The disk-image, git, encryption and phone plugins from their own workspaces, on every
       # leg (alpha 4's contract step; the phone plugin since alpha 6's): no
       # server to start, and the release builds them for each computer, so
       # no other job compiles them there. No test touches a real phone.
       # --locked, as the release does.
       - name: Disk, git, crypt and phone plugins, clippy and tests from their own workspaces
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           for plugin in diro-disk diro-git diro-crypt diro-mtp; do
             cargo clippy --manifest-path "plugins/$plugin/Cargo.toml" --all-targets --all-features --locked -- -D warnings
-            cargo nextest run --manifest-path "plugins/$plugin/Cargo.toml" --all-features --locked
+            cargo nextest run --manifest-path "plugins/$plugin/Cargo.toml" --all-features --locked --no-fail-fast
           done
       # The SFTP plugin against a real OpenSSH server (answer 99), on the
       # Linux leg only: in the development image, which holds Debian's
