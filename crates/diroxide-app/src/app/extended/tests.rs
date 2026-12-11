@@ -365,8 +365,12 @@ fn a_system_name_can_never_be_added() {
     let (mut app, mut runtime) = started(&fake);
     opened(&mut app, &mut runtime);
     run(&mut app, &mut runtime, ids::EXTENDED_ADD);
+    // The platform's own system name: `security.selinux` is an ordinary
+    // name on a Mac, where the system's names start with `com.apple.`.
     let name = if cfg!(windows) {
         "user.x\u{1}"
+    } else if cfg!(target_vendor = "apple") {
+        "com.apple.system"
     } else {
         "security.selinux"
     };

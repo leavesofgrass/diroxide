@@ -309,8 +309,12 @@ mod tests {
                 .is_err()
             );
         }
+        // The platform's own system name; on a Mac the system's names
+        // start with `com.apple.`, and `security.selinux` is ordinary.
         let system = if cfg!(windows) {
             "x\u{1}"
+        } else if cfg!(target_vendor = "apple") {
+            "com.apple.system"
         } else {
             "security.selinux"
         };
