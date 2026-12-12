@@ -94,7 +94,7 @@ A date placeholder writes the file's own time into the name. With no format it w
 
 - The hour is of 24 hours, with two digits. `YY` is the last two digits of the year.
 - No format of diroxide's own holds a colon, because Windows refuses one in a name. If you type a colon into a format, the row is a problem wherever the place refuses a colon, and it is said before anything is renamed. Use a period or a hyphen between the hour, minutes and seconds.
-- A format with none of the letters, such as `yyyy` in lowercase, is refused for the rule, in words, before the preview is made. The letters are case sensitive: `MM` is the month and `mm` is the minute.
+- A format with none of the letters, such as `yyyy` in lowercase, is refused for the rule, in words, before the preview is made. The line names the rule and the format, with the meaning first: "Rule 2: no date letters in format yyyy-mm-dd". The next step is "Use YYYY, YY, MM, DD, HH, mm or ss. Capitals count: MM is the month, mm the minutes." The letters are case sensitive: `MM` is the month and `mm` is the minute.
 - A file-details placeholder, such as `{meta:image.taken_second}`, writes a fact read from the file itself. It is in the list of placeholders: the row says its name first, then what it is, "{meta:image.taken_second}: the date and time taken". A time in a name takes periods, so it comes out as `2026-03-05 14.30.22.jpg`. See [File details in a name](#file-details-in-a-name).
 
 ### File details in a name
