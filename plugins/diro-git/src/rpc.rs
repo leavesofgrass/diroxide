@@ -414,6 +414,22 @@ pub fn serve(
                     } else {
                         handler.request(&peer, &request.method, request.params, &cancel)
                     };
+                    // A cancelled request that ends in an error says
+                    // "cancelled", whatever error the cancel met on its
+                    // way (a host's answer that came after it, a call
+                    // cut short); a success stays a success.
+                    let result = match result {
+                        Err(error)
+                            if cancel.is_cancelled()
+                                && error.code != ErrorKind::RequestCancelled.code() =>
+                        {
+                            Err(RpcError::new(
+                                ErrorKind::RequestCancelled,
+                                "the request was cancelled",
+                            ))
+                        }
+                        other => other,
+                    };
                     let id = request.id;
                     peer.answer(id.clone(), result);
                     cancels
@@ -597,6 +613,18 @@ mod tests {
                     }
                     Ok(json!("waited"))
                 }
+                // The race of the conformance suite's Cancel group, made
+                // certain: the cancel comes while the handler waits for
+                // the host, and the host's answer is an error.
+                "cancelled_then_fails" => {
+                    cancel.cancel();
+                    Err(RpcError::new(ErrorKind::Unsupported, "the host refused"))
+                }
+                "cancelled_then_succeeds" => {
+                    cancel.cancel();
+                    Ok(json!("done"))
+                }
+                "fails" => Err(RpcError::new(ErrorKind::Unsupported, "the host refused")),
                 _ => Err(RpcError::new(ErrorKind::MethodNotFound, "no such method")),
             }
         }
@@ -710,6 +738,65 @@ mod tests {
         let lines = out.lines();
         let seven = lines.iter().find(|l| l["id"] == 7).unwrap();
         assert_eq!(seven["error"]["code"], -32800);
+    }
+
+    /// A request that was cancelled and then ends in an ordinary error is
+    /// answered "cancelled" (-32800), not with that error.
+    #[test]
+    fn a_cancelled_request_that_fails_answers_cancelled() {
+        let (code, lines) = run(&format!(
+            "{INIT}\n{}\n",
+            r#"{"jsonrpc":"2.0","id":8,"method":"cancelled_then_fails"}"#
+        ));
+        assert_eq!(code, 0);
+        let eight = lines.iter().find(|l| l["id"] == 8).unwrap();
+        assert_eq!(eight["error"]["code"], -32800);
+        assert_eq!(eight["error"]["message"], "the request was cancelled");
+    }
+
+    /// Sends one request with the input kept open until its answer shows,
+    /// so the end of input cannot flag the request first; the answer.
+    fn answer_with_input_open(id: i64, method: &str) -> Value {
+        let (mut tx, rx) = pipe();
+        let out = Collected::default();
+        let reader = io::BufReader::new(rx);
+        let server = {
+            let out = out.clone();
+            thread::spawn(move || serve(reader, Box::new(out), Arc::new(Echo)))
+        };
+        writeln!(tx, "{INIT}").unwrap();
+        let request = json!({"jsonrpc": "2.0", "id": id, "method": method});
+        writeln!(tx, "{request}").unwrap();
+        let mut answered = false;
+        for _ in 0..500 {
+            if out.lines().iter().any(|l| l["id"] == id) {
+                answered = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        drop(tx);
+        assert_eq!(server.join().unwrap(), 0);
+        assert!(answered);
+        out.lines().into_iter().find(|l| l["id"] == id).unwrap()
+    }
+
+    /// A cancelled request whose handler still succeeds answers with its
+    /// result.
+    #[test]
+    fn a_cancelled_request_that_succeeds_answers_its_result() {
+        let nine = answer_with_input_open(9, "cancelled_then_succeeds");
+        assert_eq!(nine["result"], "done");
+        assert!(nine.get("error").is_none());
+    }
+
+    /// A request that was not cancelled and fails answers with its own
+    /// error.
+    #[test]
+    fn a_request_not_cancelled_that_fails_answers_its_own_error() {
+        let ten = answer_with_input_open(10, "fails");
+        assert_eq!(ten["error"]["code"], ErrorKind::Unsupported.code());
+        assert_eq!(ten["error"]["message"], "the host refused");
     }
 
     #[test]
