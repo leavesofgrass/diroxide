@@ -46,6 +46,8 @@ The plugin boundary is the language boundary (plan section 5.8, item 3; ADR-0001
 - `plugins/diro-sftp`: the SFTP provider plugin (Owner: W3c). Depends on core and vfs by path; russh and russh-sftp join its own manifest in the plan's alpha.5. Built with `cargo build --manifest-path plugins/diro-sftp/Cargo.toml`.
 - `plugins/diro-disk`: the disk-image places plugin, reading half (alpha 4; owner: the disk lane). Depends on core, plugins and vfs by path, the last for the container rules of `diroxide_vfs::archive`; claims its images through the registry's claim route. Built with `cargo build --manifest-path plugins/diro-disk/Cargo.toml`.
 - `plugins/diro-git`: the git plugin, the git half (alpha 4; owner: the git lane). Depends on core, plugins and vfs by path; runs the git program through the host's `tools/run`, never a git library (answer 45). Built with `cargo build --manifest-path plugins/diro-git/Cargo.toml`.
+- `plugins/diro-crypt`: the encryption plugin (alpha 4). Encrypts and decrypts with age, in its own process; age lives here and never in the main binary (ADR-0015). It asks every secret through diroxide's own hidden fields. Built with `cargo build --manifest-path plugins/diro-crypt/Cargo.toml`.
+- `plugins/diro-mtp`: the phone plugin (alpha 6). Phones and cameras over MTP, as places such as `mtp://device/storage/path`, through `mtp-rs`, pinned exactly. It is pure Rust, with no C build and no libusb at run time. Depends on core, plugins and vfs by path, and has a fuzz crate of its own, `plugins/diro-mtp/fuzz`. Built with `cargo build --manifest-path plugins/diro-mtp/Cargo.toml`.
 
 ## Rules every crate keeps
 

@@ -52,6 +52,8 @@ cargo xtask keyboard --check
 
 `scripts/dev-check.sh` and `scripts/dev-check.ps1` run all of them in order and stop at the first failure. They run the slow tests too (see the next section).
 
+CI runs every test to the end: its test steps use `--no-fail-fast`, so one run shows every failure on every leg, and a plugin that fails no longer hides the plugins after it. The plugin steps run even when the workspace tests failed. A local `cargo nextest run` and `scripts/dev-check.sh` still stop at the first failure.
+
 ## Slow tests
 
 A few tests take ten seconds or more in the full run, natively or in the container. They run only when `DIRO_SLOW` is `1`. CI's jobs, `scripts/dev-check.sh`, `scripts/dev-check.ps1` and `docker/sftp/run-tests.sh` set it, so CI and the full check run every test. A builder's quick run leaves it unset and skips only these: on the owner's machine that halves the workspace's test run, from 78 seconds to 40.
@@ -88,6 +90,8 @@ The slow tests, with their times in two full runs on the owner's Windows machine
 - The SFTP plugin's 13 server tests against the container's OpenSSH, which `docker/sftp/run-tests.sh` runs.
 
 Two tests came close and run always: the GUI's check that every dialog purpose opens with a name and a focus (10.3 and 9.5 seconds) and the job engine's ten thousand parts (9.6 seconds in both). The preview crate's other five-megabyte test, the Org file cut off after two seconds, is bounded by that deadline and runs always.
+
+Two tests of the config crate's `task_files` module are not slow but are set apart in `.config/nextest.toml`: `many_saves_each_followed_by_an_edit_pass` and `the_writer_keeps_comments_and_never_overwrites_another_task`. A task save waits up to 250 ms when Windows holds a task file, and under a full run's load a hold by the system can outlast that wait. So each of the two runs with no other test beside it, and is tried again up to 2 times after 2 seconds. A pass on a later try shows as "flaky" in the summary.
 
 A new slow test starts with its crate's gate, and is named in the slow override of `.config/nextest.toml` so its line shows:
 

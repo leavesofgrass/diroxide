@@ -10,6 +10,8 @@ The optional components are written down in three files, and two commands keep t
 
 A plugin's files are packed by the xtask from folders git tracks, and from prebuilt programs the release workflow hands in with `--assets FOLDER`. A component whose assets are not there is left out of the list with a line, so a list built without a release stays current. A helper's file is not packed at all: it is the publisher's own file at the publisher's own address, and this project hosts no copy.
 
+The phone plugin, `diro-mtp`, is such a component. Its definition, "Phone plugin", is in `packaging/components/components.toml`, with a zip for Windows, one for Linux and a universal one for macOS, each packing `plugins/diro-mtp/plugin.toml` and the program from `--assets`. The embedded list holds no entry for it yet, because no assets are there to pack. The release workflow builds the program from `plugins/diro-mtp`, and the list gets its entry then. `cargo xtask components --check` passes in the meantime.
+
 ## The commands
 
 ```bash

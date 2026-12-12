@@ -2,7 +2,7 @@
 
 diroxide's fuzz targets feed random input to the code that reads what other people make: file names, filters and patterns, archives, the highlighter, picture headers and document containers, the metadata readers, the components list, the plugin protocol and manifests, script headers, the SFTP plugin's packets, the disk image plugin's partition tables and file systems, and the git plugin's reading of git's output. A target may refuse its input with an error, but it must never panic, hang, leak, or run out of memory. The targets are built with cargo-fuzz, which links libFuzzer and AddressSanitizer, and need a nightly Rust toolchain.
 
-They live in five Cargo workspaces of their own, `fuzz/`, `plugins/diro-sftp/fuzz/`, `plugins/diro-disk/fuzz/`, `plugins/diro-git/fuzz/` and `plugins/diro-crypt/fuzz/`, so the main build, `cargo test` and `cargo install diro` never compile them: libFuzzer is C++, and the main workspace keeps to the pure-Rust goal (plan section 4). Most targets are a few lines that call a plain function in the crate's own `fuzzing` module, so the same code also runs on its seeds in the crate's normal tests.
+They live in six Cargo workspaces of their own, `fuzz/`, `plugins/diro-sftp/fuzz/`, `plugins/diro-disk/fuzz/`, `plugins/diro-git/fuzz/`, `plugins/diro-crypt/fuzz/` and `plugins/diro-mtp/fuzz/`, so the main build, `cargo test` and `cargo install diro` never compile them: libFuzzer is C++, and the main workspace keeps to the pure-Rust goal (plan section 4). Most targets are a few lines that call a plain function in the crate's own `fuzzing` module, so the same code also runs on its seeds in the crate's normal tests.
 
 ## The targets
 
@@ -60,6 +60,10 @@ In `plugins/diro-crypt/fuzz/`, three targets for the encryption plugin, each a p
 - `form_answer`: a form's answer as the host could send it, the passphrase form's and the recipient form's, with values of the wrong kind or missing.
 - `header`: an age file's header, armored or not, how much work its passphrase asks for, and the names made from a file's name.
 
+In `plugins/diro-mtp/fuzz/`, one target for the phone plugin, a plain function in its `fuzzing` module:
+
+- `place`: a phone's place as text, `mtp://device/storage/path`. No text may panic, none may climb out with `.` or `..`, and every place must read back from its own text. It has no seeds folder. The plugin's tests in `tests/it/main.rs` replay a set of texts and bytes that are not text, so `cargo test` in the plugin runs the body with no fuzzer.
+
 The encryption targets have no seeds folder. The plugin's tests in `tests/it/fuzz.rs` make their seeds at test time, replay every cut of each and copies with bytes bent, and add random bytes, so `cargo test` in the plugin runs them with no fuzzer.
 
 ## Run a target on your computer
@@ -113,7 +117,7 @@ A panic on Windows ends the run without saving its input: Rust's abort is a fast
 
 ## Where a crash input goes
 
-When a target finds a problem, cargo-fuzz saves the input that caused it in `fuzz/artifacts/TARGET/` (or the same folder under `plugins/diro-sftp/fuzz/`, `plugins/diro-disk/fuzz/`, `plugins/diro-git/fuzz/` or `plugins/diro-crypt/fuzz/`), named for the kind of problem and a hash: `crash-` for a panic or a memory error, `timeout-` for an input that ran too long, `leak-` for memory never freed, and `oom-` for running out of memory. It prints the command that runs that input again. Git ignores both `artifacts` folders, and the `corpus` and `target` folders beside them.
+When a target finds a problem, cargo-fuzz saves the input that caused it in `fuzz/artifacts/TARGET/` (or the same folder under `plugins/diro-sftp/fuzz/`, `plugins/diro-disk/fuzz/`, `plugins/diro-git/fuzz/`, `plugins/diro-crypt/fuzz/` or `plugins/diro-mtp/fuzz/`), named for the kind of problem and a hash: `crash-` for a panic or a memory error, `timeout-` for an input that ran too long, `leak-` for memory never freed, and `oom-` for running out of memory. It prints the command that runs that input again. Git ignores both `artifacts` folders, and the `corpus` and `target` folders beside them.
 
 To run one input again:
 
@@ -127,7 +131,7 @@ Then fix the bug, and keep the input as a regular test in the crate it came from
 
 `.github/workflows/fuzz.yml` runs every night at 09:17 UTC, and by hand from the Actions tab (Fuzz, then Run workflow), where it asks how many seconds each target runs. It never runs on a push.
 
-- One job builds every target once, on Linux, with the nightly toolchain, AddressSanitizer and debug assertions, so arithmetic overflow is a crash too. It starts from the main workspace's `Cargo.lock` and each plugin's own, so the versions fuzzed are the versions that ship. The targets are read from the five manifests, so a new target is fuzzed the next night with no change to the workflow, and a target name used by two folders fails the run. The nightly run covers all five folders: the 22 targets of `fuzz/`, the SFTP plugin's one, the disk image plugin's nine, the git plugin's four and the encryption plugin's three, 39 in all.
+- One job builds every target once, on Linux, with the nightly toolchain, AddressSanitizer and debug assertions, so arithmetic overflow is a crash too. It starts from the main workspace's `Cargo.lock` and each plugin's own, so the versions fuzzed are the versions that ship. The targets are read from the six manifests, so a new target is fuzzed the next night with no change to the workflow, and a target name used by two folders fails the run. The nightly run covers all six folders: the 22 targets of `fuzz/`, the SFTP plugin's one, the disk image plugin's nine, the git plugin's four, the encryption plugin's three and the phone plugin's one, 40 in all.
 - One job per target runs it for ten minutes, from its corpus of earlier nights and its seeds. The git plugin's seeds are found by the same rule as the main fixtures. The disk and encryption targets have no seeds folder, so they start from the corpus of earlier nights. Each target's corpus is cached under its own name, and saved after a failure too.
 - A target that finds a problem fails its job and uploads the artifact `fuzz-crash-TARGET`: the input, the run's log `fuzz.log` with the stack trace near its end, and `README.txt` with the reproduce line in words.
 - The last job writes the run's summary: one line per target, failures first, the meaning first, such as "Pass: archive_zip, 10 minutes, 41,200 runs" or "Fail: archive_7z, crash, input uploaded, after 1,234 runs".
@@ -144,6 +148,16 @@ The first nights failed five targets, from four causes. Each was fixed, and each
 - A tar whose first member was named like another format's start was taken for that format (`archive_roundtrip`). A plain tar written with a first member named `hsqs/` or `KDMVw/` began with those bytes, so the sniffer took it for a squashfs or a VMDK, and the reader refused what the writer had made. The sniffer now looks first for a tar header whose checksum holds, and only then for the start magics.
 
 One possible overflow was judged unreachable and left alone: the sums of the ISO reader's extents, which are 32-bit numbers.
+
+### The ext reader and the image target
+
+On Sunday, December 6, 2026, the nightly run of `image` in the disk image plugin ended out of memory in ten seconds. A superblock of a few kilobytes claimed about 1.6 billion block groups. The ext reader crate, `ext4-view` 1.0.0, reserves room for every group's descriptor at once, before it reads one: about 24 GiB in a single allocation. In the product that ends the plugin's process, since a failed allocation is not a panic and the plugin's guard does not catch it. The fault was old; the growing corpus found it.
+
+The plugin now reads the superblock the same way the crate does, before the crate loads, and refuses in words what would make the crate reserve memory by a claimed size: a block over 64 KiB, a group descriptor table over the index limit, and a table that runs past the volume. Wherever the crate refuses by its own validation first, the check lets the crate speak. The input from the log and the refusals are replay tests in `plugins/diro-disk/tests/it/ext.rs` and `fuzz.rs`, and the check's edges have unit tests in `src/image/fs/ext.rs`.
+
+### The number past 64 bits in plugin framing
+
+From November 29 to December 5, 2026, the nightly run of `plugin_framing` failed. A JSON number too large for 64 bits is read as a float, the float is written back, and a second read can move it by one rounding step. The harness had asked for the same number to come back exactly. The product was right and the harness was wrong. It now compares such a number by nearness, and the rule is told with the target above.
 
 ### The highlighter's timeouts
 
@@ -173,7 +187,7 @@ The ceiling is the largest round length whose worst line takes at most a quarter
 
 ## By day
 
-A change that stops a target compiling is caught on its push, not at night: the CI job "Fuzz targets compile" in `ci.yml` checks all five fuzz crates with the pinned toolchain. The same check on your computer:
+A change that stops a target compiling is caught on its push, not at night: the CI job "Fuzz targets compile" in `ci.yml` checks all six fuzz crates with the pinned toolchain. The same check on your computer:
 
 ```bash
 cargo check --manifest-path fuzz/Cargo.toml --bins
@@ -181,6 +195,7 @@ cargo check --manifest-path plugins/diro-sftp/fuzz/Cargo.toml --bins
 cargo check --manifest-path plugins/diro-disk/fuzz/Cargo.toml --bins
 cargo check --manifest-path plugins/diro-git/fuzz/Cargo.toml --bins
 cargo check --manifest-path plugins/diro-crypt/fuzz/Cargo.toml --bins
+cargo check --manifest-path plugins/diro-mtp/fuzz/Cargo.toml --bins
 ```
 
 ## Add a target
