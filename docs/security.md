@@ -165,7 +165,7 @@ A saved task is a plan kept under a name, to run again when you choose. [Saved t
 
 - Saving a task never runs it. Nothing is scheduled: diroxide prints a schedule line and never registers it.
 - A task that removes or replaces needs your approval once, after the listing, and needs it again whenever the task changes. The question starts on No.
-- What a task removes or replaces goes to the trash. A place with no trash is refused.
+- What a task removes or replaces goes to the trash where the place has one. In a place with no trash, a run with nobody there is refused, a trash task is refused, and so is a synchronize from a shell that would delete for good. One case does delete for good: a synchronize you run yourself in the app in such a place lists its "for good" rows, and a Yes then does them. Read those rows.
 - A run with nobody there refuses what is not approved, in words. A mirror removes only names you approved under a listing.
 - There is no limit on how many items an approved task may trash when nobody is there. Approve a task only when you have read its listing.
 - A task never renames or trashes a folder. A filter that names a label, and a rename that reads file details, are refused as a task.

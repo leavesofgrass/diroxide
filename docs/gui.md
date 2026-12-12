@@ -279,7 +279,7 @@ Show picture works only in the window. In a terminal it says where pictures show
 
 ## The dialogs
 
-Every question, list, form and text the program shows is a dialog. The window draws seven shapes of dialog, and a test opens every purpose the program has, 179 of them, and checks that each has a name and that the keyboard focus is on a named control. Seventy-seven are the purposes of the earlier alphas, and 35 are the lists and questions that alpha 4 added. Alpha 5 added 40 more and alpha 6 added 27. Each has a purpose and a name of its own.
+Every question, list, form and text the program shows is a dialog. The window draws seven shapes of dialog, and a test opens every purpose the program has, 179 of them, and checks that each has a name and that the keyboard focus is on a named control. Seventy-seven are the purposes of the earlier alphas, and 35 are the lists and questions that alpha 4 added. Alpha 5 added 41 more and alpha 6 added 26. Each has a purpose and a name of its own.
 
 A dialog covers the window. While it is open, the window behind it is disabled and hidden from screen readers, so reading and the focus stay inside. Only the top dialog is in the accessibility tree. When it closes, the one beneath shows. When the last one closes, the focus goes back to the focused row of the panel. Escape walks back down the same way: from a list of values to the Settings list, and from the Settings list to the panel.
 

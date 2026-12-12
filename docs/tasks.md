@@ -268,9 +268,9 @@ A key that does not belong to the kind is refused, not ignored, and every proble
 - There is no limit on how many items an approved task may trash when nobody is there.
 - A run's listing heading says "dry run" on a real run too.
 - diroxide never registers a schedule. The schedule line has not been tried in cron, systemd or the Task Scheduler. The Task Scheduler line that `diro task schedule` prints leaves out `--portable`, so a scheduled run of a portable copy would not find its tasks.
-- A task's save waits up to a quarter second when another program holds the task file, and then fails in words: "Task NAME not saved: Access is denied." Saving again works.
+- A task's save waits up to a quarter second when another program holds the task file, and then fails in words. On Windows the line is "Task NAME not saved: Access is denied. (os error 5)." Save the task again.
 - Two saves of one new task name at the same moment can still share one temporary `.new` file. One running program makes that unlikely.
-- A plugin's command in a task pauses the task for now: "plugin commands are not available here".
+- A watched folder's task that runs a plugin's command is paused for now: "plugin commands are not available here". [Watched folders](watched-folders.md) has it.
 - An unattended run was tested through its refusals and its sink. It was not tried end to end on real folders.
 - A real cancel in the middle of a long compare was not tried.
 - Nothing about how the Tasks list, the form or their questions read on a Braille display has been heard yet.
