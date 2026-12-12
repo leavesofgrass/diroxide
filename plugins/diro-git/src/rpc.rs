@@ -414,6 +414,22 @@ pub fn serve(
                     } else {
                         handler.request(&peer, &request.method, request.params, &cancel)
                     };
+                    // A cancelled request that ends in an error says
+                    // "cancelled", whatever error the cancel met on its
+                    // way (a host's answer that came after it, a call
+                    // cut short); a success stays a success.
+                    let result = match result {
+                        Err(error)
+                            if cancel.is_cancelled()
+                                && error.code != ErrorKind::RequestCancelled.code() =>
+                        {
+                            Err(RpcError::new(
+                                ErrorKind::RequestCancelled,
+                                "the request was cancelled",
+                            ))
+                        }
+                        other => other,
+                    };
                     let id = request.id;
                     peer.answer(id.clone(), result);
                     cancels
