@@ -597,6 +597,13 @@ mod tests {
                     }
                     Ok(json!("waited"))
                 }
+                // The race of the conformance suite's Cancel group, made
+                // certain: the cancel comes while the handler waits for
+                // the host, and the host's answer is an error.
+                "cancelled_then_fails" => {
+                    cancel.cancel();
+                    Err(RpcError::new(ErrorKind::Unsupported, "the host refused"))
+                }
                 _ => Err(RpcError::new(ErrorKind::MethodNotFound, "no such method")),
             }
         }
@@ -710,6 +717,20 @@ mod tests {
         let lines = out.lines();
         let seven = lines.iter().find(|l| l["id"] == 7).unwrap();
         assert_eq!(seven["error"]["code"], -32800);
+    }
+
+    /// A request that was cancelled and then ends in an ordinary error is
+    /// answered "cancelled" (-32800), not with that error.
+    #[test]
+    fn a_cancelled_request_that_fails_answers_cancelled() {
+        let (code, lines) = run(&format!(
+            "{INIT}\n{}\n",
+            r#"{"jsonrpc":"2.0","id":8,"method":"cancelled_then_fails"}"#
+        ));
+        assert_eq!(code, 0);
+        let eight = lines.iter().find(|l| l["id"] == 8).unwrap();
+        assert_eq!(eight["error"]["code"], -32800);
+        assert_eq!(eight["error"]["message"], "the request was cancelled");
     }
 
     #[test]
