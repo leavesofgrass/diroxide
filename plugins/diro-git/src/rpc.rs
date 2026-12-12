@@ -744,12 +744,10 @@ mod tests {
     /// answered "cancelled" (-32800), not with that error.
     #[test]
     fn a_cancelled_request_that_fails_answers_cancelled() {
-        let (code, lines) = run(&format!(
-            "{INIT}\n{}\n",
-            r#"{"jsonrpc":"2.0","id":8,"method":"cancelled_then_fails"}"#
-        ));
-        assert_eq!(code, 0);
-        let eight = lines.iter().find(|l| l["id"] == 8).unwrap();
+        // The input stays open. At its end the server flags every
+        // request, and one flagged before a worker takes it answers
+        // -32800 without the rule under test.
+        let eight = answer_with_input_open(8, "cancelled_then_fails");
         assert_eq!(eight["error"]["code"], -32800);
         assert_eq!(eight["error"]["message"], "the request was cancelled");
     }
