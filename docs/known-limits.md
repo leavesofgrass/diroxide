@@ -22,7 +22,7 @@ Each item below is still to come. None of them is dated: a feature that is not i
 
 Each item below was planned for alpha 4, is known, and was left for a later alpha. A person may look for each, so it is named here, and it is also in the section of its feature.
 
-- Conversions and watched folders: a plugin's converters are not in the Convert list, and a plugin's command in a watched folder's task still pauses the task. The program has no Save report command. `diro convert --report FILE` writes one.
+- Conversions and watched folders: a plugin's command in a watched folder's task still pauses the task. The program has no Save report command. `diro convert --report FILE` writes one.
 - Columns: a field can give a sort value in alpha 5, and the duration and dimensions columns sort as numbers; other fields still sort by their words. Field columns have no header or grid. A cell says "reading" for a kind of file that no reader takes, until the readers have been through it.
 - Encryption: the Encryption plugin writes its files itself, so Undo for an age command lasts for the session only. In alpha 5, gpg's ASCII armor is offered as two commands, "Encrypt with gpg, as text" and "Sign with gpg, as text".
 - Photos: the Taken column reads the date to the minute. Alpha 5 reads it to the second as a field of its own, `image.taken_second`, which the details list leaves out. Bursts already read the date to the second. Move into month folders is planned by the engine in alpha 5, so a plugin's before-move hook runs for it. A row of the details list has no help of its own.
@@ -45,13 +45,13 @@ Each item below was planned for alpha 4, is known, and was left for a later alph
 - A plugin's form or diff has limits, and a plugin that passes them is refused in words: at most 50 fields, 200 choices in one field, a title or a label of 40 cells and a default of 64 KiB for a form, and 8 MiB for one side of a diff. A form field with no id or no label is refused. Unknown keys are still dropped in silence, and a title that already names the plugin gets the name twice. Binary content cannot travel in JSON, so a diff side with NUL bytes is read as text and compared byte by byte, and `encoding` and `place` on a diff side are dropped.
 - A plugin's own keys appear in the Keys list, where you can change, remove or reset them. A clash with another plugin's proposed key is not found there yet.
 - Watching a folder through a plugin's place is a shape without a working end-to-end test. SFTP cannot watch a folder, so a remote panel does not refresh by itself; open the folder again to see changes.
-- The Convert command does not list a plugin's converters yet, and the quick view does not call a plugin's previewer. `diro plugin preview` and `diro plugin convert` run a previewer or a converter on one file.
+- The quick view does not call a plugin's previewer. `diro plugin preview` and `diro plugin convert` run a previewer or a converter on one file.
 - A plugin's command run by a watched folder's task pauses the task: "plugin commands are not available here".
 - A watched folder's script task runs only a script that promises `unattended = "ok"`, and has been built and not run through the real script host. [Watched folders](#watched-folders) says more. Saved tasks other than watched folders are in alpha 6: [Saved tasks](tasks.md).
 - A plugin list opens inside a panel. These lists still open over the panels, as dialogs: the Volumes list, the trash browser, the Jobs list, search results, and the results of a script in `lister` mode.
 - A plugin list is not saved when you quit, and it stays in its panel when its plugin stops or is turned off: leave it with Backspace.
 - The window draws a plugin list in its panel. A click on a row of a plugin list does not move the focus to it yet, and a double click presses Enter on the row that has the focus. Use the keys.
-- A plugin's keys are lines in `keymap.toml` and rows in the Keys list, and the Keys list cannot change them yet: Enter on a plugin's row says to edit `keymap.toml`. `diro keys check` does not know plugin commands and calls such a line unknown; the program does not. Manage plugins, on a plugin's Commands and keys row, also says what happened to each proposed key.
+- A plugin's keys are lines in `keymap.toml` and rows in the Keys list. Enter on a plugin command's row opens Change key, Remove a key and, when your own lines change it, Reset this key. `diro keys check` does not know plugin commands and calls such a line unknown; the program does not. Manage plugins, on a plugin's Commands and keys row, also says what happened to each proposed key.
 - A script's `dry_run` promise is read and checked, and the program offers no preview with it yet.
 - The `terminal`, `terminal-wait` and `output-column` modes of a script command are not shown by the program yet.
 - `diro serve` has no `fs/*` or `ui/ask` services for the program that connects to it. It sends `ui/announce` and `panel/changed` events.
@@ -72,7 +72,7 @@ Each item below was planned for alpha 4, is known, and was left for a later alph
 - After Escape, a stalled transfer in the built-in client can take a moment to stop, until the client's own time limits end it. `curl` and `wget` are ended at once.
 - A component that would run an installer is refused: "installers are not supported yet".
 - The downloaded programs are not code-signed, and neither are the builds of diroxide. Windows' SmartScreen and virus scanners may react.
-- The first-run list of components opens once, at the first start, and only when the list holds something besides the example plugins: that is, the helper programs in every build, and the four plugins in the release files. `diro run`, `diro serve` and a plain listing on a pipe never open it. The list never covers a dialog that is open at the start; Ask first-run choices again, in the Tools menu, opens it later, and says "No optional components to choose from yet" when there is nothing to choose.
+- The first-run list of components opens once, at the first start, and only when the list holds something besides the example plugins: that is, the helper programs in every build, and the five plugins in the release files. `diro run`, `diro serve` and a plain listing on a pipe never open it. The list never covers a dialog that is open at the start; Ask first-run choices again, in the Tools menu, opens it later, and says "No optional components to choose from yet" when there is nothing to choose.
 - A no to a download is not remembered. Get example plugins asks again each time.
 - Installing from a zip file or a folder says "Not downloaded" when it finds none of the files, which is the wrong word for an install.
 - After a helper is installed, diroxide runs it once to see that it starts. The line that says so, "Installed pandoc, but it did not start.", is built and is not said yet by the program or by `diro components`.
@@ -443,7 +443,6 @@ The trash is the default way to delete, and the places where it cannot be truste
 - The app's jobs line uses the job engine's general progress words. "Converting 5 of 13 images" is said only by `diro convert`, on standard error.
 - The Convert list types files by their names, and the plan types them by their contents.
 - The program has no Save report command. `diro convert --report FILE` writes one, with names only.
-- A plugin's converters are not in the Convert list yet. `diro plugin convert` runs one on a single file.
 - A report keeps no hash of the files, and a plan names no tool version.
 - carta reads UTF-8 text only, and a deeply nested Org file can take minutes. Nothing is made as PDF. Opus keeps no cover art, and percent progress for sound and video needs ffprobe.
 - Not tried: macOS, Linux natively, HEIC, ImageMagick natively and a real network place for the spool.
@@ -473,6 +472,8 @@ The trash is the default way to delete, and the places where it cannot be truste
 - A member of an image that 7-Zip must unpack, over about 6 MB, needs 7-Zip 25.01 or later, and a listing over about 7 MB from 7-Zip is refused. An older 7-Zip says "7-Zip 24.08 is too old: needs 25.01".
 - The plugin keeps at most sixteen images open, because the program does not tell it when an image's last use ends.
 - A plugin's own next step is replaced by "Try again; if it keeps failing, check the disk." for every refusal except unsupported and too large.
+- An ext volume whose superblock claims more than the plugin will reserve is refused in words before it is read, such as "its ext is damaged: its block size is over 64 KiB". A real volume is not refused. [Disk images](disk-images.md) has the lines.
+- A size typed in the Create disk image form is read only for "FAT, typed size". Beside any other kind it is passed over without a word.
 - Not tried: macOS, p7zip, UDF, HFS+, APFS and exFAT through 7-Zip (no image could be made), an ext4 image made by `mke2fs` (small ext2 and ext4 volumes written by the tests stand in), an NTFS-compressed file, and a password prompt. The tools image has no `e2fsprogs` or `exfatprogs` yet.
 
 ## Git
@@ -624,6 +625,7 @@ These came with alpha 6. Each guide has its own Limits part. Nothing in this sec
 - [Tags of audio files](tags.md): only MP3, FLAC, Ogg Vorbis and M4A. Cancel is checked between files, not inside one file's write. A write's copy keeps the read-only flag and the creation time on Windows, and the mode, the owner and the group on Unix. It does not keep the owner, a hand-set access list, alternate streams or the hidden flag on Windows, or extended attributes on Unix. On every system the modified time becomes the time of the write, and on a Mac the creation time is not set. Real encoder files, a crash between the two renames, the real trash, the cleanup's Undo with a real trash, and a real Windows stream were not tried.
 - The undo of a copy on a Mac removes a made folder that holds only Finder's .DS_Store file. That has not been tried on a real Mac.
 - [Extended attributes](details.md): the editor was tried on Windows only, through a stand-in for the file system.
+- [The details list](details.md): a row has no help line of its own yet. The list's own help text is all there is.
 - [Phones](phones.md): no real phone was part of any check. macOS and Linux were built and not tried with a device, and the Windows route was not run. A phone is not watched, and a time it gives without a zone is read as UTC.
 
 ## Other limits
