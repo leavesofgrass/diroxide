@@ -61,6 +61,7 @@ Plugins run as separate programs in any language, talking to diroxide over a sma
 - [Search and the filter language](docs/search.md), [labels and bookmarks](docs/labels-bookmarks.md), [compare files](docs/compare.md) and [watching a folder](docs/watching.md).
 - [Every key](docs/keyboard.md), generated from the keymap, and [customizing keys](docs/customizing-keys.md).
 - [The GUI](docs/gui.md), the window version, and [themes and colors](docs/themes.md).
+- [Saved tasks](docs/tasks.md), [the folder tree](docs/folder-tree.md), [phones](docs/phones.md) and [tags of music files](docs/tags.md), new in alpha 6.
 - [Terminals](docs/terminals.md) and [troubleshooting](docs/troubleshooting.md).
 - [Known limits](docs/known-limits.md), [privacy](docs/privacy.md) and the [accessibility statement](docs/accessibility.md).
 - [The documentation index](docs/README.md) and the [changelog](CHANGELOG.md).

@@ -80,7 +80,7 @@ If you are new, begin with the [quick start](quickstart.md).
 ### Plugins, scripts and optional components
 
 - [Plugins](plugins.md): what a plugin is, the three kinds, turning one on and what the question says, managing them, what you hear when one runs, the keys a plugin's commands get, the eleven examples, and `diro plugin`.
-- [Hooks](hooks.md): a plugin asked before a copy, move, delete, rename or new folder, and told afterward; what a stop says; the Folder guard example.
+- [Hooks](hooks.md): a plugin asked before a copy, move, delete, rename or new folder, and told afterward; what a stop says; a plugin is told when a folder you watch changes (`folder_changed`) or a saved task ends (`after_task`); the Folder guard example.
 - [Script commands](script-commands.md): a command from one file in bash, Python or PowerShell: the header, what the script is given, directives, output modes, exit codes, which program runs it on each system, and `--explain`.
 - [Writing a plugin](writing-a-plugin.md): `diro plugin new`, the manifest, the protocol in a page, the services diroxide offers, lists of rows that are not files, places, previewers and converters, and the conformance checks.
 - [Optional components](components.md): helper programs, plugins and data packs, among them the SFTP places, disk image, git and encryption plugins and the helper programs, fetched only after you say yes, checked before use, offered once in a first-run list, installed from a file with no network, and removed by a list. Includes `diro components`.
@@ -113,7 +113,7 @@ These features are not built yet, so they have no guide. Each arrives with the a
 - [The hot-folder engine](dev/hot-folders.md): the modules behind watched folders, one file from start to end, what a failure means, how a file still being written is told on each system, and the exit codes.
 - [The bench](dev/bench.md): the speed measurements that gate a change.
 - [The clean-room rule](dev/clean-room.md): how diroxide stays a reimplementation of Worker's behavior, never a port of its code.
-- [Fuzzing](dev/fuzzing.md): the fuzz targets in five workspaces, running one, and the nightly run.
+- [Fuzzing](dev/fuzzing.md): the fuzz targets in six workspaces, running one, and the nightly run.
 - [Vendored code](dev/vendoring.md): the two folders of third-party Rust code under `third_party/`, copied from textweaver, and the patches they carry.
 - [The changelog](../CHANGELOG.md): what changed in each alpha.
 
