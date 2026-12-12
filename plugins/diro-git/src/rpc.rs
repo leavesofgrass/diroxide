@@ -620,6 +620,11 @@ mod tests {
                     cancel.cancel();
                     Err(RpcError::new(ErrorKind::Unsupported, "the host refused"))
                 }
+                "cancelled_then_succeeds" => {
+                    cancel.cancel();
+                    Ok(json!("done"))
+                }
+                "fails" => Err(RpcError::new(ErrorKind::Unsupported, "the host refused")),
                 _ => Err(RpcError::new(ErrorKind::MethodNotFound, "no such method")),
             }
         }
@@ -747,6 +752,51 @@ mod tests {
         let eight = lines.iter().find(|l| l["id"] == 8).unwrap();
         assert_eq!(eight["error"]["code"], -32800);
         assert_eq!(eight["error"]["message"], "the request was cancelled");
+    }
+
+    /// A cancelled request whose handler still succeeds answers with its
+    /// result.
+    #[test]
+    fn a_cancelled_request_that_succeeds_answers_its_result() {
+        let (code, lines) = run(&format!(
+            "{INIT}\n{}\n",
+            r#"{"jsonrpc":"2.0","id":9,"method":"cancelled_then_succeeds"}"#
+        ));
+        assert_eq!(code, 0);
+        let nine = lines.iter().find(|l| l["id"] == 9).unwrap();
+        assert_eq!(nine["result"], "done");
+        assert!(nine.get("error").is_none());
+    }
+
+    /// A request that was not cancelled and fails answers with its own
+    /// error. The input stays open until the answer shows, so the end of
+    /// input cannot flag the request first.
+    #[test]
+    fn a_request_not_cancelled_that_fails_answers_its_own_error() {
+        let (mut tx, rx) = pipe();
+        let out = Collected::default();
+        let reader = io::BufReader::new(rx);
+        let server = {
+            let out = out.clone();
+            thread::spawn(move || serve(reader, Box::new(out), Arc::new(Echo)))
+        };
+        writeln!(tx, "{INIT}").unwrap();
+        writeln!(tx, r#"{{"jsonrpc":"2.0","id":10,"method":"fails"}}"#).unwrap();
+        let mut answered = false;
+        for _ in 0..500 {
+            if out.lines().iter().any(|l| l["id"] == 10) {
+                answered = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        drop(tx);
+        assert_eq!(server.join().unwrap(), 0);
+        assert!(answered);
+        let lines = out.lines();
+        let ten = lines.iter().find(|l| l["id"] == 10).unwrap();
+        assert_eq!(ten["error"]["code"], ErrorKind::Unsupported.code());
+        assert_eq!(ten["error"]["message"], "the host refused");
     }
 
     #[test]
