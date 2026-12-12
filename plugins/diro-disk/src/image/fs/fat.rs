@@ -34,6 +34,7 @@ pub struct Fat {
 }
 
 fn mount(backing: &Arc<dyn Backing>) -> Result<Fs, DiskError> {
+    check_numbers(backing)?;
     let storage = ReadOnly(Source::new(Arc::clone(backing)));
     fatfs::FileSystem::new(storage, FsOptions::new()).map_err(|e| damaged(&e))
 }
@@ -43,6 +44,143 @@ fn damaged(error: &std::io::Error) -> DiskError {
         DiskError::Io(why) => DiskError::damaged("FAT", why),
         other => other,
     }
+}
+
+/// Whether arithmetic overflow panics in this build. Rust 1.96 has no
+/// stable `cfg(overflow_checks)`, and in this repository's profiles (and
+/// in the fuzz builds) overflow checks go with debug assertions.
+const OVERFLOW_PANICS: bool = cfg!(debug_assertions);
+
+/// The boot sector's numbers, checked before `fatfs` sees the volume:
+/// one read of the first sector, on every mount.
+fn check_numbers(backing: &Arc<dyn Backing>) -> Result<(), DiskError> {
+    let mut sector = [0u8; 512];
+    match backing.read_at(0, &mut sector) {
+        Ok(512) => check_boot(&sector, backing.len(), OVERFLOW_PANICS),
+        // A short image or a failed read: the crate says why.
+        _ => Ok(()),
+    }
+}
+
+/// Refuses a boot sector on which `fatfs` 0.3.6 would do arithmetic that
+/// overflows a `u32`: in `BiosParameterBlock`, the count of FATs times
+/// the sectors per FAT (`boot_sector.rs` 311), the first data sector
+/// (317) and the FAT's entries (253); and, reached from the root folder,
+/// the FAT32 root folder's first cluster (`fs.rs` 448, 334) and the
+/// active FAT's first sector (`fs.rs` 641). Wherever the crate refuses
+/// by its own validation first, the check lets the crate speak. Sums are
+/// done in `u64`, so the check itself cannot overflow.
+///
+/// `image` is the backing's length (a container's virtual length);
+/// `overflow_panics` says whether the crate's own arithmetic panics on
+/// overflow in this build.
+fn check_boot(sector: &[u8; 512], image: u64, overflow_panics: bool) -> Result<(), DiskError> {
+    let u16_at = |at: usize| u64::from(u16::from_le_bytes([sector[at], sector[at + 1]]));
+    let u32_at = |at: usize| {
+        u64::from(u32::from_le_bytes([
+            sector[at],
+            sector[at + 1],
+            sector[at + 2],
+            sector[at + 3],
+        ]))
+    };
+    let bytes_per_sector = u16_at(11);
+    let sectors_per_cluster = u64::from(sector[13]);
+    let reserved = u16_at(14);
+    let fats = u64::from(sector[16]);
+    let root_entries = u16_at(17);
+    let total_16 = u16_at(19);
+    let fat32 = u16_at(22) == 0;
+    let total_32 = u32_at(32);
+    let (sectors_per_fat, ext_flags, version, root_cluster, info, backup) = if fat32 {
+        (
+            u32_at(36),
+            u16_at(40),
+            u16_at(42),
+            u32_at(44),
+            u16_at(48),
+            u16_at(50),
+        )
+    } else {
+        (u16_at(22), 0, 0, 0, 0, 0)
+    };
+    let total = if total_16 == 0 { total_32 } else { total_16 };
+
+    // What the crate refuses before it adds anything up: its words.
+    let crate_refuses = sector[510..] != [0x55, 0xAA]
+        || !bytes_per_sector.is_power_of_two()
+        || !(512..=4096).contains(&bytes_per_sector)
+        || !sectors_per_cluster.is_power_of_two()
+        || reserved == 0
+        || fats == 0
+        || fat32 == (root_entries != 0)
+        || (fat32 && total_16 != 0)
+        || (total_16 == 0) == (total_32 == 0)
+        || (fat32 && sectors_per_fat == 0)
+        || version != 0;
+    if crate_refuses {
+        return Ok(());
+    }
+
+    let max = u64::from(u32::MAX);
+    let all_fats = fats * sectors_per_fat;
+    if all_fats > max {
+        return Err(DiskError::damaged(
+            "FAT",
+            "its FATs are larger than any volume",
+        ));
+    }
+    let root_sectors = (root_entries * 32).div_ceil(bytes_per_sector);
+    let first_data = reserved + all_fats + root_sectors;
+    if first_data > max {
+        return Err(DiskError::damaged(
+            "FAT",
+            "its data starts past any volume's end",
+        ));
+    }
+
+    // From here the crate's numbers are exact: what it refuses next, it
+    // refuses in its own words.
+    if total <= first_data || (fat32 && (backup >= reserved || info >= reserved)) {
+        return Ok(());
+    }
+    let clusters = (total - first_data) / sectors_per_cluster;
+    let bits = match clusters {
+        0..4085 => 12,
+        4085..65525 => 16,
+        _ => 32,
+    };
+    if fat32 != (bits == 32) || clusters > 0x0FFF_FFFF {
+        return Ok(());
+    }
+    if sectors_per_fat * bytes_per_sector * 8 > max {
+        // A FAT of 512 MiB or more. A valid FAT32 volume of 2^27 clusters
+        // or more has one, and a release build reads it: the wrapped
+        // number reaches only the crate's warning.
+        if (reserved + all_fats) * bytes_per_sector > image {
+            return Err(DiskError::damaged("FAT", "its FAT runs past the image"));
+        }
+        if overflow_panics {
+            return Err(DiskError::uses(
+                "a FAT of 512 MiB or more in a checked build",
+            ));
+        }
+    }
+
+    // Reached from the root folder, after the crate has opened.
+    if fat32 && !(2..clusters + 2).contains(&root_cluster) {
+        return Err(DiskError::damaged(
+            "FAT",
+            "its root folder is outside the volume",
+        ));
+    }
+    if fat32 && ext_flags & 0x80 != 0 && ext_flags & 0x0F >= fats {
+        return Err(DiskError::damaged(
+            "FAT",
+            "its active FAT is not one of its FATs",
+        ));
+    }
+    Ok(())
 }
 
 /// Opens a FAT volume.
