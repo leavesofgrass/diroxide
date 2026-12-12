@@ -2,9 +2,9 @@
 
 This page says in plain words what each alpha added. [The changelog](../CHANGELOG.md) has the full list, by area, and [known limits](known-limits.md) says what is still missing.
 
-## Alpha 6 (not released yet)
+## Alpha 6
 
-This section is for alpha 6, which has not been released. It lists what can be reached now: saved tasks, scripts saved from a plan, the folder tree in the terminal and in the window, extended attributes, music tags, rename by a file's details, duplicates replaced by links or deleted for good, new disk images, GitHub commands, phones over USB, and the follow-ups to alpha 5. Nothing here has been heard on a screen reader or read on a Braille display. No real phone, no real GitHub account and no real scheduler took part in the checks.
+What alpha 6 added, released on Friday, December 11, 2026: saved tasks, scripts saved from a plan, the folder tree in the terminal and in the window, extended attributes, music tags, rename by a file's details, duplicates replaced by links or deleted for good, new disk images, GitHub commands, phones over USB, and the follow-ups to alpha 5. The owner's own check of alpha 6 passed on Friday, December 11, 2026. No real phone, no real GitHub account and no real scheduler took part in the checks.
 
 ### Tasks and scripts
 

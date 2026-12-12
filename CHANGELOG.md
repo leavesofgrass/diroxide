@@ -2,9 +2,9 @@
 
 Notable changes to diroxide, newest first. Agents write under a scratch heading with their id; the orchestrator regroups the entries by area before each alpha. Versions follow the alpha series in the plan; nothing is released until the owner says so.
 
-## Unreleased: alpha 6
+## 0.1.0-alpha.6
 
-Alpha 6 follows alpha 5 and is built, but not released: saved tasks, scripts saved from a plan, the folder tree, extended attributes, music tags, rename by a file's details, duplicates replaced by links or deleted for good, new disk images, GitHub commands in the git plugin, phones over USB, and the follow-ups to alpha 5. Nothing is released until the owner says so. No real phone, no real GitHub account and no real scheduler took part in the checks.
+Alpha 6 follows alpha 5 and was released on Friday, December 11, 2026: saved tasks, scripts saved from a plan, the folder tree, extended attributes, music tags, rename by a file's details, duplicates replaced by links or deleted for good, new disk images, GitHub commands in the git plugin, phones over USB, and the follow-ups to alpha 5. No real phone, no real GitHub account and no real scheduler took part in the checks.
 
 ### Saved tasks and scripts
 

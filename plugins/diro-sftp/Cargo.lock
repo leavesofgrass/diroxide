@@ -586,7 +586,7 @@ dependencies = [
 
 [[package]]
 name = "diro-sftp"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 dependencies = [
  "apple-native-keyring-store",
  "diroxide-config",
@@ -611,7 +611,7 @@ dependencies = [
 
 [[package]]
 name = "diroxide-config"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 dependencies = [
  "diroxide-core",
  "diroxide-theme",
@@ -624,7 +624,7 @@ dependencies = [
 
 [[package]]
 name = "diroxide-core"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 dependencies = [
  "regex",
  "serde",
@@ -634,7 +634,7 @@ dependencies = [
 
 [[package]]
 name = "diroxide-ops"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 dependencies = [
  "carta",
  "crc32fast",
@@ -652,7 +652,7 @@ dependencies = [
 
 [[package]]
 name = "diroxide-plugins"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 dependencies = [
  "diroxide-config",
  "diroxide-core",
@@ -668,7 +668,7 @@ dependencies = [
 
 [[package]]
 name = "diroxide-theme"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 dependencies = [
  "serde",
  "thiserror",
@@ -677,7 +677,7 @@ dependencies = [
 
 [[package]]
 name = "diroxide-tools"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 dependencies = [
  "diroxide-config",
  "diroxide-core",
@@ -688,7 +688,7 @@ dependencies = [
 
 [[package]]
 name = "diroxide-vfs"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 dependencies = [
  "diroxide-core",
  "dirs",
