@@ -50,10 +50,99 @@ fn fats_larger_than_any_volume_are_refused_in_words() {
     // Two FATs of 2^31 + 1 sectors: their product is more than a u32
     // holds, which `fatfs` 0.3.6 multiplies without a check.
     let bytes = fat32_with(&[(FATS, 2, 1), (SECTORS_PER_FAT_32, 0x8000_0001, 4)]);
+    if cfg!(debug_assertions) {
+        assert_eq!(
+            crate_panics_at(&bytes).as_deref(),
+            Some("boot_sector.rs:311")
+        );
+    }
     assert_eq!(
         open_fat(bytes),
         damaged("its FATs are larger than any volume")
     );
+}
+
+/// Boot sector offset of the FAT32 total sectors (4 bytes).
+const TOTAL_32: usize = 32;
+
+/// Where `fatfs` itself panics on these bytes, as "file:line", or
+/// nothing. Each test runs in a process of its own under nextest, so the
+/// panic hook is this test's alone.
+fn crate_panics_at(bytes: &[u8]) -> Option<String> {
+    use std::sync::Mutex;
+    static AT: Mutex<Option<String>> = Mutex::new(None);
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|info| {
+        if let Some(place) = info.location() {
+            let file = place
+                .file()
+                .rsplit(['/', char::from(92)])
+                .next()
+                .unwrap_or("");
+            *AT.lock().unwrap() = Some(format!("{file}:{}", place.line()));
+        }
+    }));
+    let cursor = std::io::Cursor::new(bytes.to_vec());
+    let result = std::panic::catch_unwind(move || {
+        fatfs::FileSystem::new(cursor, fatfs::FsOptions::new()).map(|_| ())
+    });
+    std::panic::set_hook(previous);
+    result
+        .is_err()
+        .then(|| AT.lock().unwrap().take().unwrap_or_default())
+}
+
+#[test]
+fn a_data_area_past_any_volume_is_refused_in_words() {
+    // One FAT of 2^32 - 6 sectors after the 8 reserved ones `fatfs`
+    // formats: the first data sector is past a u32, a sum `fatfs` 0.3.6
+    // makes unchecked.
+    let bytes = fat32_with(&[(FATS, 1, 1), (SECTORS_PER_FAT_32, 0xFFFF_FFFA, 4)]);
+    if cfg!(debug_assertions) {
+        assert_eq!(
+            crate_panics_at(&bytes).as_deref(),
+            Some("boot_sector.rs:317")
+        );
+    }
+    assert_eq!(
+        open_fat(bytes),
+        damaged("its data starts past any volume's end")
+    );
+}
+
+#[test]
+fn a_fat_of_512_mib_past_a_small_image_is_refused_in_words() {
+    // One FAT of 1,048,576 sectors: 2^32 bits, the smallest that
+    // overflows the crate's count of FAT entries; the volume claims
+    // 70,000 clusters after it, so the crate's own checks pass. The FAT
+    // alone is 512 MiB; the image is 35.8 MB.
+    let spf = 1_048_576;
+    let bytes = fat32_with(&[
+        (FATS, 1, 1),
+        (SECTORS_PER_FAT_32, spf, 4),
+        (TOTAL_32, 8 + spf + 70_000, 4),
+    ]);
+    if cfg!(debug_assertions) {
+        assert_eq!(
+            crate_panics_at(&bytes).as_deref(),
+            Some("boot_sector.rs:253")
+        );
+    }
+    assert_eq!(open_fat(bytes), damaged("its FAT runs past the image"));
+}
+
+#[test]
+fn the_volumes_diroxide_makes_still_open() {
+    // FAT12, FAT16 and FAT32 as `fatfs` formats them, through the route
+    // the refusals take.
+    for (kind, sectors) in [
+        (fatfs::FatType::Fat12, 2880),
+        (fatfs::FatType::Fat16, 8192),
+        (fatfs::FatType::Fat32, 70_000),
+    ] {
+        let bytes = fat_volume(kind, sectors, b"PLAIN      ", &[], &[]);
+        assert_eq!(open_fat(bytes), Ok(()), "{kind:?}");
+    }
 }
 
 #[test]

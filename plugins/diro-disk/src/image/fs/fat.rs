@@ -318,3 +318,180 @@ impl FileSystem for Fat {
         Ok(out)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A FAT32 boot sector: 512-byte sectors, one sector a cluster, 32
+    /// reserved sectors, the FSInfo at 1, the backup at 6, the root
+    /// folder at cluster 2; the count of FATs, the sectors per FAT and
+    /// the total sectors as given.
+    fn fat32(fats: u8, sectors_per_fat: u32, total: u32) -> [u8; 512] {
+        let mut s = [0u8; 512];
+        s[11..13].copy_from_slice(&512u16.to_le_bytes());
+        s[13] = 1;
+        s[14..16].copy_from_slice(&32u16.to_le_bytes());
+        s[16] = fats;
+        s[32..36].copy_from_slice(&total.to_le_bytes());
+        s[36..40].copy_from_slice(&sectors_per_fat.to_le_bytes());
+        s[44..48].copy_from_slice(&2u32.to_le_bytes());
+        s[48..50].copy_from_slice(&1u16.to_le_bytes());
+        s[50..52].copy_from_slice(&6u16.to_le_bytes());
+        s[510] = 0x55;
+        s[511] = 0xAA;
+        s
+    }
+
+    const BIG: u64 = u64::MAX;
+    const MAX: u32 = u32::MAX;
+
+    fn damaged(why: &str) -> Result<(), DiskError> {
+        Err(DiskError::damaged("FAT", why))
+    }
+
+    #[test]
+    fn a_plain_fat32_boot_sector_passes() {
+        for panics in [true, false] {
+            assert_eq!(check_boot(&fat32(2, 1000, 100_000), BIG, panics), Ok(()));
+        }
+    }
+
+    #[test]
+    fn the_fats_product_at_its_edge() {
+        // 2 x (2^31 - 1) fits in a u32; the sum after it does not.
+        assert_eq!(
+            check_boot(&fat32(2, 0x7FFF_FFFF, MAX), BIG, true),
+            damaged("its data starts past any volume's end")
+        );
+        // 2 x 2^31 does not fit.
+        assert_eq!(
+            check_boot(&fat32(2, 0x8000_0000, MAX), BIG, true),
+            damaged("its FATs are larger than any volume")
+        );
+        assert_eq!(
+            check_boot(&fat32(255, MAX, MAX), BIG, false),
+            damaged("its FATs are larger than any volume")
+        );
+    }
+
+    #[test]
+    fn the_first_data_sector_at_its_edge() {
+        // 32 + (2^32 - 33) = 2^32 - 1 fits: the crate then refuses the
+        // total, which cannot be larger, in its own words.
+        assert_eq!(check_boot(&fat32(1, MAX - 32, MAX), BIG, true), Ok(()));
+        // One more sector per FAT and the first data sector is past a u32.
+        assert_eq!(
+            check_boot(&fat32(1, MAX - 31, MAX), BIG, true),
+            damaged("its data starts past any volume's end")
+        );
+    }
+
+    #[test]
+    fn a_fat_of_512_mib_at_its_edge() {
+        // 1,048,576 sectors of 512 bytes, times 8 bits, is 2^32.
+        let fits = 1_048_575;
+        let over = 1_048_576;
+        let total = |spf: u32| 32 + spf + 70_000;
+        let end = |spf: u32| (32 + u64::from(spf)) * 512;
+        for panics in [true, false] {
+            assert_eq!(
+                check_boot(&fat32(1, fits, total(fits)), end(fits) - 1, panics),
+                Ok(()),
+                "the crate reads past the image itself"
+            );
+            assert_eq!(
+                check_boot(&fat32(1, over, total(over)), end(over) - 1, panics),
+                damaged("its FAT runs past the image")
+            );
+        }
+        // A FAT that fits the image may be valid: a release build reads
+        // it as before; a checked build, where the crate would panic,
+        // refuses it.
+        assert_eq!(
+            check_boot(&fat32(1, over, total(over)), end(over), false),
+            Ok(())
+        );
+        assert_eq!(
+            check_boot(&fat32(1, over, total(over)), end(over), true),
+            Err(DiskError::uses(
+                "a FAT of 512 MiB or more in a checked build"
+            ))
+        );
+    }
+
+    #[test]
+    fn the_root_folder_cluster_at_its_edges() {
+        // 100,000 - 32 - 2,000 sectors of data, one cluster each.
+        let clusters = 100_000 - 32 - 2_000;
+        let with_root = |root: u32| {
+            let mut s = fat32(2, 1000, 100_000);
+            s[44..48].copy_from_slice(&root.to_le_bytes());
+            s
+        };
+        for root in [0, 1, clusters + 2, MAX] {
+            assert_eq!(
+                check_boot(&with_root(root), BIG, false),
+                damaged("its root folder is outside the volume"),
+                "root {root}"
+            );
+        }
+        for root in [2, clusters + 1] {
+            assert_eq!(
+                check_boot(&with_root(root), BIG, false),
+                Ok(()),
+                "root {root}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_active_fat_is_one_of_the_fats() {
+        let with_flags = |fats: u8, flags: u16| {
+            let mut s = fat32(fats, 1000, 100_000);
+            s[40..42].copy_from_slice(&flags.to_le_bytes());
+            s
+        };
+        // Mirroring on: the active FAT number is not used.
+        assert_eq!(check_boot(&with_flags(1, 0x000F), BIG, true), Ok(()));
+        assert_eq!(check_boot(&with_flags(2, 0x0081), BIG, true), Ok(()));
+        assert_eq!(
+            check_boot(&with_flags(1, 0x0081), BIG, true),
+            damaged("its active FAT is not one of its FATs")
+        );
+        assert_eq!(
+            check_boot(&with_flags(2, 0x008F), BIG, true),
+            damaged("its active FAT is not one of its FATs")
+        );
+    }
+
+    /// A change made to a boot sector.
+    type Change<'a> = &'a dyn Fn(&mut [u8; 512]);
+
+    #[test]
+    fn what_the_crate_refuses_first_is_left_to_it() {
+        let huge = |change: Change<'_>| {
+            let mut s = fat32(2, MAX, MAX);
+            change(&mut s);
+            s
+        };
+        let cases: [(&str, Change<'_>); 9] = [
+            ("signature", &|s| s[511] = 0),
+            ("sector size", &|s| {
+                s[11..13].copy_from_slice(&256u16.to_le_bytes())
+            }),
+            ("sector size 8192", &|s| {
+                s[11..13].copy_from_slice(&8192u16.to_le_bytes())
+            }),
+            ("cluster size", &|s| s[13] = 3),
+            ("reserved", &|s| s[14..16].copy_from_slice(&[0, 0])),
+            ("no FATs", &|s| s[16] = 0),
+            ("root entries", &|s| s[17] = 1),
+            ("both totals", &|s| s[19] = 1),
+            ("version", &|s| s[42] = 1),
+        ];
+        for (name, change) in cases {
+            assert_eq!(check_boot(&huge(change), BIG, true), Ok(()), "{name}");
+        }
+    }
+}
