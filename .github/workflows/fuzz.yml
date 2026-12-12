@@ -1,6 +1,6 @@
 # The nightly fuzz run (plan section 6; docs/dev/fuzzing.md). Every
-# cargo-fuzz target of fuzz/Cargo.toml and of the four plugins' fuzz
-# folders (SFTP, disk images, git and encryption, each a workspace of its
+# cargo-fuzz target of fuzz/Cargo.toml and of the five plugins' fuzz
+# folders (SFTP, disk images, git, encryption and phones, each a workspace of its
 # own) is built once, on Linux with the nightly toolchain,
 # AddressSanitizer and debug assertions, then each runs ten minutes in its
 # own job, starting from its corpus of earlier nights (cached by target)
@@ -85,7 +85,7 @@ jobs:
             echo "Building the targets of $folder."
             cargo +nightly fuzz build --fuzz-dir "$folder" --target x86_64-unknown-linux-gnu --debug-assertions
           done
-      # The targets are read from the five manifests, so a target added to
+      # The targets are read from the six manifests, so a target added to
       # any of them is fuzzed the next night with no change here.
       - name: Gather the programs and the list of targets
         id: gather
@@ -107,7 +107,7 @@ jobs:
           done
           count=$(wc -l < "$list")
           if [ "$count" -eq 0 ]; then
-            echo "Fail: no fuzz targets were found in the five manifests."
+            echo "Fail: no fuzz targets were found in the six manifests."
             exit 1
           fi
           matrix=$(jq -Rnc '{include: [inputs | split("\t") | {target: .[0], folder: .[1]}]}' < "$list")

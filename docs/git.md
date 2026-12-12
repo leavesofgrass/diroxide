@@ -191,6 +191,8 @@ By hand, with gh signed in, the first checks worth making are: check the GitHub 
 - Merging, rebasing and resolving conflicts are left to a terminal; the status list and the title line say when one is under way.
 - A repository whose names are not valid text (possible on Linux) is listed with stand-ins, and those files cannot be staged or compared from diroxide.
 - The plugin has been checked with git 2.47 and 2.54; git 2.30, the oldest it accepts, was not run.
+- Two cases stop a new repository after the Yes even though nothing you changed is wrong: a `.gitattributes` file above the marked folder can make git's content ids differ, and on Windows a link in a plain folder can be stored by git as a regular file. The new local repository stays in the folder, and the line says so: "The local repository stays here."
+- A scratch folder left by a plugin that was ended by force is not listed or removed.
 
 ## See also
 

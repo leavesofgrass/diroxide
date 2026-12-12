@@ -41,7 +41,7 @@ The commands of plugins you turned on come after the built-in ones, one row each
 - "Count lines, no key, Ctrl+Alt+L not bound: it already runs Copy, by Line counter". The proposed key was taken, and the row says why.
 - "Count lines, no key, not proposed, by Line counter". The plugin asked for no key.
 
-Enter on a plugin's row says where to change its key: in `keymap.toml`, under the command's id, such as `line-counter.count_lines`. The Keys list does not change a plugin's key itself yet. [Plugins](plugins.md) shows the lines to write. Typing a plugin's name, or part of a command's name, narrows the list to its rows.
+Enter on a plugin command's row opens Change key, Remove a key and, when your own lines change it, Reset this key. The key is written to `keymap.toml` under the command's id, such as `line-counter.count_lines`. [Plugins](plugins.md) shows the lines and the rows. Typing a plugin's name, or part of a command's name, narrows the list to its rows.
 
 Typing narrows the list. A word matches command names. Text that reads as a key, such as `ctrl+f5`, matches the commands that have that key. The words "unbound", "changed", "preset" and "conflicts" show those rows. The first row and the count are said: "Copy path, no key. 4 matches". Nothing matching says "No command matches".
 

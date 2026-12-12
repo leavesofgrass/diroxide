@@ -170,7 +170,6 @@ The exit codes are the family's: 0 when everything was done, 1 when nothing coul
 - The app's jobs line uses the job engine's general progress words. "Converting 5 of 13 images" is said only by `diro convert`, on standard error.
 - The Convert list types files by their names. The plan types them by their contents, so a file named wrongly can be refused in the plan after the list offered a recipe.
 - There is no Save report command in the program. `diro convert --report FILE` writes one.
-- A plugin's converters are not in the Convert list yet. `diro plugin convert` runs one on a single file.
 - A report keeps no hash of the files. It holds names, the outcomes and the finish time.
 - carta reads UTF-8 text only, and a very deeply nested Org file can take minutes. There is no PDF output.
 - Percent progress for sound and video needs ffprobe.

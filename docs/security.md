@@ -43,7 +43,7 @@ These are checks diroxide makes on what a plugin sends and asks. They keep a plu
 - Programs by name. A plugin runs programs through diroxide only by name, found by the one PATH rule, with an argument list and never a shell line, with its environment limited, its time limited and its output capped. Interpreters and shells, such as `sh`, `bash`, `python`, `pwsh`, `cmd`, `env`, `xargs` and `find`, are refused as tool names unless the plugin declares "any program" and the consent question then says "This plugin can run any program." Even then, naming a tool is naming what it can do. `git` can run hooks, `pandoc` can run filters and `ffmpeg` can read other files, so a plugin that names one can be made to do those things.
 - No identity travels with a message. The `initialize` message carries your locale, diroxide's name and version, and the plugin's own folders. It does not carry your name. A folder's path can contain your user name, as any path in your profile does.
 - A plugin that crashes, hangs or floods is announced and contained. Three crashes in a minute turn it off.
-- Scripts run only from the scripts folder, not from the current folder or an archive. The one exception is the scripts in the example pack, which are pinned by size and SHA-256 and need your yes like any other. On Linux and macOS a script whose file or folder can be changed by others is refused. The scratch folder a script gets is removed by listing it, checking that its full path is inside the state folder, and removing what the list names.
+- Scripts run only from the scripts folder, not from the current folder or an archive. The one exception is the scripts in the example pack, which are pinned by size and SHA-256 and need your yes like any other. On every system, diroxide checks who besides you can change a script's file and then its folder each time the script runs, and refuses a script that others can change ([Script commands](script-commands.md) has the words). The scratch folder a script gets is removed by listing it, checking that its full path is inside the state folder, and removing what the list names.
 
 ## What a plugin could still do
 
@@ -158,6 +158,23 @@ A watched folder runs something on each file that arrives, with nobody there. [W
 - Ten failures in a row with one cause pause a task, and a missing tool, a full drive or a missing folder pauses it with the reason. A paused task keeps its files where they are.
 - A task's state, ledger and log are kept in the state folder, never in the file you write, and nothing in them leaves your computer.
 - A task is not a lock on what a program can do with the files. A script or a recipe you approve can do what it says. The approval sentence is there so you hear it first.
+
+## Saved tasks
+
+A saved task is a plan kept under a name, to run again when you choose. [Saved tasks](tasks.md) is the guide. A saved task is not a watched folder: the line above, that a task never replaces a file and never removes one, is true of watched folders only. A saved task can remove and replace, under these rules:
+
+- Saving a task never runs it. Nothing is scheduled: diroxide prints a schedule line and never registers it.
+- A task that removes or replaces needs your approval once, after the listing, and needs it again whenever the task changes. The question starts on No.
+- What a task removes or replaces goes to the trash. A place with no trash is refused.
+- A run with nobody there refuses what is not approved, in words. A mirror removes only names you approved under a listing.
+- There is no limit on how many items an approved task may trash when nobody is there. Approve a task only when you have read its listing.
+- A task never renames or trashes a folder. A filter that names a label, and a rename that reads file details, are refused as a task.
+- A task's approval, runs and log are kept in the state folder, never in the file you write, and nothing in them leaves your computer.
+
+## Phones and GitHub
+
+- A phone has no trash. A delete there, and a file replaced there, cannot be brought back, so diroxide asks its own question, and the question starts on No. [Phones](phones.md) says it.
+- The GitHub commands run the `gh` program. diroxide reads from it only whether it is signed in and to which host. It never asks for your token, never sees it and never stores or prints it. Nothing is made or sent before a Yes, and the files that would go in a new repository are scanned for what looks like a secret before the question. [Git](git.md) says it.
 
 ## Encryption and signatures
 

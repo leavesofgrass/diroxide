@@ -135,6 +135,8 @@ This is a first cut. Mark one image file, or focus it, with a folder on this com
 - Open as raw disk image, which would show a hybrid ISO's partitions, is not built.
 - An encrypted image or archive through 7-Zip is not asked a password.
 - ext4 images made by `mke2fs` are not among the plugin's test images yet; small ext2 and ext4 volumes written by the tests are.
+- An ext volume whose superblock claims more than the plugin will reserve is refused in words, before any of it is read: "its ext is damaged: its block size is over 64 KiB", "its ext is damaged: its group descriptors run past the image", or a table too large, such as "its group descriptor table claims 50.3 GB, over the 268 MB limit". A crafted file once made the plugin ask for about 24 GiB at once. A real volume is not refused.
+- A size typed in the Create form is read only for "FAT, typed size". Beside any other kind of image it is passed over, and nothing says so.
 
 ## See also
 
