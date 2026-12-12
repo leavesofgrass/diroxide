@@ -55,6 +55,7 @@ Alpha 6 follows alpha 5 and was released on Friday, December 11, 2026: saved tas
 
 - Create disk image makes a new ISO or FAT image from files, in pure Rust, with a plan first, a part file, a read back and a compare, and a name that must be free. The question starts on Cancel. Two lines are new: "Not kept: the image does not open" and "Not kept: the top folder differs". The size line now reads "FAT size not read: type 64 MB or 2 GB". It was checked in a Linux container with fsck.fat, mtools, xorriso and 7-Zip.
 - An ext disk image whose first block claims an impossibly large group table, or blocks over 64 KiB, is now refused with a line that says why, such as "its ext is damaged: its block size is over 64 KiB" or "its ext is damaged: its group descriptors run past the image". Before, such an image ended the disk image plugin's process, and the line was "Disk images stopped unexpectedly. It starts again when you use it." The nightly fuzz run found it.
+- A FAT disk image whose boot sector holds numbers too large to add up is now refused with a line that says why, such as "its FAT is damaged: its FATs are larger than any volume" or "its FAT is damaged: its FAT runs past the image". Before, the reader went on with numbers that had wrapped around and read the wrong places of the image. The nightly fuzz run found it.
 
 ### GitHub, in the git plugin
 
@@ -100,6 +101,7 @@ Alpha 6 follows alpha 5 and was released on Friday, December 11, 2026: saved tas
 - The two `task_files` tests that save many tasks run alone, and are tried again up to 2 times after 2 seconds, because Windows can hold a task file longer than the save's 250 ms wait under load. A pass on a later try shows as "flaky". The setting is in `.config/nextest.toml`.
 - The phone plugin has a fuzz crate of its own, `plugins/diro-mtp/fuzz`, with one target, `place`: a place as text never panics, never climbs out with `.` or `..`, and reads back from its own text. The nightly run covers six folders and 40 targets. [Fuzzing](docs/dev/fuzzing.md) tells it.
 - The disk plugin's nightly crash on an ext volume, about 24 GiB asked for at once from a crafted superblock, has replay tests of its own, and unit tests of the claims check at its edges. The fix is in the disk images part above.
+- The disk plugin's nightly fuzz stop on a FAT volume, a multiplication that overflowed inside `fatfs` 0.3.6, has tests of its own that first show the crate's panic line, and unit tests of the numbers check at its edges. In a build with overflow checks only, a FAT of 512 MiB or more that fits the image is refused too, since the crate would panic on it; a release build reads it as before. The fix is in the disk images part above.
 - Four dependencies were pinned for the new features. `deunicode` 1.6.2 and `unicode-normalization` 0.1.26 serve the rename rules, and each is in the allowed licenses of `deny.toml`. `hadris-iso` is pinned at `=2.5.0` and moves from the test dependencies to the dependencies, with its streaming feature, so a new ISO streams each file. crossterm gets its `use-dev-tty` feature, so on macOS `diro -` keeps its keys while standard input is a pipe.
 
 ## 0.1.0-alpha.5
