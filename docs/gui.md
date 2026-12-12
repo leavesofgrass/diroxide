@@ -279,7 +279,7 @@ Show picture works only in the window. In a terminal it says where pictures show
 
 ## The dialogs
 
-Every question, list, form and text the program shows is a dialog. The window draws seven shapes of dialog, and a test opens every purpose the program has, 112 of them, and checks that each has a name and that the keyboard focus is on a named control. Seventy-seven are the purposes of the earlier alphas. The other 35 are the lists and questions that alpha 4 added, and each has a purpose and a name of its own.
+Every question, list, form and text the program shows is a dialog. The window draws seven shapes of dialog, and a test opens every purpose the program has, 179 of them, and checks that each has a name and that the keyboard focus is on a named control. Seventy-seven are the purposes of the earlier alphas, and 35 are the lists and questions that alpha 4 added. Alpha 5 added 40 more and alpha 6 added 27. Each has a purpose and a name of its own.
 
 A dialog covers the window. While it is open, the window behind it is disabled and hidden from screen readers, so reading and the focus stay inside. Only the top dialog is in the accessibility tree. When it closes, the one beneath shows. When the last one closes, the focus goes back to the focused row of the panel. Escape walks back down the same way: from a list of values to the Settings list, and from the Settings list to the panel.
 
@@ -324,6 +324,12 @@ After a password field there is a check box, "Show the password", or "Show the p
 - On a panel, a paste is refused in words, because its letters would run as keys: "Text paste ignored here. Paste files with Paste in the Edit menu."
 - Text the program copies, such as Copy path and Copy name, goes to the system clipboard: "Name copied: notes.txt". On Windows, if another program holds the clipboard, you hear "Could not copy to the clipboard: another program is using it. Try again in a moment." The window goes on.
 - On Wayland, copied text reaches the clipboard through the window's own connection to the compositor, which was not tried against a real compositor. Pasting into a field under Wayland with no XWayland still reads nothing, because the window toolkit's paste goes through the X11 clipboard.
+
+## The folder tree
+
+The folder tree is a list of folders at the left of the two panels. In the window it is a list box named "Folder tree", and its rows are list items that say their level and whether they are open. Ctrl+Shift+E turns it on and off, and the command Folder tree is in the View menu and the palette. The setting "Folder tree at start" turns it on when the window opens.
+
+The browse order of a screen reader is the tree, then the left panel, then the right panel. The Tab order is the left panel, the tree, the right panel. [Folder tree](folder-tree.md) has the rows, the keys, Copy and Move into a folder, and what a screen reader meets.
 
 ## Jobs in the window
 
@@ -444,7 +450,7 @@ These are not in the window yet. None of them is dated: each is to come in a lat
 - Mouse support in the viewer.
 - Thumbnails, which the settings list as coming later.
 - Headers or a grid for a field column. A column such as `audio.artist` is said in each row's words, after the name, and the window has no header for it.
-- Dialogs of their own for the lists and questions that alpha 4 added: Convert and its report list, the Watched folders list, Checksum and Verify checksum, Strip, Check before sharing and the internet mark. The window draws them in the shapes it has, a list or a confirmation, and its test of every kind of dialog has not been extended to them. Nobody has walked them with a screen reader.
+- A screen reader's walk of the lists and questions that alpha 4 added: Convert and its report list, the Watched folders list, Checksum and Verify checksum, Strip, Check before sharing and the internet mark. The window draws them in the shapes it has, a list or a confirmation, and the test that opens every purpose covers them. Nobody has walked them with a screen reader.
 - Low messages are shown and not announced, as described above. Nobody has yet listened to whether that is too quiet at the edges of a list.
 
 [Known limits](known-limits.md#the-gui) repeats these as limits, with what has not been tried. [Using diroxide with a screen reader](screen-readers.md#the-gui) has a check to run with NVDA or JAWS.

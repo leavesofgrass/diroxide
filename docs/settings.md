@@ -21,7 +21,7 @@ The config folder holds these files:
 - `tools.toml` holds, for each helper program, a path to use instead of looking, a switch to turn it off, and whether you need it. [Tools and diro doctor](tools.md) has its keys.
 - `conversions.toml` holds your own conversion recipes, added to the 31 that come with diroxide; a recipe with a built-in id replaces it. You write it when you want one. [Conversions](conversions.md) has its keys.
 - `rename-presets.toml` holds the rule sets you saved in Batch rename, by name. `diro rename --preset NAME` reads the same file. You can edit it by hand. [Batch rename](rename.md) has its shape.
-- A `tasks` folder holds your watched folders, one `NAME.toml` file each. [Watched folders](watched-folders.md) has the format.
+- A `tasks` folder holds your saved tasks, one `NAME.toml` file each: the watched folders, and the synchronize, rename and trash tasks. [Watched folders](watched-folders.md) and [Saved tasks](tasks.md) have the format. Whether a task is approved, its runs and its log are in the state folder.
 - A `themes` folder holds your own theme files.
 - A `plugins` folder holds your plugins, one folder each, and its `scripts` folder holds your script commands. [Plugins](plugins.md) and [script commands](script-commands.md) describe them.
 
