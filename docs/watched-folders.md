@@ -182,7 +182,7 @@ A watched folder and a saved task are different:
 
 ## Scripts and plugins in a task
 
-A script task runs with nobody to ask. diroxide sets `DIRO_UNATTENDED` to `1`, and also `DIRO_TRIGGER` to `hot-folder` and `DIRO_HOT_RULE` to the task's name, so a script can tell a file that arrived from a file you picked. A script's `ui/ask` answers "no user present".
+A script task runs with nobody to ask. diroxide sets `DIRO_UNATTENDED` to `1`, and also `DIRO_TRIGGER` to `hot-folder` and `DIRO_HOT_RULE` to the task's name, so a script can tell a file that arrived from a file you picked. A script's `ui/ask` answers "no user present". Each time a task runs a script, diroxide checks again who besides you can change the script's file and then its folder, on every system, and refuses the run when others can: "others can change its file: everyone". [Script commands](script-commands.md) has the words and the one case it allows.
 
 ## From a shell
 
