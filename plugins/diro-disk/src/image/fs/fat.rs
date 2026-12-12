@@ -67,9 +67,13 @@ fn check_numbers(backing: &Arc<dyn Backing>) -> Result<(), DiskError> {
 /// the sectors per FAT (`boot_sector.rs` 311), the first data sector
 /// (317) and the FAT's entries (253); and, reached from the root folder,
 /// the FAT32 root folder's first cluster (`fs.rs` 448, 334) and the
-/// active FAT's first sector (`fs.rs` 641). Wherever the crate refuses
-/// by its own validation first, the check lets the crate speak. Sums are
-/// done in `u64`, so the check itself cannot overflow.
+/// active FAT's first sector (`fs.rs` 641). Those last two refusals are
+/// wider than the overflow on purpose: a root folder cluster outside the
+/// volume, or an active FAT that is not one of the FATs, is refused even
+/// where the crate's sum would not overflow, since the crate would then
+/// read the wrong sectors. Wherever the crate refuses by its own
+/// validation first, the check lets the crate speak. Sums are done in
+/// `u64`, so the check itself cannot overflow.
 ///
 /// `image` is the backing's length (a container's virtual length);
 /// `overflow_panics` says whether the crate's own arithmetic panics on

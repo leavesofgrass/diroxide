@@ -55,7 +55,7 @@ Alpha 6 follows alpha 5 and was released on Friday, December 11, 2026: saved tas
 
 - Create disk image makes a new ISO or FAT image from files, in pure Rust, with a plan first, a part file, a read back and a compare, and a name that must be free. The question starts on Cancel. Two lines are new: "Not kept: the image does not open" and "Not kept: the top folder differs". The size line now reads "FAT size not read: type 64 MB or 2 GB". It was checked in a Linux container with fsck.fat, mtools, xorriso and 7-Zip.
 - An ext disk image whose first block claims an impossibly large group table, or blocks over 64 KiB, is now refused with a line that says why, such as "its ext is damaged: its block size is over 64 KiB" or "its ext is damaged: its group descriptors run past the image". Before, such an image ended the disk image plugin's process, and the line was "Disk images stopped unexpectedly. It starts again when you use it." The nightly fuzz run found it.
-- A FAT disk image whose boot sector holds numbers too large to add up is now refused with a line that says why, such as "its FAT is damaged: its FATs are larger than any volume" or "its FAT is damaged: its FAT runs past the image". Before, the reader went on with numbers that had wrapped around and read the wrong places of the image. The nightly fuzz run found it.
+- A FAT disk image whose boot sector holds numbers that cannot be right is now refused with a line that says why, such as "its FAT is damaged: its FATs are larger than any volume" or "its FAT is damaged: its FAT runs past the image". Before, the reader went on with numbers that had wrapped around and read the wrong places of the image. The nightly fuzz run found it.
 
 ### GitHub, in the git plugin
 

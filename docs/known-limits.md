@@ -473,7 +473,7 @@ The trash is the default way to delete, and the places where it cannot be truste
 - The plugin keeps at most sixteen images open, because the program does not tell it when an image's last use ends.
 - A plugin's own next step is replaced by "Try again; if it keeps failing, check the disk." for every refusal except unsupported and too large.
 - An ext volume whose superblock claims more than the plugin will reserve is refused in words before it is read, such as "its ext is damaged: its block size is over 64 KiB". A real volume is not refused. [Disk images](disk-images.md) has the lines.
-- A FAT volume whose boot sector holds numbers too large to add up is refused in words before it is read, such as "its FAT is damaged: its FATs are larger than any volume". A real volume is not refused. [Disk images](disk-images.md) has the lines.
+- A FAT volume whose boot sector holds numbers that cannot be right is refused in words before it is read, such as "its FAT is damaged: its FATs are larger than any volume". A real volume is not refused. [Disk images](disk-images.md) has the lines.
 - A size typed in the Create disk image form is read only for "FAT, typed size". Beside any other kind it is passed over without a word.
 - Not tried: macOS, p7zip, UDF, HFS+, APFS and exFAT through 7-Zip (no image could be made), an ext4 image made by `mke2fs` (small ext2 and ext4 volumes written by the tests stand in), an NTFS-compressed file, and a password prompt. The tools image has no `e2fsprogs` or `exfatprogs` yet.
 
