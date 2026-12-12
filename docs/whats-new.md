@@ -14,6 +14,7 @@ This section is for alpha 6, which has not been released. It lists what can be r
 - diroxide never schedules anything. The schedule line prints a command for you to register yourself.
 - Save as script writes a plan or a task as a `diro` command line, a shell script or a PowerShell script. It writes a new text file and never writes over one, and diroxide never runs it. A script lists its steps and does them only when you start it with its run switch. A plan that trashes or replaces is saved as a `diro` command line only. [Scripts](scripts.md) is the new guide.
 - `diro task` lists, shows, runs and schedules saved tasks from a shell, with `--dry-run`, `--unattended` and `--report`. `diro sync` and `diro rename` take `--script`, and `diro rename --undo` takes back the newest rename. Jobs from the command line are kept in a journal, so an undo can find them.
+- A task's name cannot be one Windows keeps for a device, such as `con` or `nul`, and an edit cannot rename a task: it says "a name cannot change; save it as a new task". Synchronize says in words when a panel shows a plugin's list or a mode would write into an archive.
 - Watched folders are tasks too: the task form and the Tasks list make and show them. [Watched folders](watched-folders.md) says how a watched folder and a saved task differ.
 
 ### The folder tree
@@ -33,6 +34,7 @@ This section is for alpha 6, which has not been released. It lists what can be r
 
 - Two new rules: "Plain letters for accented ones" and a Unicode form, composed or decomposed. A template can use a file's details, such as the date a picture was taken. Save as task and Save as script are rows at the end of the rules list. [Batch rename](rename.md) says how.
 - A row that changes only the Unicode form says "sounds the same" after the old name.
+- When a batch rename skips a name that changed while the job waited, the line says so: "2 renamed, 1 not: it changed since the plan: another entry has its name".
 - `diro rename` gains `--format`, `--accept-care`, `--skip-problems`, `--sort`, `--undo` and `--script`. Without `--accept-care` a batch with a care row is refused: the line says so.
 
 ### Duplicates
@@ -61,6 +63,7 @@ This section is for alpha 6, which has not been released. It lists what can be r
 ### Smaller changes
 
 - A lone locked tab says "locked". Free space that answers late is shown late. A terminal editor started from a terminal gets the terminal. The session remembers a minisign key after a good check, and never prints it in a debug line. A hex line of an attribute holds 8 bytes. A task's save tries again for a quarter second when another program holds the file. On a Mac, undoing a copy removes a made folder that holds only Finder's hidden file. The duplicates job says "Deduplicating" while it works.
+- A compare shows its progress on the Jobs line: "Comparing: 1,200 entries, in photos".
 - Keep folders, when you copy or move out of a flat view, now works for a Copy too, to any depth.
 - An undo line counts the items that went to the trash, not the steps the job took.
 - `cargo xtask demo-tools` builds the demo set for alpha 6, with its own steps file.

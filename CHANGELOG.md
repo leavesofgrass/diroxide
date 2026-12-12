@@ -15,6 +15,9 @@ Alpha 6 follows alpha 5 and is built, but not released: saved tasks, scripts sav
 - Approval: a task that removes or replaces needs your approval once. It needs it again whenever the task changes.
 - A mirror removes only names you approved under a listing. An unattended run refuses what is not approved, in words, and says the refusal once at the next start.
 - A task whose filter names a label is refused. So is a rename that needs file details. A task never renames or trashes a folder.
+- The task writer refuses a name Windows keeps for a device, such as `con`, `nul`, `aux`, `prn`, `com1` to `com9` and `lpt1` to `lpt9`: "Task con not saved: Windows keeps that name for a device." A name that only starts like one, such as `console`, is saved.
+- An edit never renames a task. An edit that changes the name is refused, and nothing is written: "Task photos-to-nas not saved: a name cannot change; save it as a new task." This used to say "changed on disk".
+- Synchronize says no before it compares on places it never ran on. A panel that shows a plugin's list says "Cannot compare: a panel shows a list". A mode that would write into an archive is refused when you choose it, before a plan opens: "No writing into an archive: backup.zip". A compare, and a mode that only reads the archive, work.
 - A task's runs are kept, `tasks.keep_runs` of them. The schedule line is printed, never registered. The lines are a Task Scheduler command, a cron line and a systemd pair; the one for your system comes first.
 - Save as script writes a plan or a task as a `diro` command line, a shell script or a PowerShell script, into a new file, never over one. A script lists its steps and acts only with its run switch. A plan that trashes or replaces, and a deduplicate plan, has no shell form.
 - The command `diro task` takes list, show, run or schedule. Its switches are `--dry-run`, `--unattended`, `--yes` and `--report FILE`. The exit codes are 0, 1, 2 and 3.
@@ -41,6 +44,7 @@ Alpha 6 follows alpha 5 and is built, but not released: saved tasks, scripts sav
 ### Rename
 
 - A rename row that changes only the Unicode form says "Care, form only, to NFC: cafe.txt, sounds the same". A date format with no date letters says "no date letters in format yyyy", and then how to fix it.
+- A batch rename never says more names were renamed than were. When a name changed while the job waited in the queue and was skipped, the line gives the counts and then the reason once: "2 renamed, 1 not: it changed since the plan: another entry has its name". With nothing skipped it stays "Renamed 3 files."
 - New rules: "Plain letters for accented ones" and a Unicode form, composed or decomposed. A template can read a file's details, such as `{meta:image.taken_second}`. Save as task and Save as script are rows at the end of the rules list. [Batch rename](docs/rename.md) has the changes.
 
 ### Duplicates
@@ -74,6 +78,8 @@ Alpha 6 follows alpha 5 and is built, but not released: saved tasks, scripts sav
 ### Follow-ups, the window, the build and fixes
 
 - A lone locked tab says "locked". Free space that answers late is shown late. A terminal editor started from a terminal gets the terminal. The session remembers a minisign key after a good check, and the key is never printed in a debug line.
+- A compare shows its progress on the Jobs line: "Comparing: 1,200 entries, in photos". The Jobs list's row for a compare or a synchronize still names both folders: "Compare started: photos to backup".
+- The outline of a Markdown, HTML or CSS file in the preview stays fast on a hostile line. Three scans behind it grew with the square of a line's length, and a long run of spaces or a tag start with no end could make the preview slow. Each now carries its count forward or stops.
 - A hex line in the attribute editor holds 8 bytes, as "00 01 02 03 04 05 06 07", so it fits a 40-cell line.
 - A task's save tries again for up to a quarter second when another program holds the task file.
 - On a Mac, an undo of a copy removes a folder the copy made when it holds only Finder's .DS_Store file. It has not been tried on a real Mac.
@@ -87,6 +93,14 @@ Alpha 6 follows alpha 5 and is built, but not released: saved tasks, scripts sav
 - `serde_json` 1.0.157 answers RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659, in the program and in all five plugins. The second one matters most here: deeply nested JSON from a file or a plugin could have ended the program.
 - The spreadsheet preview runs `calamine` in the program's own process, on a guard thread under `catch_unwind`. It has a 2-second limit and takes files of at most 50 MB. A crafted file made a failed preview, and an unbounded allocation could have ended the program.
 - `cargo xtask demo-tools` writes the alpha 6 demo set, with `check-steps.txt` for alpha 6 and `check-steps-alpha5.txt` for alpha 5.
+
+### For contributors
+
+- CI runs every test to the end. The test steps use `--no-fail-fast`, so one run shows every failure on every leg; on macOS one failure had hidden about 3,900 of about 4,000 tests. A failing plugin no longer hides the plugins after it: the plugin loop goes on and fails at its end, and the OpenSSH step on the Linux leg runs even when the workspace tests failed. A local `cargo nextest run` and `scripts/dev-check.sh` still stop at the first failure. [Building](docs/dev/building.md) tells it.
+- The two `task_files` tests that save many tasks run alone, and are tried again up to 2 times after 2 seconds, because Windows can hold a task file longer than the save's 250 ms wait under load. A pass on a later try shows as "flaky". The setting is in `.config/nextest.toml`.
+- The phone plugin has a fuzz crate of its own, `plugins/diro-mtp/fuzz`, with one target, `place`: a place as text never panics, never climbs out with `.` or `..`, and reads back from its own text. The nightly run covers six folders and 40 targets. [Fuzzing](docs/dev/fuzzing.md) tells it.
+- The disk plugin's nightly crash on an ext volume, about 24 GiB asked for at once from a crafted superblock, has replay tests of its own, and unit tests of the claims check at its edges. The fix is in the disk images part above.
+- Four dependencies were pinned for the new features. `deunicode` 1.6.2 and `unicode-normalization` 0.1.26 serve the rename rules, and each is in the allowed licenses of `deny.toml`. `hadris-iso` is pinned at `=2.5.0` and moves from the test dependencies to the dependencies, with its streaming feature, so a new ISO streams each file. crossterm gets its `use-dev-tty` feature, so on macOS `diro -` keeps its keys while standard input is a pipe.
 
 ## 0.1.0-alpha.5
 
