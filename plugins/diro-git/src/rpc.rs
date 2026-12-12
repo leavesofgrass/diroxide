@@ -753,7 +753,8 @@ mod tests {
     }
 
     /// Sends one request with the input kept open until its answer shows,
-    /// so the end of input cannot flag the request first; the answer.
+    /// so the end of input cannot flag the request first. Returns the
+    /// answer.
     fn answer_with_input_open(id: i64, method: &str) -> Value {
         let (mut tx, rx) = pipe();
         let out = Collected::default();

@@ -193,6 +193,7 @@ By hand, with gh signed in, the first checks worth making are: check the GitHub 
 - The plugin has been checked with git 2.47 and 2.54; git 2.30, the oldest it accepts, was not run.
 - Two cases stop a new repository after the Yes even though nothing you changed is wrong: a `.gitattributes` file above the marked folder can make git's content ids differ, and on Windows a link in a plain folder can be stored by git as a regular file. The new local repository stays in the folder, and the line says so: "The local repository stays here."
 - A scratch folder left by a plugin that was ended by force is not listed or removed.
+- When you cancel a git command and it fails at the same moment, you hear that it was cancelled, for example "Git: push: cancelled.", and not git's reason or its hint. Run the command again to hear the reason.
 
 ## See also
 
