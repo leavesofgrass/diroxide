@@ -67,9 +67,10 @@ fn an_ext4_volume_reads_a_file_stored_by_an_extent() {
 // The nightly fuzz run of Sunday, December 6, 2026 (target `image`): a
 // superblock that claims more groups or larger blocks than any image
 // holds made `ext4-view` reserve tens of GiB before it read a descriptor,
-// which ended the plugin's process. These tests must never run on code
-// without the claims check in `src/image/fs/ext.rs`: each would ask for
-// that memory.
+// which ended the plugin's process. The nightly run of Tuesday, December
+// 15, 2026 found the same with no block groups and 1 GiB blocks: 9 GiB in
+// pieces of 1 GiB. These tests must never run on code without the claims
+// check in `src/image/fs/ext.rs`: each would ask for that memory.
 
 /// What each claim of `ext_claims()` is refused with, under the default
 /// limits (an index of 256 MiB), the limits `opened()` uses.
