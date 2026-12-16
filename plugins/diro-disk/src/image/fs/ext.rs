@@ -488,6 +488,26 @@ mod tests {
         );
     }
 
+    /// No groups at the block size's edges: 64 KiB passes, 128 KiB to
+    /// 2 GiB are refused, and a block log of 22 is the crate's own.
+    #[test]
+    fn no_groups_at_the_block_size_edges() {
+        assert_eq!(
+            check_claims(&sb(1, 1, 8192, 6, 0x2, 0), 0, &Limits::strict()),
+            Ok(())
+        );
+        for log in [7, 20, 21] {
+            assert_eq!(
+                check_claims(&sb(1, 1, 8192, log, 0x2, 0), BIG, &Limits::strict()),
+                Err(DiskError::damaged("ext", "its block size is over 64 KiB")),
+                "log {log}"
+            );
+        }
+        let crates = sb(1, 1, 8192, 22, 0x2, 0);
+        assert_eq!(Geometry::of(&crates), None);
+        assert_eq!(check_claims(&crates, BIG, &Limits::strict()), Ok(()));
+    }
+
     /// No block groups is not refused by the crate: such a volume with a
     /// block of 64 KiB or less goes to it as before, with no table to
     /// place.

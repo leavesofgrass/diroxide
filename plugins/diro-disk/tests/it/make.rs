@@ -319,7 +319,10 @@ pub fn ext2_with(fields: &[(usize, u32)]) -> Vec<u8> {
 ///   1,572,864,001 groups;
 /// - "blocks per group 1": with a blocks count of `u32::MAX`, so
 ///   4,294,967,294 groups;
-/// - "block log 21": 2 GiB blocks.
+/// - "block log 21": 2 GiB blocks;
+/// - "no groups, block log 20": a blocks count of 1, the first data
+///   block, so no block groups, and 1 GiB blocks (the nightly fuzz run of
+///   Tuesday, December 15, 2026: 9 GiB in pieces of 1 GiB).
 pub fn ext_claims() -> Vec<(&'static str, Vec<u8>)> {
     vec![
         ("over a billion groups", ext2_with(&[(0x150, 3000)])),
@@ -328,6 +331,10 @@ pub fn ext_claims() -> Vec<(&'static str, Vec<u8>)> {
             ext2_with(&[(0x04, u32::MAX), (0x20, 1)]),
         ),
         ("block log 21", ext2_with(&[(0x18, 21)])),
+        (
+            "no groups, block log 20",
+            ext2_with(&[(0x04, 1), (0x18, 20)]),
+        ),
     ]
 }
 

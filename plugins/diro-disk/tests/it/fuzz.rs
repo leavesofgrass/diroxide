@@ -111,10 +111,11 @@ fn the_nightly_crash_inputs_pass_every_target() {
 /// `image`; the crash file was not kept): a superblock that claimed over a
 /// billion block groups, for which `ext4-view` reserved about 24 GiB
 /// before it read a descriptor. These inputs claim that, groups of one
-/// block, and 2 GiB blocks; every target body runs them (the strict
-/// limits, an index of 16 MiB) and must return. Never run them on code
-/// without the claims check in `src/image/fs/ext.rs`: each would ask for
-/// tens of GiB.
+/// block, 2 GiB blocks, and no groups with 1 GiB blocks (the run of
+/// Tuesday, December 15, 2026, 9 GiB); every target body runs them
+/// (the strict limits, an index of 16 MiB) and must return. Never run
+/// them on code without the claims check in `src/image/fs/ext.rs`: each
+/// would ask for 9 GiB or more.
 #[test]
 fn the_nightly_ext_claims_pass_every_target() {
     for (name, img) in ext_claims() {
