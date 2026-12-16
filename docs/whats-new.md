@@ -4,7 +4,7 @@ This page says in plain words what each alpha added. [The changelog](../CHANGELO
 
 ## Alpha 6
 
-What alpha 6 added, released on Saturday, December 12, 2026: saved tasks, scripts saved from a plan, the folder tree in the terminal and in the window, extended attributes, music tags, rename by a file's details, duplicates replaced by links or deleted for good, new disk images, GitHub commands, phones over USB, and the follow-ups to alpha 5. The owner's own check of alpha 6 passed on Friday, December 11, 2026. No real phone, no real GitHub account and no real scheduler took part in the checks.
+What alpha 6 added, released on Wednesday, December 16, 2026: saved tasks, scripts saved from a plan, the folder tree in the terminal and in the window, extended attributes, music tags, rename by a file's details, duplicates replaced by links or deleted for good, new disk images, GitHub commands, phones over USB, and the follow-ups to alpha 5. The owner's own check of alpha 6 passed on Friday, December 11, 2026. No real phone, no real GitHub account and no real scheduler took part in the checks.
 
 ### Tasks and scripts
 
