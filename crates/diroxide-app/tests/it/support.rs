@@ -522,7 +522,7 @@ impl Session {
         let mut app = App::new(options);
         app.set_tool_runner(setup.tools.clone());
         let tools = setup.tools.clone();
-        let mut runtime = Runtime::new(Arc::new(registry))
+        let mut runtime = diroxide_app::test_doors::runtime(Arc::new(registry))
             .with_launcher(setup.recorder.clone())
             .with_opener(setup.recorder.clone())
             .with_open_with(setup.recorder.clone())

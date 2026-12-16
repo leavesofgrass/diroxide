@@ -49,7 +49,7 @@ fn options() -> AppOptions {
 
 fn started(options: AppOptions) -> (App, Runtime) {
     let mut app = App::new(options);
-    let mut runtime = Runtime::with_local();
+    let mut runtime = crate::test_doors::local();
     let start = app.start();
     settle(&mut app, &mut runtime, start);
     (app, runtime)

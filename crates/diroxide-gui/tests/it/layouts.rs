@@ -5,7 +5,7 @@
 #![allow(clippy::unwrap_used)]
 
 use diroxide_app::config::Layout;
-use diroxide_app::{App, AppOptions, Runtime};
+use diroxide_app::{App, AppOptions};
 use diroxide_core::{Place, Side};
 use masonry::accesskit::Role;
 

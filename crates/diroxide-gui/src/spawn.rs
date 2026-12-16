@@ -779,6 +779,8 @@ mod tests {
             plain_cause(&Error::other("The pipe is being closed. (os error 232)")),
             "the pipe is being closed"
         );
-        assert!(!WindowLauncher::new().waits());
+        // A launcher that starts nothing: a test never starts a program
+        // (lane NW).
+        assert!(!WindowLauncher::with_starter(Box::new(|_: &Planned| Ok(()))).waits());
     }
 }

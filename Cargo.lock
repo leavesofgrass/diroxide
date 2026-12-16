@@ -1635,6 +1635,7 @@ dependencies = [
 name = "diroxide-app"
 version = "0.1.0-alpha.6"
 dependencies = [
+ "diroxide-app",
  "diroxide-archive",
  "diroxide-components",
  "diroxide-config",

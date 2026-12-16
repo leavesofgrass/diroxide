@@ -623,7 +623,7 @@ mod tests {
                 diroxide_vfs::VolumeKind::Removable,
             )
         };
-        let runtime = Runtime::new(Arc::new(registry))
+        let runtime = crate::test_doors::runtime(Arc::new(registry))
             .with_space_limit(first)
             .with_local_volumes(vec![mount("quick"), mount("slow")]);
         (runtime, open)

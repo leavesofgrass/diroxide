@@ -97,7 +97,7 @@ fn fixture_with(
     let mut app = App::new(options);
     // Every details read goes through a runner that starts nothing.
     app.set_tool_runner(Arc::new(diroxide_vfs::NoTools));
-    let mut runtime = Runtime::with_local()
+    let mut runtime = crate::test_doors::local()
         .with_paths(Paths::new(config.clone(), state.clone()))
         .with_launcher(editor.clone());
     let start = app.start();
@@ -1152,7 +1152,8 @@ fn a_batch_rename_waits_in_the_queue_and_runs_when_it_goes_on() {
     options.settings.dialog_settle_ms = 0;
     let mut app = App::new(options);
     app.set_tool_runner(Arc::new(diroxide_vfs::NoTools));
-    let mut runtime = Runtime::new(Arc::new(registry)).with_trash_bin(Arc::new(fake.trash_list()));
+    let mut runtime =
+        crate::test_doors::runtime(Arc::new(registry)).with_trash_bin(Arc::new(fake.trash_list()));
     let start = app.start();
     runtime.run_until_idle(&mut app, start);
     let run = |app: &mut App, runtime: &mut Runtime, id: CommandId| {

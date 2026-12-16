@@ -4,7 +4,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-use diroxide_app::{App, AppOptions, Runtime};
+use diroxide_app::{App, AppOptions};
 use diroxide_core::{Message, Place};
 use diroxide_gui::frontend::{ANNOUNCER, Frontend};
 use diroxide_gui::widgets::announcer::Announcer;

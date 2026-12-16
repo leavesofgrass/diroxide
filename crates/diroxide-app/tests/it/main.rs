@@ -100,14 +100,14 @@ mod zip_edits;
 // The File menu inside a zip (alpha 4, lane AE, AW's request 1).
 mod zip_menus;
 
-use diroxide_app::{App, AppEvent, AppOptions, Runtime};
+use diroxide_app::{App, AppEvent, AppOptions};
 use diroxide_core::{Effect, Key, Place, Side};
 
 #[test]
 fn every_row_says_its_meaning_within_forty_cells() {
     let here = Place::parse(env!("CARGO_MANIFEST_DIR")).unwrap();
     let mut app = App::new(AppOptions::new(here.clone(), here));
-    let mut runtime = Runtime::with_local();
+    let mut runtime = diroxide_app::test_doors::local();
     let start = app.start();
     runtime.run_until_idle(&mut app, start);
     for row in app.panel(Side::Left).list().rows() {

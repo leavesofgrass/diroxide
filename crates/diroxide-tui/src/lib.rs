@@ -231,7 +231,10 @@ mod tests {
     fn app() -> (App, Runtime) {
         let here = Place::parse(env!("CARGO_MANIFEST_DIR")).unwrap();
         let src = here.join("src").unwrap();
-        (App::new(AppOptions::new(here, src)), Runtime::with_local())
+        (
+            App::new(AppOptions::new(here, src)),
+            diroxide_app::test_doors::local(),
+        )
     }
 
     #[test]

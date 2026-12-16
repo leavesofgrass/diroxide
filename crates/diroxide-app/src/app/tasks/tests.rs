@@ -88,7 +88,7 @@ fn started(fake: &FakeProvider) -> Bench {
     ));
     options.settings.dialog_settle_ms = 0;
     let mut app = App::new(options);
-    let mut runtime = Runtime::new(Arc::new(registry))
+    let mut runtime = crate::test_doors::runtime(Arc::new(registry))
         .with_trash_bin(Arc::new(fake.trash_list()))
         .with_paths(paths.clone());
     let start = app.start();

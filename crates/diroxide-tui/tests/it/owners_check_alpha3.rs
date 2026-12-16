@@ -27,7 +27,7 @@ use std::time::Duration;
 
 use diroxide_app::commands::ids;
 use diroxide_app::config::{Layout, Paths, Settings};
-use diroxide_app::{App, AppOptions, Dialog, Runtime};
+use diroxide_app::{App, AppOptions, Dialog};
 use diroxide_core::format::within_cells;
 use diroxide_core::{
     Command, CommandId, FixedClock, Key, KeyCode, Modifiers, Timestamp, UtcOffset,
@@ -254,7 +254,7 @@ fn the_owners_check_of_alpha_3_runs_with_its_words() {
     };
     options.clock = app_clock.clone();
     let mut app = App::new(options);
-    let mut runtime = Runtime::with_local().with_paths(paths);
+    let mut runtime = diroxide_app::test_doors::local().with_paths(paths);
     let mut c = Check {
         s: session(&mut app, &mut runtime, 80, 24, true),
         clock: Clock::at_start(),

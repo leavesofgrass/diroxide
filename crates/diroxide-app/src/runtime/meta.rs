@@ -517,7 +517,6 @@ fn save_list(
 mod tests {
     use super::*;
     use crate::request::Request;
-    use crate::runtime::Runtime;
 
     #[test]
     fn a_list_is_saved_under_a_free_name_and_never_over_a_file() {
@@ -545,7 +544,7 @@ mod tests {
         std::fs::write(dir.path().join("a.txt"), b"abc").unwrap();
         let a = Place::parse(dir.path().join("a.txt").to_str().unwrap()).unwrap();
         let gone = Place::parse(dir.path().join("gone.txt").to_str().unwrap()).unwrap();
-        let mut runtime = Runtime::new(Arc::new(Registry::with_local()));
+        let mut runtime = crate::test_doors::runtime(Arc::new(Registry::with_local()));
         runtime.request(Request::Meta(Box::new(MetaAsk::Checksums {
             job: JobId::new(9),
             places: vec![a.clone(), gone.clone()],

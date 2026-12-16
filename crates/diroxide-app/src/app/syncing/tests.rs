@@ -59,7 +59,8 @@ fn started(fake: &FakeProvider) -> (App, Runtime) {
     ));
     options.settings.dialog_settle_ms = 0;
     let mut app = App::new(options);
-    let mut runtime = Runtime::new(Arc::new(registry)).with_trash_bin(Arc::new(fake.trash_list()));
+    let mut runtime =
+        crate::test_doors::runtime(Arc::new(registry)).with_trash_bin(Arc::new(fake.trash_list()));
     let start = app.start();
     runtime.run_until_idle(&mut app, start);
     (app, runtime)
@@ -238,7 +239,7 @@ fn the_same_folder_in_both_panels_is_refused_in_words() {
     let mut options = AppOptions::new(local("/photos"), local("/photos"));
     options.settings.dialog_settle_ms = 0;
     let mut app = App::new(options);
-    let mut runtime = Runtime::new(Arc::new(registry));
+    let mut runtime = crate::test_doors::runtime(Arc::new(registry));
     let start = app.start();
     runtime.run_until_idle(&mut app, start);
     let said = run(&mut app, &mut runtime, ids::COMPARE_FOLDERS);
@@ -529,7 +530,7 @@ fn started_with_paths(fake: &FakeProvider) -> (App, Runtime, tempfile::TempDir) 
     ));
     options.settings.dialog_settle_ms = 0;
     let mut app = App::new(options);
-    let mut runtime = Runtime::new(Arc::new(registry))
+    let mut runtime = crate::test_doors::runtime(Arc::new(registry))
         .with_trash_bin(Arc::new(fake.trash_list()))
         .with_paths(paths);
     let start = app.start();
@@ -570,7 +571,8 @@ fn started_remote(fake: &FakeProvider) -> (App, Runtime) {
     let mut options = AppOptions::new(remote("/photos"), remote("/backup"));
     options.settings.dialog_settle_ms = 0;
     let mut app = App::new(options);
-    let mut runtime = Runtime::new(Arc::new(registry)).with_trash_bin(Arc::new(fake.trash_list()));
+    let mut runtime =
+        crate::test_doors::runtime(Arc::new(registry)).with_trash_bin(Arc::new(fake.trash_list()));
     let start = app.start();
     runtime.run_until_idle(&mut app, start);
     (app, runtime)
@@ -927,7 +929,8 @@ fn started_on(
     let mut options = AppOptions::new(here, there);
     options.settings.dialog_settle_ms = 0;
     let mut app = App::new(options);
-    let mut runtime = Runtime::new(Arc::new(registry)).with_trash_bin(Arc::new(fake.trash_list()));
+    let mut runtime =
+        crate::test_doors::runtime(Arc::new(registry)).with_trash_bin(Arc::new(fake.trash_list()));
     let start = app.start();
     runtime.run_until_idle(&mut app, start);
     (app, runtime)

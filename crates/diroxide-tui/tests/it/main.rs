@@ -35,7 +35,7 @@ use std::time::Duration;
 use crossterm::event::{KeyCode as TermCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
 use diroxide_app::commands::ids;
 use diroxide_app::config::Layout;
-use diroxide_app::{App, AppEvent, AppOptions, Handover, Launcher, Program, Runtime};
+use diroxide_app::{App, AppEvent, AppOptions, Handover, Launcher, Program};
 use diroxide_core::{Command, Effect, Entry, EntryKind, Place};
 use diroxide_tui::{TuiOptions, render};
 use ratatui::style::Modifier;
@@ -49,7 +49,7 @@ use support::{
 fn a_narrow_screen_still_starts_with_the_title() {
     let here = Place::parse(env!("CARGO_MANIFEST_DIR")).unwrap();
     let mut app = App::new(AppOptions::new(here.clone(), here));
-    let mut runtime = Runtime::with_local();
+    let mut runtime = diroxide_app::test_doors::local();
     let start = app.start();
     runtime.run_until_idle(&mut app, start);
     let options = TuiOptions {

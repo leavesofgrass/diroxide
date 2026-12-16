@@ -59,7 +59,7 @@ fn started(fixture: &Fixture) -> (App, Runtime) {
     options.settings.dialog_settle_ms = 0;
     let mut app = App::new(options);
     let paths = Paths::new(fixture.state.join("config"), fixture.state.clone());
-    let mut runtime = Runtime::with_local().with_paths(paths);
+    let mut runtime = crate::test_doors::local().with_paths(paths);
     let start = app.start();
     settle(&mut app, &mut runtime, start);
     (app, runtime)
@@ -375,7 +375,7 @@ fn moving_out_of_a_flat_view_keeps_the_folders_first() {
     options.settings.dialog_settle_ms = 0;
     let mut app = App::new(options);
     let paths = Paths::new(fixture.state.join("config"), fixture.state.clone());
-    let mut runtime = Runtime::with_local().with_paths(paths);
+    let mut runtime = crate::test_doors::local().with_paths(paths);
     let start = app.start();
     settle(&mut app, &mut runtime, start);
 
@@ -447,7 +447,7 @@ fn copying_out_of_a_flat_view_keeps_folders_three_levels_deep() {
     options.settings.dialog_settle_ms = 0;
     let mut app = App::new(options);
     let paths = Paths::new(fixture.state.join("config"), fixture.state.clone());
-    let mut runtime = Runtime::with_local().with_paths(paths);
+    let mut runtime = crate::test_doors::local().with_paths(paths);
     let start = app.start();
     settle(&mut app, &mut runtime, start);
 
@@ -722,7 +722,7 @@ fn a_list_asked_for_at_start_opens_after_the_panels() {
     options.settings.dialog_settle_ms = 0;
     let mut app = App::new(options);
     let paths = Paths::new(fixture.state.join("config"), fixture.state.clone());
-    let mut runtime = Runtime::with_local().with_paths(paths);
+    let mut runtime = crate::test_doors::local().with_paths(paths);
     let places = vec![
         fixture.root.join("a.txt").unwrap(),
         fixture.root.join("b").unwrap(),
@@ -754,7 +754,7 @@ fn a_list_asked_for_at_start_opens_once_when_the_panel_fails() {
     options.settings.dialog_settle_ms = 0;
     let mut app = App::new(options);
     let paths = Paths::new(fixture.state.join("config"), fixture.state.clone());
-    let mut runtime = Runtime::with_local().with_paths(paths);
+    let mut runtime = crate::test_doors::local().with_paths(paths);
     let places = vec![fixture.root.join("a.txt").unwrap()];
     app.open_place_list_at_start("Standard input", "1 path from standard input", places);
     let start = app.start();
@@ -890,7 +890,7 @@ fn without_a_state_folder_the_lists_say_so() {
     let mut options = AppOptions::new(fixture.root.clone(), fixture.root.clone());
     options.settings.dialog_settle_ms = 0;
     let mut app = App::new(options);
-    let mut runtime = Runtime::with_local();
+    let mut runtime = crate::test_doors::local();
     let start = app.start();
     settle(&mut app, &mut runtime, start);
     let said = run(&mut app, &mut runtime, ids::COLLECTIONS);
@@ -1048,7 +1048,7 @@ fn the_flat_views_settings_are_remembered_for_the_session() {
         options.settings.flat.remember = remember;
         let mut app = App::new(options);
         let paths = Paths::new(fixture.state.join("config"), fixture.state.clone());
-        let mut runtime = Runtime::with_local().with_paths(paths);
+        let mut runtime = crate::test_doors::local().with_paths(paths);
         let start = app.start();
         settle(&mut app, &mut runtime, start);
         run(&mut app, &mut runtime, ids::FLAT_VIEW);

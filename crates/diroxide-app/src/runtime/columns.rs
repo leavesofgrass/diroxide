@@ -286,7 +286,6 @@ mod tests {
 
     use super::*;
     use crate::request::{Request, SharedPipeline};
-    use crate::runtime::Runtime;
 
     fn p(text: &str) -> Place {
         if cfg!(windows) {
@@ -342,7 +341,7 @@ mod tests {
         };
         let mut registry = Registry::new();
         registry.set_local(Arc::new(fake.clone()));
-        let mut runtime = Runtime::new(Arc::new(registry));
+        let mut runtime = crate::test_doors::runtime(Arc::new(registry));
         let pipeline = SharedPipeline(Arc::new(Pipeline::builtin()));
         let ask = |listing: u64, items: Vec<ColumnItem>| Request::ReadColumns {
             side: Side::Left,
@@ -396,7 +395,7 @@ mod tests {
         fake.add_file(&folder.join("f.txt").unwrap(), b"one\ntwo\nthree\n");
         let mut registry = Registry::new();
         registry.set_local(Arc::new(fake.clone()));
-        let mut runtime = Runtime::new(Arc::new(registry));
+        let mut runtime = crate::test_doors::runtime(Arc::new(registry));
         let pipeline = Arc::new(Pipeline::builtin().with_guard(diroxide_meta::Guard::new(1)));
         // Another reader holds the only slot.
         let (started, has_started) = std::sync::mpsc::channel::<()>();

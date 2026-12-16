@@ -50,6 +50,9 @@ toml.workspace = true
 toml_edit.workspace = true
 
 [dev-dependencies]
+# The app's own integration tests build their runtimes through the quiet
+# set-up, so they turn its feature on (lane NW).
+diroxide-app = { workspace = true, features = ["test-doors"] }
 # The app's own tests read code through the highlighter.
 diroxide-preview = { workspace = true, features = ["syntax-set"] }
 tempfile.workspace = true

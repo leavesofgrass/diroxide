@@ -8,9 +8,9 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use diroxide_app::AppEvent;
 use diroxide_app::commands::ids;
 use diroxide_app::config::Layout;
-use diroxide_app::{AppEvent, Runtime};
 use diroxide_core::Command;
 
 use crate::support::{
@@ -82,7 +82,7 @@ fn interrupted_jobs_come_first_with_retry_and_forget_under_the_cursor() {
         settings(Layout::Stacked),
     );
     let paths = diroxide_app::config::Paths::new(dir.path().join("config"), state.clone());
-    let mut r = Runtime::with_local().with_paths(paths);
+    let mut r = diroxide_app::test_doors::local().with_paths(paths);
     let mut s = session(&mut a, &mut r, 100, 30, true);
     let clock = Clock::at_start();
     start(&mut s, &clock);

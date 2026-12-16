@@ -22,7 +22,7 @@ fn app_with_clock(work: &std::path::Path, settings: Settings) -> (App, Runtime, 
     let mut options = AppOptions::new(place(work), place(&work.join("Backup")));
     options.settings = settings;
     options.clock = clock.clone();
-    (App::new(options), Runtime::with_local(), clock)
+    (App::new(options), diroxide_app::test_doors::local(), clock)
 }
 
 fn settings() -> Settings {
