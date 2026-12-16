@@ -16,7 +16,8 @@
 //!   claimed size before it reads one, so a block over 64 KiB, a table
 //!   over the index limit, or a table that runs past the image is
 //!   refused in words here (the nightly fuzz run of Sunday, December 6,
-//!   2026).
+//!   2026). The block size is checked for a volume that claims no block
+//!   groups too (the nightly fuzz run of Tuesday, December 15, 2026).
 
 use std::sync::Arc;
 
@@ -130,11 +131,13 @@ struct Geometry {
 impl Geometry {
     /// The superblock's claims, or `None` wherever the crate would refuse
     /// it by its own validation before it allocates (so the crate's words
-    /// stay), and for no groups at all. The crate's order, in its
-    /// `superblock.rs`: the block log under 22, the magic, the
-    /// incompatible features, a first data block within the count, blocks
-    /// per group not 0, at most `u32::MAX` groups, inodes per group not 0,
-    /// a 64-bit descriptor of at least 64 bytes.
+    /// stay). The crate's order, in its `superblock.rs`: the block log
+    /// under 22, the magic, the incompatible features, a first data block
+    /// within the count, blocks per group not 0, at most `u32::MAX`
+    /// groups, inodes per group not 0, a 64-bit descriptor of at least 64
+    /// bytes. No groups at all is not among them: the crate takes such a
+    /// superblock and makes its block cache, so it is answered here, with
+    /// `groups` 0.
     fn of(sb: &[u8]) -> Option<Self> {
         if sb.len() < 1024 {
             return None;
@@ -167,7 +170,7 @@ impl Geometry {
         } else {
             32
         };
-        (groups > 0).then_some(Self { log, groups, desc })
+        Some(Self { log, groups, desc })
     }
 
     /// The table's length: groups times descriptor size.
@@ -179,7 +182,7 @@ impl Geometry {
     /// (`block_group.rs`, `get_start_byte`): from block 2 for a 1 KiB
     /// block, else block 1, a whole number of descriptors to a block.
     /// `None` when a descriptor is larger than a block, which the crate
-    /// reports itself.
+    /// reports itself, and when there are no groups, so no table.
     fn table_end(self) -> Option<u64> {
         let block = 1024u64 << self.log;
         let per_block = block / self.desc;
@@ -187,7 +190,7 @@ impl Geometry {
             return None;
         }
         let start = if block == 1024 { 2 } else { 1 };
-        let last = self.groups - 1;
+        let last = self.groups.checked_sub(1)?;
         Some(
             (start + last / per_block)
                 .saturating_mul(block)
@@ -200,14 +203,19 @@ impl Geometry {
 /// Refuses, before the crate loads, what it would otherwise reserve
 /// memory for by a claimed size: a block over 64 KiB, a group descriptor
 /// table over the index limit, and a table that runs past the volume's
-/// `len` bytes. Whatever the crate refuses by its own validation first is
-/// left to it.
+/// `len` bytes. The block size is checked first, with block groups or
+/// without; a volume with no groups has no table, so it then goes to the
+/// crate. Whatever the crate refuses by its own validation first is left
+/// to it.
 fn check_claims(sb: &[u8], len: u64, limits: &Limits) -> Result<(), DiskError> {
     let Some(geometry) = Geometry::of(sb) else {
         return Ok(());
     };
     if geometry.log > MAX_BLOCK_LOG {
         return Err(DiskError::damaged("ext", "its block size is over 64 KiB"));
+    }
+    if geometry.groups == 0 {
+        return Ok(());
     }
     let table = geometry.table_bytes();
     if table > limits.max_index_bytes {
@@ -466,6 +474,53 @@ mod tests {
         }
     }
 
+    /// The nightly fuzz run of Tuesday, December 15, 2026 (target
+    /// `image`): no block groups (the blocks count equals the first data
+    /// block) and 1 GiB blocks. The crate takes this superblock and
+    /// reserves eight blocks and a read buffer, 9 GiB, before it reads a
+    /// descriptor. Nothing here hands it to the crate.
+    #[test]
+    fn no_groups_with_1_gib_blocks_is_refused() {
+        let raw = sb(1, 1, 8192, 20, 0x2, 0);
+        assert_eq!(
+            check_claims(&raw, BIG, &Limits::strict()),
+            Err(DiskError::damaged("ext", "its block size is over 64 KiB"))
+        );
+    }
+
+    /// No groups at the block size's edges: 64 KiB passes, 128 KiB to
+    /// 2 GiB are refused, and a block log of 22 is the crate's own.
+    #[test]
+    fn no_groups_at_the_block_size_edges() {
+        assert_eq!(
+            check_claims(&sb(1, 1, 8192, 6, 0x2, 0), 0, &Limits::strict()),
+            Ok(())
+        );
+        for log in [7, 20, 21] {
+            assert_eq!(
+                check_claims(&sb(1, 1, 8192, log, 0x2, 0), BIG, &Limits::strict()),
+                Err(DiskError::damaged("ext", "its block size is over 64 KiB")),
+                "log {log}"
+            );
+        }
+        let crates = sb(1, 1, 8192, 22, 0x2, 0);
+        assert_eq!(Geometry::of(&crates), None);
+        assert_eq!(check_claims(&crates, BIG, &Limits::strict()), Ok(()));
+    }
+
+    /// No block groups is not refused by the crate: such a volume with a
+    /// block of 64 KiB or less goes to it as before, with no table to
+    /// place.
+    #[test]
+    fn no_groups_with_a_small_block_is_left_to_the_crate() {
+        let raw = sb(1, 1, 8192, 0, 0x2, 0);
+        let g = geometry(&raw);
+        assert_eq!(g.groups, 0);
+        assert_eq!(g.table_bytes(), 0);
+        assert_eq!(g.table_end(), None);
+        assert_eq!(check_claims(&raw, 0, &Limits::strict()), Ok(()));
+    }
+
     #[test]
     fn what_the_crate_refuses_first_is_left_to_it() {
         let mut cases: Vec<(&str, Vec<u8>)> = vec![
@@ -476,7 +531,6 @@ mod tests {
                 "first data block past the count",
                 sb(1024, 1025, 8192, 0, 0x2, 0),
             ),
-            ("no groups", sb(1, 1, 8192, 0, 0x2, 0)),
             (
                 "64-bit descriptor of 32",
                 sb(1024, 1, 8192, 0, 0x2 | 0x80, 32),

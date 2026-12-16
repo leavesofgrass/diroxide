@@ -67,9 +67,10 @@ fn an_ext4_volume_reads_a_file_stored_by_an_extent() {
 // The nightly fuzz run of Sunday, December 6, 2026 (target `image`): a
 // superblock that claims more groups or larger blocks than any image
 // holds made `ext4-view` reserve tens of GiB before it read a descriptor,
-// which ended the plugin's process. These tests must never run on code
-// without the claims check in `src/image/fs/ext.rs`: each would ask for
-// that memory.
+// which ended the plugin's process. The nightly run of Tuesday, December
+// 15, 2026 found the same with no block groups and 1 GiB blocks: 9 GiB in
+// pieces of 1 GiB. These tests must never run on code without the claims
+// check in `src/image/fs/ext.rs`: each would ask for that memory.
 
 /// What each claim of `ext_claims()` is refused with, under the default
 /// limits (an index of 256 MiB), the limits `opened()` uses.
@@ -81,7 +82,7 @@ fn refusal(name: &str) -> DiskError {
         "blocks per group 1" => DiskError::Refused(
             "its group descriptor table claims 137 GB, over the 268 MB limit".to_owned(),
         ),
-        "block log 21" => {
+        "block log 21" | "no groups, block log 20" => {
             DiskError::Damaged("its ext is damaged: its block size is over 64 KiB".to_owned())
         }
         other => panic!("no refusal for {other}"),
@@ -103,6 +104,22 @@ fn an_ext_volume_that_claims_too_much_is_refused_in_words() {
         // A second open fails the same way, never asking again.
         assert_eq!(open_result(volume), Err(refusal(name)), "{name}");
     }
+}
+
+#[test]
+fn an_ext_volume_with_no_groups_and_1_gib_blocks_is_refused_in_words() {
+    // The nightly run of Tuesday, December 15, 2026: a blocks count of 1
+    // with a first data block of 1 on the tests' 1 KiB `ext2()`, so no
+    // block groups, and a block log of 20. Default limits, through
+    // `opened()`.
+    let (image, _) = opened(ext2_with(&[(0x04, 1), (0x18, 20)]), "nogroups.img");
+    let volume = image.volume(None).unwrap();
+    assert_eq!(
+        open_result(volume),
+        Err(DiskError::Damaged(
+            "its ext is damaged: its block size is over 64 KiB".to_owned()
+        ))
+    );
 }
 
 #[test]
