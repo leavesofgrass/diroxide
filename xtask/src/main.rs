@@ -53,6 +53,10 @@ mod logo;
 mod machine;
 mod native;
 mod plugin_doc;
+// The quiet tests' source check: no test builds a runtime or names a
+// system door outside the quiet set-up (lane NW); xtask's tests only.
+#[cfg(test)]
+mod quiet_tests;
 mod regen;
 mod sample;
 mod settings_doc;
