@@ -2274,8 +2274,16 @@ fn saved_search(rig: &mut Rig) {
     rig.press("enter");
     rig.type_text("*.txt");
     rig.press("enter");
-    answer(rig, "go");
-    wait(rig);
+    // Enter on the name starts the search, and its results may be open
+    // already: "go" is the search form's row, and sent to the results it
+    // chose the focused file, a.txt, and opened it through the system
+    // (the Notepad of the native runs; lane NW). It goes to the form
+    // alone, and the search is waited for until its results are open.
+    if rig.f.app().dialog_purpose() == Some("SearchForm") {
+        answer(rig, "go");
+    }
+    rig.settle_until(|rig| rig.f.app().dialog_purpose() == Some("Results"));
+    assert_eq!(rig.f.app().dialog_purpose(), Some("Results"));
 }
 
 /// An item that cannot be read during a copy, on every system: the
