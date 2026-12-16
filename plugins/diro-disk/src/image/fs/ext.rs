@@ -466,6 +466,20 @@ mod tests {
         }
     }
 
+    /// The nightly fuzz run of Tuesday, December 15, 2026 (target
+    /// `image`): no block groups (the blocks count equals the first data
+    /// block) and 1 GiB blocks. The crate takes this superblock and
+    /// reserves eight blocks and a read buffer, 9 GiB, before it reads a
+    /// descriptor. Nothing here hands it to the crate.
+    #[test]
+    fn no_groups_with_1_gib_blocks_is_refused() {
+        let raw = sb(1, 1, 8192, 20, 0x2, 0);
+        assert_eq!(
+            check_claims(&raw, BIG, &Limits::strict()),
+            Err(DiskError::damaged("ext", "its block size is over 64 KiB"))
+        );
+    }
+
     #[test]
     fn what_the_crate_refuses_first_is_left_to_it() {
         let mut cases: Vec<(&str, Vec<u8>)> = vec![
