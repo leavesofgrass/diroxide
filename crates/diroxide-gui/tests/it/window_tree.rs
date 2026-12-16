@@ -19,7 +19,7 @@ fn here() -> (App, Runtime) {
     let here = Place::parse(env!("CARGO_MANIFEST_DIR")).unwrap();
     (
         App::new(AppOptions::new(here.clone(), here)),
-        Runtime::with_local(),
+        diroxide_app::test_doors::local(),
     )
 }
 

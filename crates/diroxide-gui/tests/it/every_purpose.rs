@@ -302,7 +302,7 @@ fn window_over(root: &Path, doubles: Doubles, bin: Option<OneItemBin>) -> Rig {
     let mut registry = diroxide_vfs::Registry::new();
     registry.set_local(Arc::new(doubles));
     let paths = Paths::new(root.join("config"), root.join("state"));
-    let mut runtime = diroxide_app::Runtime::new(Arc::new(registry))
+    let mut runtime = diroxide_app::test_doors::runtime(Arc::new(registry))
         .with_paths(paths)
         .with_components_offline();
     if let Some(bin) = bin {

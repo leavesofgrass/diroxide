@@ -71,6 +71,9 @@ windows-sys = { workspace = true, features = ["Win32_Graphics_Gdi", "Win32_Syste
 
 [dev-dependencies]
 accesskit_consumer.workspace = true
+# The quiet set-up: every test runtime with its doors to the system
+# closed (lane NW).
+diroxide-app = { workspace = true, features = ["test-doors"] }
 # Test doubles for the every-purpose test: a provider that refuses a link
 # for the privilege or a file's reading, and a trash of one item (lane
 # A5's xtask deps allowance: the GUI's dev-dependencies alone).

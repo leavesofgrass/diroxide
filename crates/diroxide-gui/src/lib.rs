@@ -363,7 +363,7 @@ mod tests {
     fn a_panel_becomes_a_named_grid() {
         let here = Place::parse(env!("CARGO_MANIFEST_DIR")).unwrap();
         let mut app = App::new(AppOptions::new(here.clone(), here));
-        let mut runtime = Runtime::with_local();
+        let mut runtime = diroxide_app::test_doors::local();
         let start = app.start();
         runtime.run_until_idle(&mut app, start);
         let grid = panel_grid(app.panel(Side::Left));

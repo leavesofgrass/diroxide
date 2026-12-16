@@ -60,6 +60,10 @@ tempfile.workspace = true
 # here, so the CLI's dependency on the app can leave it out; without it the
 # viewer says "Highlighting off: not in this build".
 syntax-set = ["diroxide-preview/syntax-set"]
+# Test support for other crates' tests: `diroxide_app::test_doors`, a
+# runtime whose doors to the system start nothing (lane NW). Turned on
+# only by dev-dependencies; the program never uses it.
+test-doors = []
 
 [lints]
 workspace = true

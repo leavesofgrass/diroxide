@@ -1,0 +1,286 @@
+//! Test support, never used by the program: a runtime whose four doors to
+//! the system start nothing (lane NW, after a native test run opened
+//! Notepad on the owner's desktop).
+//!
+//! The runtime has four doors to the system: the opener (open a file or
+//! an address with its program), the launcher (start a program, F4's
+//! editor among them), Open with (list and start the programs for a file,
+//! and the system's own Open with dialog) and the Security dialog. A test
+//! builds every runtime through [`runtime`] or [`local`], which close all
+//! four with [`NoStart`], fetch components from no public address, and
+//! run helper programs through a runner that finds none.
+//!
+//! A closed door that is reached fails its test in words that name the
+//! test, and starts nothing: on the test's own thread it panics; on a
+//! worker (the runtime opens files on one) it writes the words to the
+//! error stream and ends the test's process with code 101, so the test
+//! fails there too. A test that means to see a start gives the runtime a
+//! recorder after the quiet set-up (`with_opener`, `with_launcher`,
+//! `with_open_with`, `with_security_dialog`).
+//!
+//! The source check in `xtask` (`quiet_tests.rs`) fails when a test builds
+//! a runtime or names a system door any other way.
+//!
+//! Built for this crate's own tests, and for other crates' tests through
+//! the `test-doors` feature, which only their dev-dependencies turn on.
+
+use std::ffi::OsString;
+use std::path::Path;
+use std::sync::Arc;
+
+use diroxide_vfs::Registry;
+
+use crate::runtime::{Launcher, OpenWithPrograms, Opener, Program, Runtime, SecurityDialog};
+use crate::typing::OpenWithRows;
+
+/// A runtime over `registry` with its four doors to the system closed:
+/// the test's own form of [`Runtime::new`].
+pub fn runtime(registry: Arc<Registry>) -> Runtime {
+    quiet(Runtime::new(registry))
+}
+
+/// A runtime with only the local provider and its four doors closed: the
+/// test's own form of [`Runtime::with_local`].
+pub fn local() -> Runtime {
+    runtime(Arc::new(Registry::with_local()))
+}
+
+/// The same runtime with its four doors closed for the test running on
+/// this thread, components fetched from no public address, and helper
+/// programs run through a runner that finds none.
+pub fn quiet(runtime: Runtime) -> Runtime {
+    let doors = Arc::new(NoStart::for_this_test());
+    runtime
+        .with_opener(doors.clone())
+        .with_launcher(doors.clone())
+        .with_open_with(doors.clone())
+        .with_security_dialog(doors)
+        .with_components_offline()
+        .with_tool_runner(Arc::new(diroxide_vfs::NoTools))
+}
+
+/// The four doors closed: each one, when reached, fails the test it was
+/// made for, in words that name the test, and starts nothing.
+#[derive(Clone, Debug)]
+pub struct NoStart {
+    /// The test's name: the name of the thread that made the doors,
+    /// which the test harness names after the test.
+    test: String,
+}
+
+impl NoStart {
+    /// Doors for the test running on this thread.
+    pub fn for_this_test() -> Self {
+        let test = std::thread::current()
+            .name()
+            .unwrap_or("a test on a thread with no name")
+            .to_owned();
+        Self { test }
+    }
+
+    /// The test these doors were made for.
+    pub fn test(&self) -> &str {
+        &self.test
+    }
+
+    /// The words a reached door says: the test, then what it tried.
+    pub fn words(&self, tried: &str) -> String {
+        format!(
+            "Fail: the test {} tried to {tried} through the system. \
+             A test never starts a program, opens a file or an address, \
+             or opens a system dialog. Give the runtime a recorder \
+             (lane NW, crates/diroxide-app/src/test_doors.rs).",
+            self.test
+        )
+    }
+
+    /// Fails the test: a panic on the test's own thread; elsewhere the
+    /// words on the error stream and the test's process ended, since a
+    /// panic on a worker would not reach the test.
+    fn reached(&self, tried: &str) -> ! {
+        let words = self.words(tried);
+        if std::thread::current().name() == Some(self.test.as_str()) {
+            panic!("{words}");
+        }
+        eprintln!("{words}");
+        std::process::exit(101);
+    }
+}
+
+impl Opener for NoStart {
+    fn open(&self, path: &Path) -> Result<(), String> {
+        self.reached(&format!("open the file {}", path.display()))
+    }
+
+    fn open_address(&self, address: &str) -> Result<(), String> {
+        self.reached(&format!("open the address {address}"))
+    }
+}
+
+impl Launcher for NoStart {
+    fn run(&self, program: &Program) -> Result<Option<i32>, String> {
+        self.reached(&format!(
+            "start the program {}",
+            program.program.to_string_lossy()
+        ))
+    }
+
+    /// The shell a test sees, the same on every machine; nothing is run.
+    fn shell(&self) -> (OsString, Vec<OsString>) {
+        if cfg!(windows) {
+            (OsString::from("cmd.exe"), vec![OsString::from("/C")])
+        } else {
+            (OsString::from("/bin/sh"), vec![OsString::from("-c")])
+        }
+    }
+
+    /// The platform's editor, as the system launcher names it when no
+    /// editor is chosen; nothing is started.
+    fn editor(&self) -> OsString {
+        if cfg!(windows) {
+            OsString::from("notepad.exe")
+        } else if cfg!(target_os = "macos") {
+            OsString::from("nano")
+        } else {
+            OsString::from("vi")
+        }
+    }
+}
+
+impl OpenWithPrograms for NoStart {
+    /// No programs: the system's lists are never read in a test.
+    fn list(&self, _file: &Path, _mime: Option<&str>) -> OpenWithRows {
+        OpenWithRows::default()
+    }
+
+    fn start(&self, id: &str, file: &Path, _mime: Option<&str>) -> Result<(), String> {
+        self.reached(&format!("start the program {id} on {}", file.display()))
+    }
+
+    fn choose_another(&self, file: &Path) -> Result<(), String> {
+        self.reached(&format!("open the Open with dialog for {}", file.display()))
+    }
+}
+
+impl SecurityDialog for NoStart {
+    fn open(&self, file: &Path) -> Result<(), String> {
+        self.reached(&format!("open the Security dialog for {}", file.display()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The guard bites: a quiet runtime asked to open a file fails the
+    /// test in words that name it, and starts nothing.
+    #[test]
+    fn a_closed_door_fails_the_test_in_words_that_name_it() {
+        let doors = NoStart::for_this_test();
+        assert!(
+            doors
+                .test()
+                .ends_with("a_closed_door_fails_the_test_in_words_that_name_it")
+        );
+        let reached = std::panic::catch_unwind(|| {
+            let _ = Opener::open(&doors, Path::new("notes.txt"));
+        });
+        let words = reached
+            .expect_err("a closed door must fail the test")
+            .downcast::<String>()
+            .expect("the failure is in words");
+        assert!(words.starts_with("Fail: the test "), "{words}");
+        assert!(words.contains(doors.test()), "{words}");
+        assert!(
+            words.contains("tried to open the file notes.txt"),
+            "{words}"
+        );
+    }
+
+    /// Each of the four doors fails on the test's thread, and the shell
+    /// and the editor are named without starting anything.
+    #[test]
+    fn every_door_is_closed() {
+        let doors = NoStart::for_this_test();
+        let fails = |tried: &str, attempt: &dyn Fn(&NoStart)| {
+            let words = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| attempt(&doors)))
+                .expect_err(tried)
+                .downcast::<String>()
+                .expect("the failure is in words");
+            assert!(words.contains(tried), "{words}");
+            assert!(words.contains(doors.test()), "{words}");
+        };
+        fails("open the address", &|d| {
+            let _ = d.open_address("https://example.invalid/");
+        });
+        fails("start the program editor", &|d| {
+            let _ = d.run(&Program {
+                program: OsString::from("editor"),
+                args: Vec::new(),
+                folder: std::path::PathBuf::from("."),
+                env: Vec::new(),
+            });
+        });
+        fails("start the program app.desktop", &|d| {
+            let _ = d.start("app.desktop", Path::new("a.txt"), None);
+        });
+        fails("open the Open with dialog", &|d| {
+            let _ = d.choose_another(Path::new("a.txt"));
+        });
+        fails("open the Security dialog", &|d| {
+            let _ = SecurityDialog::open(d, Path::new("a.txt"));
+        });
+        assert!(doors.list(Path::new("a.txt"), None).rows.is_empty());
+        assert!(!doors.editor().is_empty());
+        assert!(!doors.shell().0.is_empty());
+    }
+
+    /// The variable that lets the child below run.
+    const CHILD: &str = "DIRO_NW_CHILD";
+
+    /// The child of the next test, alone: a quiet runtime asked to open
+    /// a file. Ignored in every run but that one, where the closed door
+    /// ends the child's process in words.
+    #[test]
+    #[ignore = "run only as the child of a_quiet_runtime_asked_to_open_a_file_fails_in_words"]
+    fn child_a_quiet_runtime_opens_a_file() {
+        if std::env::var_os(CHILD).is_none() {
+            return;
+        }
+        let mut runtime = local();
+        let file = diroxide_core::Place::parse(env!("CARGO_MANIFEST_DIR"))
+            .unwrap()
+            .join("Cargo.toml")
+            .unwrap();
+        runtime.execute(&diroxide_core::Effect::OpenExternally(file));
+        // The runtime opens on a worker; the closed door ends this
+        // process there. Reaching the end of the wait is the failure.
+        std::thread::sleep(std::time::Duration::from_secs(20));
+        panic!("the closed door was not reached in 20 seconds");
+    }
+
+    /// The guard bites through a whole runtime: built by the quiet
+    /// set-up and asked to open a file, it ends its test (here a child
+    /// test binary, this same one, a console program with no window) with
+    /// code 101 and words that name the test, and nothing is opened.
+    #[test]
+    fn a_quiet_runtime_asked_to_open_a_file_fails_in_words() {
+        let name = "test_doors::tests::child_a_quiet_runtime_opens_a_file";
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                name,
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(101), "{errors}");
+        let words = format!("Fail: the test {name} tried to open the file ");
+        assert!(errors.contains(&words), "{errors}");
+        assert!(errors.contains("Cargo.toml through the system"), "{errors}");
+    }
+}

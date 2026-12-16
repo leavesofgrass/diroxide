@@ -74,6 +74,11 @@ pub mod sync_ui;
 pub mod extended_ui;
 pub mod tags_ui;
 pub mod tasks_ui;
+// Test support, never used by the program: a runtime whose doors to the
+// system start nothing, for this crate's tests and, through the
+// `test-doors` feature, other crates' tests (lane NW).
+#[cfg(any(test, feature = "test-doors"))]
+pub mod test_doors;
 pub mod tree;
 // The Settings Tools page's rows (alpha 4, lane VA).
 pub mod tools_page;

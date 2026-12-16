@@ -536,7 +536,7 @@ pub fn app_with(left: &Path, right: &Path, change: impl FnOnce(&mut AppOptions))
         .for_platform(Platform::current());
     change(&mut options);
     let app = App::new(options);
-    (app, Runtime::with_local())
+    (app, diroxide_app::test_doors::local())
 }
 
 /// A made-up place of the engine's fake provider, in this system's form:
@@ -565,9 +565,9 @@ pub fn tree_folders() -> diroxide_ops::fake::FakeProvider {
 }
 
 /// The one way a test gets a window over the engine's fake provider:
-/// the fake is the registry's only local provider (never
-/// `Runtime::with_local()`), so the real disk has no provider in this
-/// window, and the fake's trash is the trash. The guard: a start place
+/// the fake is the registry's only local provider (never the disk's, as
+/// in `app_with`), so the real disk has no provider in this window, and
+/// the fake's trash is the trash. The guard: a start place
 /// the fake does not hold is refused before the app is built. The
 /// window's keys are the GUI column's, as `diro` builds them; no config
 /// or state folder, so nothing of the owner's is read or written.
@@ -601,31 +601,20 @@ pub fn over_fake_at(
     let app = App::new(options);
     let mut registry = diroxide_vfs::Registry::new();
     registry.set_local(std::sync::Arc::new(fake.clone()));
-    // Nothing is ever started: the system's opener refuses, the launcher
-    // starts nothing, and helper programs go to a double that runs none.
+    // Nothing is ever started: the quiet set-up's doors fail a test that
+    // reaches them (lane NW), the launcher starts nothing, and helper
+    // programs go to a double that runs none.
     let launcher = diroxide_gui::spawn::WindowLauncher::with_starter(Box::new(
         |_: &diroxide_gui::spawn::Planned| Ok(()),
     ));
     let tools = std::sync::Arc::new(crate::doubles::WindowTools::finding(&[]));
     let mut app = app;
     app.set_tool_runner(tools.clone());
-    let runtime = Runtime::new(std::sync::Arc::new(registry))
+    let runtime = diroxide_app::test_doors::runtime(std::sync::Arc::new(registry))
         .with_trash_bin(std::sync::Arc::new(fake.trash_list()))
-        .with_opener(std::sync::Arc::new(OpensNothing))
         .with_launcher(std::sync::Arc::new(launcher))
-        .with_tool_runner(tools)
-        .with_components_offline();
+        .with_tool_runner(tools);
     Ok(Rig::sized(app, runtime, size))
-}
-
-/// An opener that refuses, so a window over the fake never hands a
-/// made-up place to the system.
-struct OpensNothing;
-
-impl diroxide_app::Opener for OpensNothing {
-    fn open(&self, _path: &Path) -> Result<(), String> {
-        Err("a test opens nothing".to_owned())
-    }
 }
 
 /// The tree's window: over [`tree_folders`], `work` on the left and

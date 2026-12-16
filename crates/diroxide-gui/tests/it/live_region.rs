@@ -134,7 +134,7 @@ fn the_starts_lines_wait_for_the_tree_and_are_said_once() {
     let mut options = AppOptions::new(place.clone(), place);
     options.startup.first_run = true;
     let app = App::new(options);
-    let mut f = Frontend::new(app, Runtime::with_local(), "diroxide");
+    let mut f = Frontend::new(app, diroxide_app::test_doors::local(), "diroxide");
     f.start();
     let welcome = f
         .said()

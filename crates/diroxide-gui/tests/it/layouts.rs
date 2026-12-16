@@ -16,7 +16,7 @@ fn rig_with(layout: Layout, dir: &std::path::Path) -> Rig {
     let mut options = AppOptions::new(place.clone(), place);
     options.settings.layout = layout;
     options.settings.dialog_settle_ms = 0;
-    Rig::new(App::new(options), Runtime::with_local())
+    Rig::new(App::new(options), diroxide_app::test_doors::local())
 }
 
 fn lists(rig: &Rig) -> Vec<String> {
