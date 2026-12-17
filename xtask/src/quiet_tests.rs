@@ -8,7 +8,9 @@
 //!
 //! This check fails in words, with the file and the line, when test code
 //! builds a runtime another way or names a system door: the runtime's
-//! two builders, the four system doors, the window's real launcher, and
+//! two builders, the CLI's `build_on` and `build_for` (whose runtime has
+//! every real door; the CLI's own unit tests get theirs closed by a
+//! `cfg(test)` line in `build_for`), the four system doors, the window's real launcher, and
 //! the lowest doors in the file system crate and the `opener` crate. Test
 //! code is every file under a `tests` folder, every file a parent declares
 //! as a test module (`#[cfg(test)] mod name;`, and the files below it),
@@ -30,9 +32,13 @@ mod tests {
 
     /// What a test may not write, each made with `concat!` so this file
     /// never names one itself.
-    const NEEDLES: [&str; 11] = [
+    const NEEDLES: [&str; 13] = [
         concat!("Runtime", "::new("),
         concat!("Runtime", "::with_local("),
+        // The CLI's builders, whose runtime has every real door (lane
+        // NW2); a test takes its runtime from the CLI's quiet helper.
+        concat!("build", "_on("),
+        concat!("build", "_for("),
         concat!("System", "Opener"),
         concat!("System", "Launcher"),
         concat!("System", "OpenWith"),
@@ -48,7 +54,7 @@ mod tests {
     /// root, with forward slashes) and the needle, with the reason. An
     /// entry that no longer matches anything fails the check too, so the
     /// list never keeps a stale exception.
-    const ALLOWED: [(&str, &str, &str); 4] = [
+    const ALLOWED: [(&str, &str, &str); 5] = [
         (
             "crates/diroxide-app/tests/it/support.rs",
             concat!("Runtime", "::new("),
@@ -57,18 +63,26 @@ mod tests {
              need the app to depend on itself, which cargo xtask deps refuses",
         ),
         (
+            "crates/diroxide-cli/tests/it/support.rs",
+            concat!("build", "_on("),
+            "the CLI's integration tests' one way to diro's app and runtime, \
+             quiet_build: it closes the runtime's doors with \
+             diroxide_app::test_doors::quiet before a test gets it",
+        ),
+        (
             "xtask/src/bench.rs",
             concat!("Runtime", "::with_local("),
-            "the bench command, not a test: it lists and copies folders \
-             through the runtime and never opens a file, starts a program \
-             or opens a dialog",
+            "the columns scenario of the bench command, not a test: it only \
+             lists folders through the runtime, and its doors are closed by \
+             xtask's own ClosedDoors, which refuse in words and start nothing",
         ),
         (
             "xtask/src/bench/alpha5.rs",
             concat!("Runtime", "::with_local("),
-            "the alpha 5 bench, not a test: it lists folders and sorts \
-             through the runtime and never opens a file, starts a program \
-             or opens a dialog",
+            "the alpha 5 bench's started app, not a test: the duplicates \
+             scenario presses Enter twice on dialog rows, and its doors are \
+             closed by xtask's own ClosedDoors, which refuse in words and \
+             start nothing",
         ),
         (
             "crates/diroxide-vfs/src/sys/security_dialog.rs",
@@ -324,11 +338,18 @@ mod tests {
             &format!("let r = {}Arc::new(x));", NEEDLES[0]),
             NEEDLES[0]
         ));
-        assert!(names(&format!("Arc::new({})", NEEDLES[3]), NEEDLES[3]));
+        assert!(names(&format!("Arc::new({})", NEEDLES[5]), NEEDLES[5]));
         assert!(names(
-            &format!("diroxide_vfs::{}f)", NEEDLES[9]),
-            NEEDLES[9]
+            &format!("diroxide_vfs::{}f)", NEEDLES[11]),
+            NEEDLES[11]
         ));
+        // The CLI's builders, by path or alone; a longer name is not.
+        assert!(names(
+            &format!("diroxide_cli::open::{}&o, p, h, r)", NEEDLES[2]),
+            NEEDLES[2]
+        ));
+        assert!(names(&format!("let b = {}&o)", NEEDLES[3]), NEEDLES[3]));
+        assert!(!names(&format!("quiet_{}x)", NEEDLES[2]), NEEDLES[2]));
         assert!(!names(&format!("Plugin{}", NEEDLES[0]), NEEDLES[0]));
         assert!(code_of("    /// see the system's opener").is_none());
         assert!(code_of("    let x = 1; // a note").is_some());
