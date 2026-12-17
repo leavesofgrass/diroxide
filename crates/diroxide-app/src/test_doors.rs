@@ -10,11 +10,11 @@
 //! four with [`NoStart`], fetch components from no public address, and
 //! run helper programs through a runner that finds none.
 //!
-//! A closed door that is reached fails its test in words that name the
-//! test, and starts nothing: on the test's own thread it panics; on a
-//! worker (the runtime opens files on one) it writes the words to the
-//! error stream and ends the test's process with code 101, so the test
-//! fails there too. A test that means to see a start gives the runtime a
+//! A closed door that is reached fails its test in words that say what
+//! was tried first and then name the test, and starts nothing: on the
+//! test's own thread it panics; on a worker (the runtime opens files on
+//! one) it writes the words to the error stream and ends the test's
+//! process with code 101, so the test fails there too. A test that means to see a start gives the runtime a
 //! recorder after the quiet set-up (`with_opener`, `with_launcher`,
 //! `with_open_with`, `with_security_dialog`).
 //!
@@ -86,10 +86,11 @@ impl NoStart {
         &self.test
     }
 
-    /// The words a reached door says: the test, then what it tried.
+    /// The words a reached door says: what was tried first, within a
+    /// 40-cell line, then the test.
     pub fn words(&self, tried: &str) -> String {
         format!(
-            "Fail: the test {} tried to {tried} through the system. \
+            "Fail: tried to {tried} through the system, in the test {}. \
              A test never starts a program, opens a file or an address, \
              or opens a system dialog. Give the runtime a recorder \
              (lane NW, crates/diroxide-app/src/test_doors.rs).",
@@ -192,10 +193,13 @@ mod tests {
             .expect_err("a closed door must fail the test")
             .downcast::<String>()
             .expect("the failure is in words");
-        assert!(words.starts_with("Fail: the test "), "{words}");
-        assert!(words.contains(doors.test()), "{words}");
+        // What was tried comes first, on a 40-cell line; the test after.
         assert!(
-            words.contains("tried to open the file notes.txt"),
+            words.starts_with("Fail: tried to open the file notes.txt through the system"),
+            "{words}"
+        );
+        assert!(
+            words.contains(&format!(", in the test {}.", doors.test())),
             "{words}"
         );
     }
@@ -282,8 +286,8 @@ mod tests {
             .unwrap();
         let errors = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(101), "{errors}");
-        let words = format!("Fail: the test {name} tried to open the file ");
-        assert!(errors.contains(&words), "{errors}");
-        assert!(errors.contains("Cargo.toml through the system"), "{errors}");
+        assert!(errors.contains("Fail: tried to open the file "), "{errors}");
+        let tail = format!("Cargo.toml through the system, in the test {name}.");
+        assert!(errors.contains(&tail), "{errors}");
     }
 }

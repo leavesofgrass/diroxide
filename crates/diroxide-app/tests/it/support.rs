@@ -462,7 +462,7 @@ impl NoStart {
 
     fn reached(&self, tried: &str) -> ! {
         let words = format!(
-            "Fail: the test {} tried to {tried} through the system. \
+            "Fail: tried to {tried} through the system, in the test {}. \
              A test never starts a program, opens a file or an address, \
              or opens a system dialog. Give the runtime a recorder \
              (lane NW, crates/diroxide-app/tests/it/support.rs).",
