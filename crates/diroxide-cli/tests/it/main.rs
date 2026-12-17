@@ -3,6 +3,7 @@
 
 mod lists;
 mod screen;
+mod support;
 
 use std::ffi::OsString;
 
