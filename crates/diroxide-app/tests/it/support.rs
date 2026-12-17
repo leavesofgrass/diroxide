@@ -417,6 +417,112 @@ impl Opener for Recorder {
     }
 }
 
+/// The app's integration tests' quiet set-up (lane NW): a runtime over
+/// `registry` whose four doors to the system (the opener, the launcher,
+/// Open with and the Security dialog) are closed, with components fetched
+/// from no public address and helper programs run by a runner that finds
+/// none. The same set-up as `diroxide_app::test_doors`, which these tests
+/// cannot reach: its feature would need the app to depend on itself, which
+/// `cargo xtask deps` refuses. A test that means to see a start gives the
+/// runtime the [`Recorder`] after it, as [`Session::open`] does.
+pub fn quiet_runtime(registry: Arc<Registry>) -> Runtime {
+    let doors = Arc::new(NoStart::for_this_test());
+    Runtime::new(registry)
+        .with_opener(doors.clone())
+        .with_launcher(doors.clone())
+        .with_open_with(doors.clone())
+        .with_security_dialog(doors)
+        .with_components_offline()
+        .with_tool_runner(Arc::new(diroxide_vfs::NoTools))
+}
+
+/// The same, over the local provider alone.
+pub fn quiet_local() -> Runtime {
+    quiet_runtime(Arc::new(Registry::with_local()))
+}
+
+/// The four doors closed: each one, when reached, fails the test it was
+/// made for, in words that name the test, and starts nothing; on a
+/// worker, where a panic would not reach the test, the words go to the
+/// error stream and the test's process ends with code 101.
+pub struct NoStart {
+    test: String,
+}
+
+impl NoStart {
+    /// Doors for the test running on this thread, which the harness
+    /// names after the test.
+    pub fn for_this_test() -> Self {
+        let test = std::thread::current()
+            .name()
+            .unwrap_or("a test on a thread with no name")
+            .to_owned();
+        Self { test }
+    }
+
+    fn reached(&self, tried: &str) -> ! {
+        let words = format!(
+            "Fail: the test {} tried to {tried} through the system. \
+             A test never starts a program, opens a file or an address, \
+             or opens a system dialog. Give the runtime a recorder \
+             (lane NW, crates/diroxide-app/tests/it/support.rs).",
+            self.test
+        );
+        if std::thread::current().name() == Some(self.test.as_str()) {
+            panic!("{words}");
+        }
+        eprintln!("{words}");
+        std::process::exit(101);
+    }
+}
+
+impl Opener for NoStart {
+    fn open(&self, path: &Path) -> Result<(), String> {
+        self.reached(&format!("open the file {}", path.display()))
+    }
+
+    fn open_address(&self, address: &str) -> Result<(), String> {
+        self.reached(&format!("open the address {address}"))
+    }
+}
+
+impl Launcher for NoStart {
+    fn run(&self, program: &Program) -> Result<Option<i32>, String> {
+        self.reached(&format!(
+            "start the program {}",
+            program.program.to_string_lossy()
+        ))
+    }
+
+    fn shell(&self) -> (OsString, Vec<OsString>) {
+        (OsString::from("testshell"), vec![OsString::from("-c")])
+    }
+
+    fn editor(&self) -> OsString {
+        OsString::from("testeditor")
+    }
+}
+
+impl diroxide_app::OpenWithPrograms for NoStart {
+    fn list(&self, _file: &Path, _mime: Option<&str>) -> diroxide_app::typing::OpenWithRows {
+        diroxide_app::typing::OpenWithRows::default()
+    }
+
+    fn start(&self, id: &str, file: &Path, _mime: Option<&str>) -> Result<(), String> {
+        self.reached(&format!("start the program {id} on {}", file.display()))
+    }
+
+    fn choose_another(&self, file: &Path) -> Result<(), String> {
+        self.reached(&format!("open the Open with dialog for {}", file.display()))
+    }
+}
+
+impl diroxide_app::runtime::SecurityDialog for NoStart {
+    fn open(&self, file: &Path) -> Result<(), String> {
+        self.reached(&format!("open the Security dialog for {}", file.display()))
+    }
+}
+
 /// How a session is set up beyond its places and registry.
 pub struct Setup {
     /// The settings.
@@ -522,7 +628,7 @@ impl Session {
         let mut app = App::new(options);
         app.set_tool_runner(setup.tools.clone());
         let tools = setup.tools.clone();
-        let mut runtime = diroxide_app::test_doors::runtime(Arc::new(registry))
+        let mut runtime = quiet_runtime(Arc::new(registry))
             .with_launcher(setup.recorder.clone())
             .with_opener(setup.recorder.clone())
             .with_open_with(setup.recorder.clone())

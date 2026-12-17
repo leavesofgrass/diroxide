@@ -23,6 +23,9 @@
 //!
 //! Built for this crate's own tests, and for other crates' tests through
 //! the `test-doors` feature, which only their dev-dependencies turn on.
+//! The app's own integration tests cannot turn it on (the app may not
+//! depend on itself), so `tests/it/support.rs` keeps the same set-up as
+//! `quiet_runtime` and `quiet_local`.
 
 use std::ffi::OsString;
 use std::path::Path;

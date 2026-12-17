@@ -48,7 +48,14 @@ mod tests {
     /// root, with forward slashes) and the needle, with the reason. An
     /// entry that no longer matches anything fails the check too, so the
     /// list never keeps a stale exception.
-    const ALLOWED: [(&str, &str, &str); 3] = [
+    const ALLOWED: [(&str, &str, &str); 4] = [
+        (
+            "crates/diroxide-app/tests/it/support.rs",
+            concat!("Runtime", "::new("),
+            "the app's integration tests' own quiet set-up, quiet_runtime: \
+             they cannot reach diroxide_app::test_doors, whose feature would \
+             need the app to depend on itself, which cargo xtask deps refuses",
+        ),
         (
             "xtask/src/bench.rs",
             concat!("Runtime", "::with_local("),

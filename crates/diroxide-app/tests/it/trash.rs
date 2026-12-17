@@ -122,7 +122,7 @@ fn session(
         None,
         settings(),
     );
-    let runtime = std::mem::replace(&mut s.runtime, diroxide_app::test_doors::local());
+    let runtime = std::mem::replace(&mut s.runtime, crate::support::quiet_local());
     s.runtime = runtime.with_trash_bin(Arc::clone(&bin) as Arc<dyn TrashBin>);
     (dir, work, bin, s)
 }
