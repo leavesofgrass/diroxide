@@ -590,6 +590,11 @@ pub fn build_for(
     if let Some(paths) = paths {
         runtime = runtime.with_paths(paths.clone());
     }
+    // This crate's own unit tests only, compiled out of the program and
+    // the integration tests: the doors to the system closed, after every
+    // `with_` above, so none reopens one (lane NW2).
+    #[cfg(test)]
+    let runtime = diroxide_app::test_doors::quiet(runtime);
     Ok((app, runtime))
 }
 
@@ -678,6 +683,48 @@ mod tests {
             !text.contains("Unknown theme"),
             "a theme file is known: {text:?}"
         );
+    }
+
+    /// A runtime from `build` in this crate's unit tests has its doors to
+    /// the system closed (lane NW2): asked to start a program that does
+    /// not exist, it fails the test in words. The launcher is the door
+    /// reached on the test's own thread; even an open one would start
+    /// nothing, since the program is not there.
+    #[test]
+    fn a_runtime_from_build_in_a_unit_test_refuses_a_door_in_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = folders(&dir);
+        let here = Place::parse(dir.path().to_str().unwrap()).unwrap();
+        let (_app, mut runtime) = build(&OpenOptions::default(), Some(&paths), &here).unwrap();
+        let missing = dir.path().join("no-such-program-nw2");
+        let spawn = diroxide_app::Spawn {
+            kind: diroxide_app::SpawnKind::Program {
+                name: "no such program".to_owned(),
+                program: missing.clone(),
+                args: Vec::new(),
+            },
+            folder: here.clone(),
+            other: here.clone(),
+            cursor: None,
+            selection: Vec::new(),
+        };
+        let reached = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            runtime.request(diroxide_app::Request::Spawn(Box::new(spawn)));
+        }));
+        let words = reached
+            .expect_err("a closed door must fail the test")
+            .downcast::<String>()
+            .expect("the failure is in words");
+        assert!(
+            words.starts_with("Fail: tried to start the program "),
+            "{words}"
+        );
+        assert!(words.contains(&missing.display().to_string()), "{words}");
+        assert!(
+            words.contains("a_runtime_from_build_in_a_unit_test_refuses_a_door_in_words"),
+            "{words}"
+        );
+        assert!(!missing.exists());
     }
 
     /// The inputs of a desktop start with nothing asked: Windows or macOS,

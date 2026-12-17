@@ -65,7 +65,7 @@ fn build(dir: &Path, paths: &Paths) -> (App, Runtime) {
         places: vec![dir.join("work").to_str().unwrap().to_owned()],
         ..OpenOptions::default()
     };
-    diroxide_cli::open::build_on(
+    crate::support::quiet_build(
         &options,
         Some(paths),
         &place(dir),

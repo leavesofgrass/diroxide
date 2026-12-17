@@ -326,7 +326,7 @@ fn a_scripted_session_moves_marks_copies_renames_trashes_undoes_and_comes_back()
     let run = Run::new();
     {
         let (mut app, mut runtime) =
-            diroxide_cli::open::build_on(&options, Some(&paths), &here, registry()).unwrap();
+            crate::support::quiet_build(&options, Some(&paths), &here, registry()).unwrap();
         let mut s = session(&mut app, &mut runtime);
         s.start(run.now());
         run.settle(&mut s);
@@ -439,7 +439,7 @@ fn a_scripted_session_moves_marks_copies_renames_trashes_undoes_and_comes_back()
     }
     // Relaunch with the same state folder: the cursor is restored.
     let (mut app, mut runtime) =
-        diroxide_cli::open::build_on(&OpenOptions::default(), Some(&paths), &here, registry())
+        crate::support::quiet_build(&OpenOptions::default(), Some(&paths), &here, registry())
             .unwrap();
     let mut s = session(&mut app, &mut runtime);
     s.start(run.now());
@@ -454,7 +454,7 @@ fn a_scripted_session_moves_marks_copies_renames_trashes_undoes_and_comes_back()
         &place(&backup)
     );
     let _ = screen;
-    let (mut app, mut runtime) = diroxide_cli::open::build_on(
+    let (mut app, mut runtime) = crate::support::quiet_build(
         &OpenOptions {
             places: vec![work.to_str().unwrap().to_owned()],
             ..OpenOptions::default()
@@ -546,7 +546,7 @@ fn the_lines_of_part_three_read_on_a_40_cell_display() {
         places: vec![work.to_str().unwrap().to_owned()],
         ..OpenOptions::default()
     };
-    let (mut app, mut runtime) = diroxide_cli::open::build_on(
+    let (mut app, mut runtime) = crate::support::quiet_build(
         &options,
         Some(&paths),
         &place(dir.path()),

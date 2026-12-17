@@ -462,7 +462,7 @@ impl NoStart {
 
     fn reached(&self, tried: &str) -> ! {
         let words = format!(
-            "Fail: the test {} tried to {tried} through the system. \
+            "Fail: tried to {tried} through the system, in the test {}. \
              A test never starts a program, opens a file or an address, \
              or opens a system dialog. Give the runtime a recorder \
              (lane NW, crates/diroxide-app/tests/it/support.rs).",
@@ -494,12 +494,27 @@ impl Launcher for NoStart {
         ))
     }
 
+    /// The shell a test sees, the same on every machine and the same as
+    /// `diroxide_app::test_doors` names; nothing is run.
     fn shell(&self) -> (OsString, Vec<OsString>) {
-        (OsString::from("testshell"), vec![OsString::from("-c")])
+        if cfg!(windows) {
+            (OsString::from("cmd.exe"), vec![OsString::from("/C")])
+        } else {
+            (OsString::from("/bin/sh"), vec![OsString::from("-c")])
+        }
     }
 
+    /// The platform's editor, as the system launcher names it when no
+    /// editor is chosen, the same as `diroxide_app::test_doors` names;
+    /// nothing is started.
     fn editor(&self) -> OsString {
-        OsString::from("testeditor")
+        if cfg!(windows) {
+            OsString::from("notepad.exe")
+        } else if cfg!(target_os = "macos") {
+            OsString::from("nano")
+        } else {
+            OsString::from("vi")
+        }
     }
 }
 

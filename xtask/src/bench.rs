@@ -1012,6 +1012,103 @@ fn convert_plan_scenario(setting: &Setting<'_>) -> Result<Outcome> {
     ))
 }
 
+/// The bench's own doors to the system, all closed (lane NW2): the
+/// opener, the launcher, Open with and the Security dialog. A scenario
+/// never opens a file, starts a program or opens a dialog; if one ever
+/// reached a door, the door says so in words, as an error, and starts
+/// nothing. xtask's own, so the app's `test-doors` feature stays out of
+/// xtask's dependencies.
+#[derive(Clone, Copy, Debug, Default)]
+struct ClosedDoors;
+
+impl ClosedDoors {
+    /// The words a reached door says: what was tried first.
+    fn refused(tried: &str) -> String {
+        format!(
+            "Fail: the bench tried to {tried} through the system. \
+             A bench scenario never starts a program, opens a file or an \
+             address, or opens a system dialog (lane NW2, xtask/src/bench.rs)."
+        )
+    }
+
+    /// The runtime with its four doors closed.
+    fn close(runtime: diroxide_app::Runtime) -> diroxide_app::Runtime {
+        let doors = Arc::new(ClosedDoors);
+        runtime
+            .with_opener(doors.clone())
+            .with_launcher(doors.clone())
+            .with_open_with(doors.clone())
+            .with_security_dialog(doors)
+    }
+}
+
+impl diroxide_app::Opener for ClosedDoors {
+    fn open(&self, path: &Path) -> Result<(), String> {
+        Err(Self::refused(&format!("open the file {}", path.display())))
+    }
+
+    fn open_address(&self, address: &str) -> Result<(), String> {
+        Err(Self::refused(&format!("open the address {address}")))
+    }
+}
+
+impl diroxide_app::Launcher for ClosedDoors {
+    fn run(&self, program: &diroxide_app::Program) -> Result<Option<i32>, String> {
+        Err(Self::refused(&format!(
+            "start the program {}",
+            program.program.to_string_lossy()
+        )))
+    }
+
+    /// A shell's name only; nothing is run.
+    fn shell(&self) -> (std::ffi::OsString, Vec<std::ffi::OsString>) {
+        if cfg!(windows) {
+            ("cmd.exe".into(), vec!["/C".into()])
+        } else {
+            ("/bin/sh".into(), vec!["-c".into()])
+        }
+    }
+
+    /// An editor's name only; nothing is started.
+    fn editor(&self) -> std::ffi::OsString {
+        if cfg!(windows) {
+            "notepad.exe".into()
+        } else {
+            "vi".into()
+        }
+    }
+}
+
+impl diroxide_app::OpenWithPrograms for ClosedDoors {
+    /// No programs: the system's lists are never read by the bench.
+    fn list(&self, _file: &Path, _mime: Option<&str>) -> diroxide_app::typing::OpenWithRows {
+        diroxide_app::typing::OpenWithRows::default()
+    }
+
+    fn start(&self, id: &str, file: &Path, _mime: Option<&str>) -> Result<(), String> {
+        Err(Self::refused(&format!(
+            "start the program {id} on {}",
+            file.display()
+        )))
+    }
+
+    fn choose_another(&self, file: &Path) -> Result<(), String> {
+        Err(Self::refused(&format!(
+            "open the Open with dialog for {}",
+            file.display()
+        )))
+    }
+}
+
+impl diroxide_app::runtime::SecurityDialog for ClosedDoors {
+    fn open(&self, file: &Path) -> Result<(), String> {
+        Err(Self::refused(&format!(
+            "open the Security dialog for {}",
+            file.display()
+        )))
+    }
+}
+
 /// A folder of many entries opened by the app with three content columns
 /// (text lines, the artist, a picture's size), from its start until it is
 /// idle: the listing, the rows with their "reading" cells, and the cells
@@ -1036,7 +1133,7 @@ fn columns_scenario(setting: &Setting<'_>) -> Result<Outcome> {
         options.settings.components_first_run_shown = true;
         let started = Instant::now();
         let mut app = App::new(options);
-        let mut runtime = Runtime::with_local().with_components_offline();
+        let mut runtime = ClosedDoors::close(Runtime::with_local().with_components_offline());
         let effects = app.start();
         runtime.run_until_idle(&mut app, effects);
         let elapsed = started.elapsed();
