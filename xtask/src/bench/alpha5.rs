@@ -323,7 +323,7 @@ fn started_app(left: &Path, right: &Path) -> Result<(diroxide_app::App, diroxide
     options.settings.components_first_run_shown = true;
     options.settings.dialog_settle_ms = 0;
     let mut app = App::new(options);
-    let mut runtime = Runtime::with_local().with_components_offline();
+    let mut runtime = super::ClosedDoors::close(Runtime::with_local().with_components_offline());
     let effects = app.start();
     runtime.run_until_idle(&mut app, effects);
     Ok((app, runtime))
