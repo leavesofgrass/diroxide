@@ -181,7 +181,7 @@ fn fixture_editing(
         edit: Box::new(edit),
         seen: Mutex::new(Vec::new()),
     });
-    let mut runtime = Runtime::with_local()
+    let mut runtime = crate::test_doors::local()
         .with_paths(Paths::new(config, state.clone()))
         .with_launcher(editor.clone());
     let start = app.start();

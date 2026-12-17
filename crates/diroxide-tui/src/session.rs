@@ -776,7 +776,7 @@ mod tests {
     fn a_text_for_the_clipboard_goes_to_the_sink() {
         let here = Place::parse(env!("CARGO_MANIFEST_DIR")).unwrap();
         let mut app = App::new(AppOptions::new(here.clone(), here));
-        let mut runtime = Runtime::with_local();
+        let mut runtime = diroxide_app::test_doors::local();
         let terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         let got = Arc::new(Mutex::new(Vec::new()));
         let sink_got = Arc::clone(&got);

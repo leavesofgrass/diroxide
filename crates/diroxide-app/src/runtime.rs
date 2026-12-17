@@ -3217,12 +3217,12 @@ mod tests {
     fn fake_runtime(fake: &FakeProvider) -> Runtime {
         let mut registry = Registry::new();
         registry.set_local(Arc::new(fake.clone()));
-        Runtime::new(Arc::new(registry))
+        crate::test_doors::runtime(Arc::new(registry))
     }
 
     #[test]
     fn a_listing_runs_on_a_worker_and_comes_back_with_its_request() {
-        let mut runtime = Runtime::with_local();
+        let mut runtime = crate::test_doors::local();
         let place = Place::parse(env!("CARGO_MANIFEST_DIR")).unwrap();
         assert!(runtime.execute(&Effect::List {
             request: RequestId::new(7),
@@ -3439,7 +3439,7 @@ mod tests {
     #[test]
     fn an_address_opens_only_when_it_is_a_web_or_mail_address() {
         let recorder = Arc::new(Recorder::default());
-        let mut runtime = Runtime::with_local().with_opener(recorder.clone());
+        let mut runtime = crate::test_doors::local().with_opener(recorder.clone());
         for address in ["https://example.org/docs", "mailto:someone@example.org"] {
             runtime.execute(&Effect::OpenAddress(address.to_owned()));
             assert!(runtime.settle().is_empty());
@@ -3470,7 +3470,7 @@ mod tests {
     #[test]
     fn a_program_gets_its_context_in_the_environment_never_in_the_line() {
         let recorder = Arc::new(Recorder::default());
-        let mut runtime = Runtime::with_local().with_launcher(recorder.clone());
+        let mut runtime = crate::test_doors::local().with_launcher(recorder.clone());
         let here = Place::parse(env!("CARGO_MANIFEST_DIR")).unwrap();
         let odd = here.join("name with spaces; and $HOME").unwrap();
         runtime.request(Request::Spawn(Box::new(Spawn {
@@ -3525,7 +3525,7 @@ mod tests {
     #[test]
     fn a_launcher_that_does_not_wait_says_started_and_hands_nothing_over() {
         let starter = Arc::new(Starter::default());
-        let mut runtime = Runtime::with_local().with_launcher(starter.clone());
+        let mut runtime = crate::test_doors::local().with_launcher(starter.clone());
         let handovers = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&handovers);
         runtime.set_terminal_hook(Box::new(move |_| {
@@ -3555,7 +3555,7 @@ mod tests {
         assert_eq!(lock(&starter.programs).len(), 1);
         // A launcher that waits hands the terminal over and back.
         let recorder = Arc::new(Recorder::default());
-        let mut runtime = Runtime::with_local().with_launcher(recorder);
+        let mut runtime = crate::test_doors::local().with_launcher(recorder);
         let counted = Arc::clone(&handovers);
         runtime.set_terminal_hook(Box::new(move |_| {
             counted.fetch_add(1, Ordering::SeqCst);
@@ -3578,7 +3578,7 @@ mod tests {
     #[test]
     fn the_editor_setting_comes_before_the_launchers_choice() {
         let recorder = Arc::new(Recorder::default());
-        let mut runtime = Runtime::with_local().with_launcher(recorder.clone());
+        let mut runtime = crate::test_doors::local().with_launcher(recorder.clone());
         let here = Place::parse(env!("CARGO_MANIFEST_DIR")).unwrap();
         let file = here.join("Cargo.toml").unwrap();
         let spawn = |runtime: &mut Runtime| {
@@ -3665,7 +3665,7 @@ mod tests {
         // wait): textweaver, with the file. The terminal's rule is in
         // `a_terminal_passes_over_textweaver_unless_it_is_chosen`.
         let window = Arc::new(Starter::default());
-        let mut runtime = Runtime::with_local()
+        let mut runtime = crate::test_doors::local()
             .with_launcher(window.clone())
             .with_editor_lookup(found());
         spawn(&mut runtime);
@@ -3681,7 +3681,7 @@ mod tests {
         assert_eq!(used, [tw.as_str(), "myeditor"]);
         // $VISUAL or $EDITOR comes before textweaver.
         let chosen = Arc::new(Chosen(Recorder::default()));
-        let mut runtime = Runtime::with_local()
+        let mut runtime = crate::test_doors::local()
             .with_launcher(chosen.clone())
             .with_editor_lookup(found());
         spawn(&mut runtime);
@@ -3704,7 +3704,7 @@ mod tests {
             found().with_overrides(off),
         ] {
             let recorder = Arc::new(Recorder::default());
-            let mut runtime = Runtime::with_local()
+            let mut runtime = crate::test_doors::local()
                 .with_launcher(recorder.clone())
                 .with_editor_lookup(tools);
             spawn(&mut runtime);
@@ -3751,7 +3751,7 @@ mod tests {
         // The terminal, textweaver found, nothing chosen.
         let terminal = Arc::new(Recorder::default());
         assert!(terminal.waits());
-        let mut runtime = Runtime::with_local()
+        let mut runtime = crate::test_doors::local()
             .with_launcher(terminal.clone())
             .with_editor_lookup(found());
         spawn(&mut runtime);
@@ -3768,7 +3768,7 @@ mod tests {
         // $VISUAL or $EDITOR in a terminal: the chosen one, everywhere.
         let chosen = Arc::new(Chosen(Recorder::default()));
         assert!(chosen.waits());
-        let mut runtime = Runtime::with_local()
+        let mut runtime = crate::test_doors::local()
             .with_launcher(chosen.clone())
             .with_editor_lookup(found());
         spawn(&mut runtime);
@@ -3776,7 +3776,7 @@ mod tests {
         // The window (the launcher does not wait): textweaver, everywhere.
         let window = Arc::new(Starter::default());
         assert!(!window.waits());
-        let mut runtime = Runtime::with_local()
+        let mut runtime = crate::test_doors::local()
             .with_launcher(window.clone())
             .with_editor_lookup(found());
         spawn(&mut runtime);
@@ -3786,7 +3786,7 @@ mod tests {
     #[test]
     fn open_externally_goes_to_the_opener_and_a_deep_path_is_refused() {
         let recorder = Arc::new(Recorder::default());
-        let mut runtime = Runtime::with_local().with_opener(recorder.clone());
+        let mut runtime = crate::test_doors::local().with_opener(recorder.clone());
         let file = Place::parse(env!("CARGO_MANIFEST_DIR"))
             .unwrap()
             .join("Cargo.toml")

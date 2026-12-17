@@ -8,7 +8,7 @@ use std::fs;
 use std::path::Path;
 
 use diroxide_app::config::{Layout, Paths};
-use diroxide_app::{App, AppOptions, Runtime};
+use diroxide_app::{App, AppOptions};
 use diroxide_theme::{ColorRole, ColorSupport, PanelRole, Registry, Theme};
 use diroxide_tui::{Session, Styles, TuiOptions};
 use ratatui::Terminal;
@@ -77,7 +77,7 @@ fn drawn(
     options.startup.user_themes = themes;
     options.startup.themes_dir = Some(themes_dir.clone());
     let mut app = App::new(options);
-    let mut runtime = Runtime::with_local();
+    let mut runtime = diroxide_app::test_doors::local();
     let terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     let options = TuiOptions {
         screen_reader: true,

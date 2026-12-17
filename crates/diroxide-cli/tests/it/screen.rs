@@ -490,7 +490,7 @@ fn the_drawn_jobs_line_changes_no_more_often_than_the_setting_says() {
     let mut options = AppOptions::new(here.clone(), here);
     options.clock = clock.clone();
     let mut app = App::new(options);
-    let mut runtime = Runtime::with_local();
+    let mut runtime = diroxide_app::test_doors::local();
     let mut s = session(&mut app, &mut runtime);
     let run = Run::new();
     s.start(run.now());

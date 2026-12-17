@@ -6,9 +6,9 @@
 use std::fs;
 use std::path::Path;
 
+use diroxide_app::AppEvent;
 use diroxide_app::commands::ids;
 use diroxide_app::config::Layout;
-use diroxide_app::{AppEvent, Runtime};
 use diroxide_core::Command;
 
 use crate::support::{
@@ -54,7 +54,7 @@ fn the_first_run_list_marks_with_space_and_asks_once_on_no() {
     let (mut a, _) = app(place(&work), place(&work), settings);
     let paths =
         diroxide_app::config::Paths::new(dir.path().join("config"), dir.path().join("state"));
-    let mut r = Runtime::with_local()
+    let mut r = diroxide_app::test_doors::local()
         .with_components_offline()
         .with_paths(paths);
     let mut s = session(&mut a, &mut r, 100, 30, true);

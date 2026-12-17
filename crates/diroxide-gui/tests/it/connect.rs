@@ -258,7 +258,7 @@ fn first_start(root: &Path, shown: bool) -> Rig {
         options.settings.components_first_run_shown = shown;
     });
     let paths = diroxide_app::config::Paths::new(root.join("config"), root.join("state"));
-    let runtime = diroxide_app::Runtime::with_local()
+    let runtime = diroxide_app::test_doors::local()
         .with_components_offline()
         .with_paths(paths);
     let mut rig = Rig::new(app, runtime);

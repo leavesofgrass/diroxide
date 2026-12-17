@@ -61,7 +61,8 @@ fn started_saying(
     options.settings.dialog_settle_ms = 0;
     change(&mut options);
     let mut app = App::new(options);
-    let mut runtime = Runtime::new(Arc::new(registry)).with_trash_bin(Arc::new(fake.trash_list()));
+    let mut runtime =
+        crate::test_doors::runtime(Arc::new(registry)).with_trash_bin(Arc::new(fake.trash_list()));
     let start = app.start();
     let lines = said(runtime.run_until_idle(&mut app, start));
     (app, runtime, lines)

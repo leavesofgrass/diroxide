@@ -32,7 +32,7 @@ fn app() -> (App, Runtime) {
         Timestamp::from_civil(2026, 10, 10, 15, 0, 0, UtcOffset::UTC).unwrap(),
         UtcOffset::UTC,
     ));
-    (App::new(options), Runtime::with_local())
+    (App::new(options), crate::test_doors::local())
 }
 
 #[test]

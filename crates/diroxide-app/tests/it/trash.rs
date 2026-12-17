@@ -11,8 +11,8 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use diroxide_app::Dialog;
 use diroxide_app::commands::ids;
-use diroxide_app::{Dialog, Runtime};
 use diroxide_core::{Timestamp, UtcOffset};
 use diroxide_vfs::{OpContext, PurgeCheck, TrashBin, TrashId, TrashedItem, VfsError};
 
@@ -122,7 +122,7 @@ fn session(
         None,
         settings(),
     );
-    let runtime = std::mem::replace(&mut s.runtime, Runtime::with_local());
+    let runtime = std::mem::replace(&mut s.runtime, crate::support::quiet_local());
     s.runtime = runtime.with_trash_bin(Arc::clone(&bin) as Arc<dyn TrashBin>);
     (dir, work, bin, s)
 }

@@ -720,7 +720,7 @@ mod tests {
         let mut options = crate::app::AppOptions::new(here.clone(), here);
         options.settings.dialog_settle_ms = 0;
         let mut app = App::new(options);
-        let mut runtime = crate::runtime::Runtime::with_local();
+        let mut runtime = crate::test_doors::local();
         let start = app.start();
         runtime.run_until_idle(&mut app, start);
         assert!(app.focus_name(Side::Left, "report.pdf"));

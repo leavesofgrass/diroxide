@@ -144,7 +144,6 @@ impl Runtime {
 /// private to the runtime; no program starts.
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::request::{Spawn, SpawnKind};
     use diroxide_core::Place;
 
@@ -156,7 +155,8 @@ mod tests {
         let work = folder.path().join("work");
         std::fs::create_dir_all(&work).unwrap();
         std::fs::write(work.join("a.txt"), b"a").unwrap();
-        let runtime = Runtime::with_local().with_paths(diroxide_config::Paths::new(config, state));
+        let runtime =
+            crate::test_doors::local().with_paths(diroxide_config::Paths::new(config, state));
         let here = Place::parse(&work.to_string_lossy()).unwrap();
         let file = here.join("a.txt").unwrap();
         for kind in [

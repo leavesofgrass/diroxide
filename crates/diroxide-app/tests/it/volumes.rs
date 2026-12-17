@@ -10,8 +10,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use diroxide_app::Dialog;
 use diroxide_app::commands::ids;
-use diroxide_app::{Dialog, Runtime};
 use diroxide_core::{Entry, Place, Side};
 use diroxide_plugins::testing::memfs::MemFs;
 use diroxide_plugins::testing::{FakeLauncher, Mode};
@@ -131,7 +131,7 @@ fn session() -> (crate::plugins::World, Session) {
             VolumeKind::Removable,
         )
     };
-    let runtime = std::mem::replace(&mut s.runtime, Runtime::with_local());
+    let runtime = std::mem::replace(&mut s.runtime, crate::support::quiet_local());
     s.runtime = runtime.with_local_volumes(vec![mount("stick"), mount("slow")]);
     (w, s)
 }
@@ -373,7 +373,7 @@ fn eject_runs_the_plugins_command_with_the_row_and_the_list_follows() {
         PlaceRole::Mount,
         VolumeKind::Removable,
     );
-    let runtime = std::mem::replace(&mut s.runtime, Runtime::with_local());
+    let runtime = std::mem::replace(&mut s.runtime, crate::support::quiet_local());
     s.runtime = runtime.with_local_volumes(vec![stick]);
     // List devices ran first, quietly: nothing of it is said.
     let said = s.command(ids::VOLUMES);

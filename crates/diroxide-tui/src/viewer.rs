@@ -414,7 +414,6 @@ mod tests {
     use std::collections::BTreeMap;
     use std::path::PathBuf;
 
-    use diroxide_app::Runtime;
     use diroxide_app::viewer::{ViewerOptions, highlight::Session};
     use diroxide_core::Place;
 
@@ -430,7 +429,7 @@ mod tests {
             .trim_start_matches(r"\\?\")
             .to_owned();
         let place = Place::parse(&text).unwrap();
-        let runtime = Runtime::with_local();
+        let runtime = diroxide_app::test_doors::local();
         let (mut viewer, _) =
             Viewer::open(runtime.registry(), &place, None, ViewerOptions::default()).unwrap();
         viewer.set_highlighter(Session::new());

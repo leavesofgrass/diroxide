@@ -66,7 +66,7 @@ pub fn app(left: Place, right: Place, settings: Settings) -> (App, Runtime) {
         Timestamp::from_civil(2026, 10, 16, 9, 0, 0, UtcOffset::UTC).unwrap(),
         UtcOffset::UTC,
     ));
-    (App::new(options), Runtime::with_local())
+    (App::new(options), diroxide_app::test_doors::local())
 }
 
 /// A session on a test backend of a size.

@@ -10,8 +10,8 @@ use std::io::Read;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use diroxide_app::Dialog;
 use diroxide_app::commands::ids;
-use diroxide_app::{Dialog, Runtime};
 use diroxide_core::{Entry, Place, Side};
 use diroxide_plugins::testing::memfs::MemFs;
 use diroxide_plugins::testing::{FakeLauncher, Mode};
@@ -198,7 +198,7 @@ fn a_slow_place_never_holds_up_say_status() {
     let mut registry = Registry::with_local();
     registry.register("slow", Arc::new(Slow));
     let mut s = Session::start(here.clone(), here, registry, None, settings());
-    let runtime = std::mem::replace(&mut s.runtime, Runtime::with_local());
+    let runtime = std::mem::replace(&mut s.runtime, crate::support::quiet_local());
     s.runtime = runtime.with_space_limit(Duration::from_millis(100));
     let started = Instant::now();
     let effects = s

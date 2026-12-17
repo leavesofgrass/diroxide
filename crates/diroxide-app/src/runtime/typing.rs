@@ -186,7 +186,6 @@ mod tests {
 
     use super::*;
     use crate::request::{Request, SharedClock};
-    use crate::runtime::Runtime;
 
     fn p(text: &str) -> Place {
         if cfg!(windows) {
@@ -221,7 +220,7 @@ mod tests {
         registry.set_local(Arc::new(fake.clone()));
         let registry = Arc::new(registry);
         assert_eq!(readers_for(&registry, &folder), LOCAL_READERS);
-        let mut runtime = Runtime::new(Arc::clone(&registry));
+        let mut runtime = crate::test_doors::runtime(Arc::clone(&registry));
         let types = Arc::new(TypeRegistry::builtin());
         let clock = SharedClock(Arc::new(SystemClock::utc()));
         let ask = |listing: u64, items: Vec<TypeItem>| Request::CheckTypes {

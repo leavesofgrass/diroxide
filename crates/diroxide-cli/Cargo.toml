@@ -45,6 +45,9 @@ thiserror.workspace = true
 ctrlc.workspace = true
 
 [dev-dependencies]
+# The quiet set-up: every test runtime with its doors to the system
+# closed (lane NW).
+diroxide-app = { workspace = true, features = ["test-doors"] }
 diroxide-theme.workspace = true
 ratatui.workspace = true
 tempfile.workspace = true
