@@ -1037,6 +1037,14 @@ impl Runtime {
         self
     }
 
+    /// The opener, for this crate's own tests only, compiled out of the
+    /// program: the quiet set-up's test proves the opener is its closed
+    /// door before it asks for anything to be opened (lane NW2).
+    #[cfg(test)]
+    pub(crate) fn opener(&self) -> &Arc<dyn Opener> {
+        &self.opener
+    }
+
     /// The same runtime with other Open with lists and starts (a recorder
     /// in tests, which never starts a program).
     pub fn with_open_with(mut self, programs: Arc<dyn OpenWithPrograms>) -> Self {

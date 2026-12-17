@@ -14,9 +14,10 @@
 //! was tried first and then name the test, and starts nothing: on the
 //! test's own thread it panics; on a worker (the runtime opens files on
 //! one) it writes the words to the error stream and ends the test's
-//! process with code 101, so the test fails there too. A test that means to see a start gives the runtime a
-//! recorder after the quiet set-up (`with_opener`, `with_launcher`,
-//! `with_open_with`, `with_security_dialog`).
+//! process with code 101, so the test fails there too. A test that
+//! means to see a start gives the runtime a recorder after the quiet
+//! set-up (`with_opener`, `with_launcher`, `with_open_with`,
+//! `with_security_dialog`).
 //!
 //! The source check in `xtask` (`quiet_tests.rs`) fails when a test builds
 //! a runtime or names a system door any other way.
@@ -52,7 +53,12 @@ pub fn local() -> Runtime {
 /// this thread, components fetched from no public address, and helper
 /// programs run through a runner that finds none.
 pub fn quiet(runtime: Runtime) -> Runtime {
-    let doors = Arc::new(NoStart::for_this_test());
+    close(runtime, Arc::new(NoStart::for_this_test()))
+}
+
+/// The quiet set-up with these doors: [`quiet`]'s one body, which this
+/// module's own test checks door by door without reaching one.
+fn close(runtime: Runtime, doors: Arc<NoStart>) -> Runtime {
     runtime
         .with_opener(doors.clone())
         .with_launcher(doors.clone())
@@ -245,20 +251,34 @@ mod tests {
     /// The variable that lets the child below run.
     const CHILD: &str = "DIRO_NW_CHILD";
 
+    /// The file the child asks to open: in a folder that does not exist,
+    /// with an extension no program claims.
+    const MISSING: &str = "no-such-file.nw2-none";
+
     /// The child of the next test, alone: a quiet runtime asked to open
     /// a file. Ignored in every run but that one, where the closed door
     /// ends the child's process in words.
+    ///
+    /// It starts nothing even if the quiet set-up were broken (lane
+    /// NW2): before it asks, it proves the runtime's opener is the very
+    /// closed door the set-up was given, by its address, without calling
+    /// it, and stops in other words if not; and the file it asks for does
+    /// not exist, so even an open opener would have nothing to open.
     #[test]
     #[ignore = "run only as the child of a_quiet_runtime_asked_to_open_a_file_fails_in_words"]
     fn child_a_quiet_runtime_opens_a_file() {
         if std::env::var_os(CHILD).is_none() {
             return;
         }
-        let mut runtime = local();
-        let file = diroxide_core::Place::parse(env!("CARGO_MANIFEST_DIR"))
-            .unwrap()
-            .join("Cargo.toml")
-            .unwrap();
+        let doors = Arc::new(NoStart::for_this_test());
+        let mut runtime = close(local(), Arc::clone(&doors));
+        assert!(
+            std::ptr::addr_eq(Arc::as_ptr(runtime.opener()), Arc::as_ptr(&doors)),
+            "Stopped: the quiet set-up left the opener open; nothing was asked."
+        );
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("no-such-folder-nw2");
+        assert!(!folder.exists(), "Stopped: {} exists.", folder.display());
+        let file = diroxide_core::Place::parse(folder.join(MISSING).to_str().unwrap()).unwrap();
         runtime.execute(&diroxide_core::Effect::OpenExternally(file));
         // The runtime opens on a worker; the closed door ends this
         // process there. Reaching the end of the wait is the failure.
@@ -268,12 +288,14 @@ mod tests {
 
     /// The guard bites through a whole runtime: built by the quiet
     /// set-up and asked to open a file, it ends its test (here a child
-    /// test binary, this same one, a console program with no window) with
-    /// code 101 and words that name the test, and nothing is opened.
+    /// test binary, this same one, a console program started with no
+    /// window on Windows) with code 101 and words that name the test, and
+    /// nothing is opened.
     #[test]
     fn a_quiet_runtime_asked_to_open_a_file_fails_in_words() {
         let name = "test_doors::tests::child_a_quiet_runtime_opens_a_file";
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
             .args([
                 "--exact",
                 name,
@@ -281,13 +303,19 @@ mod tests {
                 "--nocapture",
                 "--test-threads=1",
             ])
-            .env(CHILD, "1")
-            .output()
-            .unwrap();
+            .env(CHILD, "1");
+        // A console child of a parent with no console gets a window of
+        // its own on Windows: CREATE_NO_WINDOW keeps it out of sight.
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000);
+        }
+        let output = command.output().unwrap();
         let errors = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(101), "{errors}");
         assert!(errors.contains("Fail: tried to open the file "), "{errors}");
-        let tail = format!("Cargo.toml through the system, in the test {name}.");
+        let tail = format!("{MISSING} through the system, in the test {name}.");
         assert!(errors.contains(&tail), "{errors}");
     }
 }
