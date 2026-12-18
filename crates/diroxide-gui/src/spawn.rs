@@ -356,6 +356,9 @@ fn keep_open_on_windows(args: &mut Vec<OsString>) {
 /// Starts a planned program detached: no waiting, its handles not the
 /// window's, reaped on a thread of its own when it ends.
 pub fn start(planned: &Planned) -> Result<(), String> {
+    if let Some(words) = diroxide_core::no_start::refusal("starting a program") {
+        return Err(words);
+    }
     #[cfg(windows)]
     if planned.through_shell {
         // As File Explorer starts it: the shell hands the file to the

@@ -25,14 +25,14 @@
 //! container).
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::BTreeSet;
     use std::fs;
     use std::path::{Path, PathBuf};
 
     /// What a test may not write, each made with `concat!` so this file
     /// never names one itself.
-    const NEEDLES: [&str; 13] = [
+    const NEEDLES: [&str; 14] = [
         concat!("Runtime", "::new("),
         concat!("Runtime", "::with_local("),
         // The CLI's builders, whose runtime has every real door (lane
@@ -48,6 +48,9 @@ mod tests {
         concat!("open_security", "_dialog("),
         concat!("choose_another", "_program("),
         concat!("start_by", "_class("),
+        // The Security dialog's platform half, past its DIRO_NO_START
+        // guard (lane PG).
+        concat!("open_on_this", "_system("),
     ];
 
     /// The places allowed to name one, by the file (from the workspace's
@@ -86,19 +89,20 @@ mod tests {
         ),
         (
             "crates/diroxide-vfs/src/sys/security_dialog.rs",
-            concat!("open_security", "_dialog("),
-            "the file system crate's own test of the door, built only \
-             where the system has no Security dialog, so the call only \
-             says Unsupported",
+            concat!("open_on_this", "_system("),
+            "the file system crate's own test of the door's platform half, \
+             past the guard of lane PG, built only where the \
+             system has no Security dialog, so the call only says \
+             Unsupported",
         ),
     ];
 
-    fn root() -> PathBuf {
+    pub(crate) fn root() -> PathBuf {
         crate::bench::workspace_root().unwrap()
     }
 
     /// The Rust files below `folder`, in a steady order.
-    fn rust_files(folder: &Path, out: &mut Vec<PathBuf>) {
+    pub(crate) fn rust_files(folder: &Path, out: &mut Vec<PathBuf>) {
         let Ok(entries) = fs::read_dir(folder) else {
             return;
         };
@@ -117,7 +121,7 @@ mod tests {
     }
 
     /// The file's path from the workspace's root, with forward slashes.
-    fn relative(root: &Path, file: &Path) -> String {
+    pub(crate) fn relative(root: &Path, file: &Path) -> String {
         let rest = file.strip_prefix(root).unwrap_or(file);
         rest.components()
             .map(|c| c.as_os_str().to_string_lossy().into_owned())
@@ -159,7 +163,7 @@ mod tests {
     /// `#[cfg(test)] mod name;`, as the paths the compiler reads: beside
     /// a `lib.rs`, `main.rs` or `mod.rs`, else in the folder named for
     /// the file; `name.rs` or `name/mod.rs`, or the `#[path]` given.
-    fn declared_test_files(files: &[PathBuf]) -> BTreeSet<PathBuf> {
+    pub(crate) fn declared_test_files(files: &[PathBuf]) -> BTreeSet<PathBuf> {
         let mut found = BTreeSet::new();
         for file in files {
             let text = fs::read_to_string(file).unwrap();
@@ -202,7 +206,11 @@ mod tests {
     }
 
     /// Whether the whole file is test code (or xtask's, checked whole).
-    fn whole_file_is_checked(root: &Path, file: &Path, declared: &BTreeSet<PathBuf>) -> bool {
+    pub(crate) fn whole_file_is_checked(
+        root: &Path,
+        file: &Path,
+        declared: &BTreeSet<PathBuf>,
+    ) -> bool {
         let rel = relative(root, file);
         if rel.starts_with("xtask/") {
             return true;
@@ -217,7 +225,7 @@ mod tests {
 
     /// The line number (from 1) where the checked part of a file starts:
     /// its inline test module's attribute, or none.
-    fn inline_tests_start(text: &str) -> Option<usize> {
+    pub(crate) fn inline_tests_start(text: &str) -> Option<usize> {
         let lines: Vec<&str> = text.lines().collect();
         for (at, line) in lines.iter().enumerate() {
             if !test_attribute(line) {
@@ -238,7 +246,7 @@ mod tests {
 
     /// Whether `needle` is in `code` as a name of its own: the character
     /// before it, if any, is not part of a longer name.
-    fn names(code: &str, needle: &str) -> bool {
+    pub(crate) fn names(code: &str, needle: &str) -> bool {
         let mut from = 0;
         while let Some(at) = code[from..].find(needle) {
             let start = from + at;
@@ -252,7 +260,7 @@ mod tests {
     }
 
     /// A line's code, without a comment that fills the line.
-    fn code_of(line: &str) -> Option<&str> {
+    pub(crate) fn code_of(line: &str) -> Option<&str> {
         let trimmed = line.trim_start();
         if trimmed.starts_with("//") {
             None

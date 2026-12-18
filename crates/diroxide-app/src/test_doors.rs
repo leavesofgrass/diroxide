@@ -52,8 +52,22 @@ pub fn local() -> Runtime {
 /// The same runtime with its four doors closed for the test running on
 /// this thread, components fetched from no public address, and helper
 /// programs run through a runner that finds none.
+///
+/// It first checks the tripwire: it fails the test in words when
+/// `DIRO_NO_START` is not `1` in this process (lane PG), so a test run
+/// that goes round the repository's `.cargo/config.toml` stops before it
+/// reaches any door.
 pub fn quiet(runtime: Runtime) -> Runtime {
+    tripwire();
     close(runtime, Arc::new(NoStart::for_this_test()))
+}
+
+/// Fails the test in words unless `DIRO_NO_START` is `1` in this
+/// process: the second layer under the closed doors.
+fn tripwire() {
+    if let Err(words) = diroxide_core::no_start::test_run() {
+        panic!("{words}");
+    }
 }
 
 /// The quiet set-up with these doors: [`quiet`]'s one body, which this
@@ -246,6 +260,15 @@ mod tests {
         assert!(doors.list(Path::new("a.txt"), None).rows.is_empty());
         assert!(!doors.editor().is_empty());
         assert!(!doors.shell().0.is_empty());
+    }
+
+    /// The tripwire holds in this test run: cargo's settings set
+    /// DIRO_NO_START to 1 for the test runner (lane PG). Its words for a
+    /// run without it are tested in diroxide-core, from the value alone.
+    #[test]
+    fn the_tripwire_holds_in_this_test_run() {
+        tripwire();
+        assert!(diroxide_core::no_start::closed());
     }
 
     /// The variable that lets the child below run.

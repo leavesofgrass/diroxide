@@ -904,12 +904,16 @@ impl App {
             Ok(Some(code)) => Message::info(format!(
                 "Back in diroxide, {leaf}. {what} ended with code {code}."
             )),
-            Err(_) => Message::could_not(
-                "start",
-                what,
-                "the program was not found or could not run",
-                "Check the command, or the shell and editor settings",
-            ),
+            Err(cause) => match diroxide_core::no_start::said(&cause) {
+                // The doors are closed (DIRO_NO_START): said whole.
+                Some(refusal) => Message::error(refusal),
+                None => Message::could_not(
+                    "start",
+                    what,
+                    "the program was not found or could not run",
+                    "Check the command, or the shell and editor settings",
+                ),
+            },
         };
         let mut effects = vec![Effect::Redraw(Redraw::All), self.say(message)];
         for side in Side::BOTH {
@@ -949,6 +953,13 @@ impl App {
                     self.editor_started = None;
                 }
                 let cause = cause.trim();
+                if let Some(refusal) = diroxide_core::no_start::said(cause) {
+                    // The doors are closed (DIRO_NO_START): said whole.
+                    return vec![
+                        Effect::Redraw(Redraw::All),
+                        self.say(Message::error(refusal)),
+                    ];
+                }
                 let cause = if cause.is_empty() {
                     "the program was not found or could not run"
                 } else {

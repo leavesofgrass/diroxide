@@ -205,6 +205,12 @@ A few things about the window itself:
 - The colors are hard to read. Choose another theme in Settings, or start with `diro --theme NAME`. Each theme says whether it meets contrast in words, and the window draws a part in the text color where a theme's own color falls short. While Windows' High Contrast is on, the window draws only with the system's colors. [Themes and colors](themes.md) has the details.
 - After F3 the panels are gone. The viewer takes their place while it is open, and the panels are out of the accessibility tree meanwhile. Escape closes the viewer, and the panels come back with the focus on the file's row. [Known limits](known-limits.md#the-gui) lists what the window does not do yet.
 
+## "Nothing was started: ... is refused while DIRO_NO_START is 1"
+
+You hear this after Enter on a file, F4, Open with, Shell here, Run a command or the Security dialog, and nothing opens. The middle of the line says what was tried, such as "opening a file" or "starting a program". diroxide was started with the variable `DIRO_NO_START` set to `1`, which keeps it from starting anything during the project's own test runs. Every `cargo run` in diroxide's source folder sets it.
+
+To start programs again, start `diro` without the variable: run the built program itself, or set `DIRO_NO_START=0` first. [Building](dev/building.md#the-doors-in-test-runs) says more.
+
 ## A filter says "Filter problem"
 
 The line after "Filter problem:" says what is wrong, and a second line names the word and what to try: "Filter problem: size needs a number", then "Word 3. Try size over 10 MB." The second line is said once, after you stop typing.

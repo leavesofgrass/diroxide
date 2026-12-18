@@ -5,8 +5,10 @@
 //! the user asked for ([`Command`]), what a frontend must do about it
 //! ([`Effect`]), what is said ([`Message`]) and what time it is ([`Clock`]).
 //!
-//! This crate does no I/O. It is finished in Phase 0 and changes only through
-//! a contract change request (docs/adr/0002-the-core-model.md).
+//! This crate does no I/O; the one thing it reads from the process is
+//! the `DIRO_NO_START` switch ([`no_start`]). It is finished in Phase 0
+//! and changes only through a contract change request
+//! (docs/adr/0002-the-core-model.md).
 
 pub mod access;
 pub mod catalog;
@@ -24,6 +26,7 @@ pub mod keys;
 pub mod list;
 pub mod message;
 pub mod names;
+pub mod no_start;
 pub mod pattern;
 pub mod place;
 pub mod secret;

@@ -836,7 +836,11 @@ impl App {
                 .collect(),
             AccessNote::SecurityDialog { result, .. } => match result {
                 Ok(()) => Vec::new(),
-                Err(_) => vec![self.say(Message::error(SECURITY_DIALOG_FAILED))],
+                Err(cause) => match diroxide_core::no_start::said(&cause) {
+                    // The doors are closed (DIRO_NO_START): said whole.
+                    Some(refusal) => vec![self.say(Message::error(refusal))],
+                    None => vec![self.say(Message::error(SECURITY_DIALOG_FAILED))],
+                },
             },
         }
     }

@@ -478,6 +478,9 @@ pub(crate) fn open_with_list(file: &Path) -> OpenWithList {
 /// for. The path goes on the command line as it is, the one argument the
 /// dialog reads.
 pub(crate) fn choose_another_program(file: &Path) -> std::io::Result<()> {
+    if let Some(words) = diroxide_core::no_start::refusal("opening the Open with dialog") {
+        return Err(std::io::Error::other(words));
+    }
     let root = std::env::var_os("SystemRoot").unwrap_or_else(|| OsString::from(r"C:\Windows"));
     let rundll32 = Path::new(&root).join("System32").join("rundll32.exe");
     let mut line = OsString::from("shell32.dll,OpenAs_RunDLL ");
@@ -495,6 +498,9 @@ pub(crate) fn choose_another_program(file: &Path) -> std::io::Result<()> {
 /// Explorer does for a Store app: `ShellExecuteExW` with the class named,
 /// the open verb, and no message box of its own on failure.
 pub(crate) fn start_by_class(class: &str, file: &Path) -> std::io::Result<()> {
+    if let Some(words) = diroxide_core::no_start::refusal("starting a program from Open with") {
+        return Err(std::io::Error::other(words));
+    }
     let class = wide(class);
     let verb = wide("open");
     let file: Vec<u16> = file.as_os_str().encode_wide().chain([0]).collect();
