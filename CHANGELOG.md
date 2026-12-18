@@ -2,6 +2,17 @@
 
 Notable changes to diroxide, newest first. Agents write under a scratch heading with their id; the orchestrator regroups the entries by area before each alpha. Versions follow the alpha series in the plan; nothing is released until the owner says so.
 
+## Unreleased: alpha 7
+
+Alpha 7 follows alpha 6 and is in the making, on the branch `alpha7`. This section was opened on Friday, December 18, 2026 with the work merged since alpha 6's tag, and the lanes still to come add their entries. What else alpha 7 holds is not decided yet. Nothing is released until the owner says so.
+
+### Tests that start nothing, and a switch in the program
+
+- With `DIRO_NO_START` set to exactly `1`, diroxide opens no file and no address through the system, starts no program from its launcher, from Open with or from the window, and shows no Open with dialog, no Security dialog and no message box. Each try is refused in words, for example "Nothing was started: opening a file is refused while DIRO_NO_START is 1, as it is in test runs." Without the variable, nothing changes.
+- Every `cargo test`, `cargo nextest` and `cargo run` in the repository sets the switch, through the `[env]` table of `.cargo/config.toml`. Setting `DIRO_NO_START=0` beforehand opens the doors for one run. [Building](docs/dev/building.md) has the details, and [Troubleshooting](docs/troubleshooting.md) says what to do when the words appear.
+- No test starts a program or opens a window. Every runtime a test builds goes through one quiet set-up whose opener and launcher start nothing, and a test that reaches one of them fails in words that say what was tried. Before, a test that pressed Enter on a text file could open the system's editor on the desktop of the person running the tests.
+- Two source checks and a tripwire keep it so. One check fails when a test builds a runtime outside the quiet set-up. The other fails when a door to the system does not ask the switch first, or when new code starts a process or shows a system window without being listed. The tripwire fails a test run in which the switch is not set.
+
 ## 0.1.0-alpha.6
 
 Alpha 6 follows alpha 5 and was released on Wednesday, December 16, 2026: saved tasks, scripts saved from a plan, the folder tree, extended attributes, music tags, rename by a file's details, duplicates replaced by links or deleted for good, new disk images, GitHub commands in the git plugin, phones over USB, and the follow-ups to alpha 5. No real phone, no real GitHub account and no real scheduler took part in the checks.
