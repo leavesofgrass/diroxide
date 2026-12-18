@@ -14,7 +14,7 @@ name: GUI
 
 on:
   push:
-    branches: [main, "alpha3/**"]
+    branches: [main, alpha7, "alpha3/**"]
   pull_request:
   workflow_dispatch:
 
