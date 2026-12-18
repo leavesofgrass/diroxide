@@ -60,8 +60,13 @@ mod quiet_tests;
 mod regen;
 mod sample;
 mod settings_doc;
+// The program's doors' source check: every door asks DIRO_NO_START
+// first, and every start in program code is known (lane PG); xtask's
+// tests only.
 #[cfg(test)]
 mod slow;
+#[cfg(test)]
+mod start_doors;
 mod version;
 
 use std::path::{Path, PathBuf};
