@@ -119,7 +119,7 @@ Nothing was started: opening a file is refused while DIRO_NO_START is 1, as it i
 
 Only the part after "Nothing was started:" changes with what was tried. Where the window would show its start-error message box, the box's title and sentence go to the error stream instead. Any other value, empty or unset, leaves the doors open.
 
-The repository's `.cargo/config.toml` sets the variable in its `[env]` table, so every `cargo test`, `cargo nextest` and `cargo run` in the repository has it. That is a second layer under the quiet test set-up (`diroxide_app::test_doors`): even a test that missed the set-up cannot open a window. A release build, and a person's run of the built `diro`, do not have it and behave as before. `cargo xtask` runs through `cargo run`, so it has the variable too; none of its commands needs a door.
+The `[env]` table of the repository's `.cargo/config.toml` sets the variable, so every `cargo test`, `cargo nextest` and `cargo run` in the repository has it. That is a second layer under the quiet test set-up (`diroxide_app::test_doors`): the guard closes the doors named above, even for a test that missed the set-up. It does not cover script commands, the tools crate's console tools, the converter's children, or the program's own window. A release build, and a person's run of the built `diro`, do not have it and behave as before. `cargo xtask` runs through `cargo run`, so it has the variable too; none of its commands needs a door.
 
 So in a `cargo run` session, F4, Enter on a file, Open with, Shell here, Run a command and the Security dialog are refused. To open the doors for one run, set the variable to `0` beforehand; the table does not force its value:
 
