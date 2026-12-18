@@ -425,7 +425,13 @@ impl Opener for Recorder {
 /// cannot reach: its feature would need the app to depend on itself, which
 /// `cargo xtask deps` refuses. A test that means to see a start gives the
 /// runtime the [`Recorder`] after it, as [`Session::open`] does.
+///
+/// It first checks the tripwire (lane PG): the test fails in words when
+/// `DIRO_NO_START` is not `1` in this process, before any door is near.
 pub fn quiet_runtime(registry: Arc<Registry>) -> Runtime {
+    if let Err(words) = diroxide_core::no_start::test_run() {
+        panic!("{words}");
+    }
     let doors = Arc::new(NoStart::for_this_test());
     Runtime::new(registry)
         .with_opener(doors.clone())

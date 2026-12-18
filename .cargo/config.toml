@@ -1,2 +1,11 @@
 [alias]
 xtask = "run --package xtask --quiet --"
+
+# The program's doors to the system stay closed in every cargo test,
+# cargo nextest and cargo run in this repository (lane PG, the owner's
+# answer 180): with DIRO_NO_START at 1, diro opens no file or address
+# through the system, starts no program and shows no system dialog; each
+# try is refused in words. Not forced, so DIRO_NO_START=0 set beforehand
+# opens them for one run (docs/dev/building.md, "The doors in test runs").
+[env]
+DIRO_NO_START = "1"
