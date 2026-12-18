@@ -131,8 +131,15 @@ pub(crate) mod win {
     }
 
     /// A message box with an OK button and the error icon, owned by no
-    /// window, which waits for the person to close it.
+    /// window, which waits for the person to close it. With the doors
+    /// closed (`DIRO_NO_START` is 1) nothing is shown: the title and the
+    /// sentence go to the error stream, so the sentence is not lost.
     pub(crate) fn message_box(title: &str, text: &str) {
+        if let Some(words) = diroxide_core::no_start::refusal("showing a message box") {
+            eprintln!("{title}: {text}");
+            eprintln!("{words}");
+            return;
+        }
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW,
         };
@@ -205,6 +212,9 @@ pub(crate) mod win {
         folder: &std::path::Path,
         env: &[(String, std::ffi::OsString)],
     ) -> Result<(), String> {
+        if let Some(words) = diroxide_core::no_start::refusal("starting a program") {
+            return Err(words);
+        }
         use std::os::windows::ffi::OsStrExt;
         use windows_sys::Win32::Foundation::CloseHandle;
         use windows_sys::Win32::System::Threading::{
@@ -275,6 +285,9 @@ pub(crate) mod win {
         args: &[std::ffi::OsString],
         folder: &std::path::Path,
     ) -> Result<(), String> {
+        if let Some(words) = diroxide_core::no_start::refusal("starting a program") {
+            return Err(words);
+        }
         use std::os::windows::ffi::OsStrExt;
         use windows_sys::Win32::UI::Shell::{
             SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,

@@ -125,6 +125,9 @@ impl OpenWithApp {
     /// Starts it on one file, never waited for: its command with the file
     /// in its place, or the system's handler for its class.
     pub fn start(&self, file: &Path) -> std::io::Result<()> {
+        if let Some(words) = diroxide_core::no_start::refusal("starting a program from Open with") {
+            return Err(std::io::Error::other(words));
+        }
         match &self.launch {
             Launch::Command(command) => {
                 let (program, args) = command.for_file(file.as_os_str());
@@ -241,6 +244,9 @@ pub fn open_with_list(file: &Path, mime: Option<&str>) -> OpenWithList {
 /// program"), started and never waited for. Windows only; elsewhere it
 /// says the system has none.
 pub fn choose_another_program(file: &Path) -> std::io::Result<()> {
+    if let Some(words) = diroxide_core::no_start::refusal("opening the Open with dialog") {
+        return Err(std::io::Error::other(words));
+    }
     #[cfg(windows)]
     {
         super::windows_open_with::choose_another_program(file)
@@ -256,6 +262,9 @@ pub fn choose_another_program(file: &Path) -> std::io::Result<()> {
 }
 
 fn start_by_class(class: &str, file: &Path) -> std::io::Result<()> {
+    if let Some(words) = diroxide_core::no_start::refusal("starting a program by its class") {
+        return Err(std::io::Error::other(words));
+    }
     #[cfg(windows)]
     {
         super::windows_open_with::start_by_class(class, file)

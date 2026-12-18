@@ -30,7 +30,18 @@ pub struct SystemSecurityDialog;
 
 impl SecurityDialog for SystemSecurityDialog {
     fn open(&self, file: &Path) -> Result<(), String> {
-        diroxide_vfs::open_security_dialog(file).map_err(|e| e.to_string().to_lowercase())
+        if let Some(words) = diroxide_core::no_start::refusal("opening the Security dialog") {
+            return Err(words);
+        }
+        diroxide_vfs::open_security_dialog(file).map_err(|e| {
+            let cause = e.to_string();
+            // A refusal keeps its case, so the variable's name reads right.
+            if diroxide_core::no_start::is_refusal(&cause) {
+                cause
+            } else {
+                cause.to_lowercase()
+            }
+        })
     }
 }
 

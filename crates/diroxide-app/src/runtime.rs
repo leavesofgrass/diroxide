@@ -127,10 +127,16 @@ pub struct SystemOpener;
 
 impl Opener for SystemOpener {
     fn open(&self, path: &Path) -> Result<(), String> {
+        if let Some(words) = diroxide_core::no_start::refusal("opening a file") {
+            return Err(words);
+        }
         opener::open(path).map_err(|e| e.to_string())
     }
 
     fn open_address(&self, address: &str) -> Result<(), String> {
+        if let Some(words) = diroxide_core::no_start::refusal("opening an address") {
+            return Err(words);
+        }
         opener::open(address).map_err(|e| e.to_string())
     }
 }
@@ -165,6 +171,9 @@ impl OpenWithPrograms for SystemOpenWith {
     }
 
     fn start(&self, id: &str, file: &Path, mime: Option<&str>) -> Result<(), String> {
+        if let Some(words) = diroxide_core::no_start::refusal("starting a program from Open with") {
+            return Err(words);
+        }
         let list = diroxide_vfs::open_with_list(file, mime);
         let app = list
             .apps
@@ -175,6 +184,9 @@ impl OpenWithPrograms for SystemOpenWith {
     }
 
     fn choose_another(&self, file: &Path) -> Result<(), String> {
+        if let Some(words) = diroxide_core::no_start::refusal("opening the Open with dialog") {
+            return Err(words);
+        }
         diroxide_vfs::choose_another_program(file).map_err(|e| e.to_string())
     }
 }
@@ -247,6 +259,9 @@ fn on_path(name: &str) -> Option<PathBuf> {
 
 impl Launcher for SystemLauncher {
     fn run(&self, program: &Program) -> Result<Option<i32>, String> {
+        if let Some(words) = diroxide_core::no_start::refusal("starting a program") {
+            return Err(words);
+        }
         let mut command = std::process::Command::new(&program.program);
         command.args(&program.args).current_dir(&program.folder);
         for (name, value) in &program.env {
@@ -1244,7 +1259,12 @@ impl Runtime {
                 )));
                 return;
             };
-            if opener.open(Path::new(path)).is_err() {
+            if let Err(cause) = opener.open(Path::new(path)) {
+                if let Some(refusal) = diroxide_core::no_start::said(&cause) {
+                    // The doors are closed (DIRO_NO_START): said whole.
+                    shared.send(AppEvent::Problem(Message::error(refusal)));
+                    return;
+                }
                 shared.send(AppEvent::Problem(Message::could_not(
                     "open",
                     &name,
@@ -1275,7 +1295,12 @@ impl Runtime {
         };
         let opener = Arc::clone(&self.opener);
         self.worker(move |shared| {
-            if opener.open_address(&address).is_err() {
+            if let Err(cause) = opener.open_address(&address) {
+                if let Some(refusal) = diroxide_core::no_start::said(&cause) {
+                    // The doors are closed (DIRO_NO_START): said whole.
+                    shared.send(AppEvent::Problem(Message::error(refusal)));
+                    return;
+                }
                 shared.send(AppEvent::Problem(Message::could_not(
                     "open",
                     &shown,
@@ -2147,7 +2172,11 @@ impl Runtime {
                             .err(),
                     };
                     if let Some(cause) = cause {
-                        let line = Message::could_not("open", &object, &cause, "");
+                        let line = match diroxide_core::no_start::said(&cause) {
+                            // The doors are closed (DIRO_NO_START).
+                            Some(refusal) => Message::error(refusal),
+                            None => Message::could_not("open", &object, &cause, ""),
+                        };
                         shared.send(AppEvent::Problem(line));
                     }
                 });

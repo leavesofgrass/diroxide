@@ -51,8 +51,18 @@ impl SecurityCall {
 }
 
 /// Opens Windows' Security dialog for `file`, started and never waited
-/// for. Elsewhere it says the system has none.
+/// for. Elsewhere it says the system has none. With the doors closed
+/// (`DIRO_NO_START` is 1) it refuses in words on every system and opens
+/// nothing.
 pub fn open_security_dialog(file: &Path) -> std::io::Result<()> {
+    if let Some(words) = diroxide_core::no_start::refusal("opening the Security dialog") {
+        return Err(std::io::Error::other(words));
+    }
+    open_on_this_system(file)
+}
+
+/// The platform half of [`open_security_dialog`], after its guard.
+fn open_on_this_system(file: &Path) -> std::io::Result<()> {
     let call = SecurityCall::for_file(file);
     #[cfg(windows)]
     {
@@ -126,10 +136,14 @@ mod tests {
         assert!(call.item_list && call.no_message_box);
     }
 
+    /// The platform half alone, past the guard (which the test run's
+    /// DIRO_NO_START would answer first). Compiled only off Windows,
+    /// where that half has no dialog to open: it only says Unsupported,
+    /// so it cannot start anything.
     #[cfg(not(windows))]
     #[test]
     fn elsewhere_there_is_no_security_dialog() {
-        let error = open_security_dialog(Path::new("/tmp/x")).unwrap_err();
+        let error = open_on_this_system(Path::new("/tmp/x")).unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
         assert_eq!(error.to_string(), "this system has no Security dialog");
     }
