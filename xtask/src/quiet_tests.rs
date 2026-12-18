@@ -91,7 +91,7 @@ pub(crate) mod tests {
             "crates/diroxide-vfs/src/sys/security_dialog.rs",
             concat!("open_on_this", "_system("),
             "the file system crate's own test of the door's platform half, \
-             past the DIRO_NO_START guard (lane PG), built only where the \
+             past the guard of lane PG, built only where the \
              system has no Security dialog, so the call only says \
              Unsupported",
         ),

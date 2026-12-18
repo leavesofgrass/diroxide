@@ -1,26 +1,35 @@
 //! The program's doors' source check (lane PG, the owner's answer 180).
-//! With `DIRO_NO_START` at `1`, which `.cargo/config.toml` sets for every
-//! cargo run in the repository, every door to the system refuses in words
-//! and starts nothing. This check proves the doors ask first, from the
-//! source, without calling one: no test may be able to open a window if
-//! the guard were missing.
+//! With `DIRO_NO_START` at `1`, which the `[env]` table of
+//! `.cargo/config.toml` sets for every cargo run in the repository, every
+//! door to the system refuses in words and starts nothing. This check
+//! proves the doors ask first, from the source, without calling one: no
+//! test may be able to open a window if the guard were missing.
 //!
 //! Over program code (every file under `crates/*/src`, without its test
 //! modules, read as the quiet tests' check reads them, comments aside):
 //!
 //! - **The doors.** Each function in [`DOORS`] has the guard,
-//!   `diroxide_core::no_start::refusal`, as its first statement.
-//! - **Windowed starts.** A file that names a way to open a window
-//!   (`ShellExecuteExW`, `ShellExecuteW`, `CreateProcessW`,
-//!   `SHOpenWithDialog`, `MessageBoxW`, the `opener` crate) is a file of
-//!   the doors. Naming one in an import counts.
-//! - **Process starts.** A file that names the standard library's process
-//!   `Command` (by its path, or in an import) is a file of the doors or
+//!   `diroxide_core::no_start::refusal`, as its first statement, and
+//!   returns the refusal within the guard's block. A first statement that
+//!   begins with a block comment fails.
+//! - **Windowed starts.** A file that names a way to open a window (a name
+//!   that begins `ShellExecute`, `CreateProcess`, `MessageBox`, `WinExec`,
+//!   `DialogBox` or `SHOpenWithDialog`, or the `opener` crate) is a file
+//!   of the doors. Naming one in an import counts.
+//! - **Process starts.** A file that starts a process with the standard
+//!   library (its `Command` by the path, in an import group, through a
+//!   glob import or an alias of the module) is a file of the doors or
 //!   listed in [`NOT_DOORS`] with its reason.
+//! - **Counts in the door files.** Each door file's windowed names and
+//!   process starts are counted and pinned in [`DOOR_COUNTS`], so a new
+//!   unguarded start in a door file fails until it is behind a door.
+//! - **`ProcessSpec`.** A file that names the tools crate's process
+//!   starter is listed in [`SPEC_USERS`] with its reason.
 //!
-//! Over test code (as the quiet tests' check defines it): no test writes
-//! or removes `DIRO_NO_START`, or clears a child's environment, except
-//! the places in [`ENV_ALLOWED`], which starts empty.
+//! Over test code (as the quiet tests' check defines it): test code that
+//! names `DIRO_NO_START`, or the core's constant for it, at all is listed
+//! in [`ENV_ALLOWED`] with its reason; clearing a child's environment
+//! fails everywhere.
 //!
 //! A table entry that matches nothing fails too, so no list keeps a stale
 //! line. Every needle is made with `concat!`, so this file never names one
@@ -41,16 +50,23 @@ mod tests {
     /// The guard every door calls first.
     const GUARD: &str = concat!("no_start", "::refusal(");
 
-    /// The variable's name.
-    const VARIABLE: &str = concat!("DIRO_NO", "_START");
+    /// What the guard's block must do with the refusal: return it.
+    const RETURNS: [&str; 2] = [concat!("return", " Err("), concat!("return", ";")];
 
-    /// The ways to open a window or start a program through the system.
-    const WINDOWED: [&str; 6] = [
-        concat!("ShellExecute", "ExW"),
-        concat!("ShellExecute", "W"),
-        concat!("CreateProcess", "W"),
+    /// The variable's name, and the core's constant for it.
+    const VARIABLE: &str = concat!("DIRO_NO", "_START");
+    const VARIABLE_CONSTANT: &str = concat!("no_start", "::VARIABLE");
+
+    /// The ways to open a window or start a program through the system,
+    /// by the start of the name, so the ANSI, wide and extended variants
+    /// are all caught.
+    const WINDOWED: [&str; 7] = [
+        concat!("Shell", "Execute"),
+        concat!("Create", "Process"),
+        concat!("Message", "Box"),
+        concat!("Win", "Exec"),
+        concat!("Dialog", "Box"),
         concat!("SHOpenWith", "Dialog"),
-        concat!("MessageBox", "W"),
         concat!("opener", "::"),
     ];
 
@@ -60,14 +76,17 @@ mod tests {
     /// An import group from the standard library's process module.
     const PROCESS_GROUP: &str = concat!("process", "::{");
 
-    /// Writes to the environment, of this process or a child's.
-    const ENV_WRITERS: [&str; 5] = [
-        concat!("set", "_var("),
-        concat!("remove", "_var("),
-        concat!(".env", "("),
-        concat!(".env", "_remove("),
-        concat!(".envs", "("),
-    ];
+    /// The whole process module imported.
+    const PROCESS_GLOB: &str = concat!("process", "::*");
+
+    /// The process module under another name.
+    const PROCESS_ALIAS: &str = concat!("process", " as ");
+
+    /// A command made, whichever `Command` it is: counted in door files.
+    const COMMAND_NEW: &str = concat!("Command", "::new(");
+
+    /// The tools crate's process starter.
+    const PROCESS_SPEC: &str = concat!("Process", "Spec");
 
     /// Clears a child's whole environment, the variable with it.
     const ENV_CLEAR: &str = concat!("env", "_clear(");
@@ -178,6 +197,20 @@ mod tests {
         ),
     ];
 
+    /// Each door file's program code: how many windowed names and how
+    /// many process starts (the standard library's forms, and every
+    /// `Command::new`) it holds today. A new start in a door file changes
+    /// the count: put it behind a door of the table, then update it here.
+    const DOOR_COUNTS: [(&str, usize, usize); 7] = [
+        ("crates/diroxide-app/src/runtime.rs", 2, 2),
+        ("crates/diroxide-app/src/runtime/access.rs", 0, 0),
+        ("crates/diroxide-vfs/src/sys/open_with.rs", 0, 2),
+        ("crates/diroxide-vfs/src/sys/windows_open_with.rs", 2, 2),
+        ("crates/diroxide-vfs/src/sys/security_dialog.rs", 2, 0),
+        ("crates/diroxide-gui/src/spawn.rs", 0, 2),
+        ("crates/diroxide-gui/src/platform.rs", 6, 0),
+    ];
+
     /// Program files that start a process and are not doors, each with
     /// its reason. Their children are console tools with no window of
     /// their own, plugins, or helpers; none opens a file or a dialog
@@ -214,9 +247,71 @@ mod tests {
         ),
     ];
 
-    /// Test code allowed to write, remove or clear `DIRO_NO_START`, by the
-    /// file and the reason. Empty: no kept test needs it.
-    const ENV_ALLOWED: [(&str, &str); 0] = [];
+    /// Program files that name the tools crate's process starter, each
+    /// with its reason. None is a door: their children are plugins,
+    /// script commands and console tools.
+    const SPEC_USERS: [(&str, &str); 12] = [
+        (
+            "crates/diroxide-tools/src/process.rs",
+            "the starter itself: its spec, its tie and its flags",
+        ),
+        (
+            "crates/diroxide-tools/src/lib.rs",
+            "re-exports the starter, and starts a found tool to read its \
+             version, output read",
+        ),
+        (
+            "crates/diroxide-tools/src/run.rs",
+            "runs a console tool to its end, output read, under a limit",
+        ),
+        (
+            "crates/diroxide-tools/src/runner.rs",
+            "the tool runner: a registered console tool by its found path",
+        ),
+        (
+            "crates/diroxide-tools/src/version.rs",
+            "starts a console tool with its version flag, output read",
+        ),
+        (
+            "crates/diroxide-plugins/src/host.rs",
+            "starts a plugin's program, which speaks the protocol on its \
+             standard streams",
+        ),
+        (
+            "crates/diroxide-plugins/src/transport.rs",
+            "the plugin child's transport: its spec, its streams and its tie",
+        ),
+        (
+            "crates/diroxide-plugins/src/tools.rs",
+            "the plugin crate's console tools, output read",
+        ),
+        (
+            "crates/diroxide-plugins/src/script/context.rs",
+            "a script command's child: piped, detached in launch mode, or \
+             given the terminal in terminal mode (lane PG's report)",
+        ),
+        (
+            "crates/diroxide-plugins/src/script/interpreter.rs",
+            "finds a script's interpreter by asking it for its version",
+        ),
+        (
+            "crates/diroxide-plugins/src/script/recipes.rs",
+            "a script recipe's child, output read",
+        ),
+        (
+            "crates/diroxide-plugins/src/script/runner.rs",
+            "runs a script command's spec made in context.rs",
+        ),
+    ];
+
+    /// Test code allowed to name `DIRO_NO_START` or the core's constant
+    /// for it, by the file and the reason.
+    const ENV_ALLOWED: [(&str, &str); 1] = [(
+        "crates/diroxide-core/src/no_start.rs",
+        "the switch's own unit tests: they check the refusal's and the \
+         tripwire's words, which name the variable, from values passed in, \
+         and never change the environment",
+    )];
 
     /// One file's code, split in two: the program's lines and the test
     /// lines, each with its number from 1, comments left out.
@@ -256,6 +351,32 @@ mod tests {
             let parts: Vec<&str> = self.rel.split('/').collect();
             parts.len() > 3 && parts[0] == "crates" && parts[2] == "src"
         }
+
+        /// The program code as one text.
+        fn program_text(&self) -> String {
+            let lines: Vec<&str> = self.program.iter().map(|(_, c)| c.as_str()).collect();
+            lines.join("\n")
+        }
+    }
+
+    /// The tables the check reads: the real ones, or a planted test's.
+    struct Tables<'a> {
+        doors: &'a [Door],
+        counts: &'a [(&'a str, usize, usize)],
+        not_doors: &'a [(&'a str, &'a str)],
+        spec_users: &'a [(&'a str, &'a str)],
+        env_allowed: &'a [(&'a str, &'a str)],
+    }
+
+    /// The real tables.
+    fn real() -> Tables<'static> {
+        Tables {
+            doors: &DOORS,
+            counts: &DOOR_COUNTS,
+            not_doors: &NOT_DOORS,
+            spec_users: &SPEC_USERS,
+            env_allowed: &ENV_ALLOWED,
+        }
     }
 
     /// Every Rust file of the workspace's crates, xtask and plugins.
@@ -289,34 +410,70 @@ mod tests {
             .is_some_and(|c| c.is_alphanumeric() || c == '_')
     }
 
-    /// Whether this code starts a process with the standard library: its
-    /// `Command` by the path, or imported in a group.
-    fn starts_process(code: &str) -> bool {
-        let mut from = 0;
-        while let Some(at) = code[from..].find(PROCESS_COMMAND) {
-            let start = from + at;
-            if ends_a_name(code, start, PROCESS_COMMAND) {
-                return true;
-            }
-            from = start + PROCESS_COMMAND.len();
-        }
-        let mut from = 0;
-        while let Some(at) = code[from..].find(PROCESS_GROUP) {
-            let start = from + at + PROCESS_GROUP.len();
-            let group = code[start..].split('}').next().unwrap_or("");
-            if group
-                .split(|c: char| c == ',' || c.is_whitespace())
-                .any(|name| name == "Command")
-            {
-                return true;
-            }
-            from = start;
-        }
-        false
+    /// Whether `needle` is at `at` in `code` as the start of a name: the
+    /// character before it is not part of a longer name.
+    fn starts_a_name(code: &str, at: usize) -> bool {
+        !code[..at]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_')
     }
 
-    /// Why a door does not ask first, or `None` when it does: the
-    /// function after `anchor`, its body's first code line.
+    /// How many times `needle` begins a name in `code`.
+    fn count_names(code: &str, needle: &str) -> usize {
+        code.match_indices(needle)
+            .filter(|(at, _)| starts_a_name(code, *at))
+            .count()
+    }
+
+    /// How many times this code starts a process with the standard
+    /// library: its `Command` by the path, imported in a group, the
+    /// module imported whole or under another name.
+    fn process_forms(code: &str) -> usize {
+        let by_path = code
+            .match_indices(PROCESS_COMMAND)
+            .filter(|(at, _)| ends_a_name(code, *at, PROCESS_COMMAND))
+            .count();
+        let in_group = code
+            .match_indices(PROCESS_GROUP)
+            .filter(|(at, _)| {
+                let group = code[at + PROCESS_GROUP.len()..]
+                    .split('}')
+                    .next()
+                    .unwrap_or("");
+                group
+                    .split(|c: char| c == ',' || c.is_whitespace())
+                    .any(|name| name == "Command")
+            })
+            .count();
+        by_path
+            + in_group
+            + code.matches(PROCESS_GLOB).count()
+            + code.matches(PROCESS_ALIAS).count()
+    }
+
+    /// Whether this code starts a process with the standard library.
+    fn starts_process(code: &str) -> bool {
+        process_forms(code) > 0
+    }
+
+    /// How many windowed names a file's program code holds.
+    fn windowed_count(code: &str) -> usize {
+        WINDOWED
+            .iter()
+            .map(|needle| count_names(code, needle))
+            .sum()
+    }
+
+    /// How many process starts a door file's program code holds: the
+    /// standard library's forms and every `Command::new`.
+    fn start_count(code: &str) -> usize {
+        process_forms(code) + count_names(code, COMMAND_NEW)
+    }
+
+    /// Why a door does not ask first and return the refusal, or `None`
+    /// when it does: the function after `anchor`, its body's first code
+    /// line, and the three after it.
     fn door_fault(source: &Source, anchor: &str, function: &str) -> Option<String> {
         let rel = &source.rel;
         let lines = &source.program;
@@ -355,42 +512,52 @@ mod tests {
                 lines[start].0
             ));
         };
-        let first = lines[open + 1..]
+        let body: Vec<&(usize, String)> = lines[open + 1..]
             .iter()
-            .find(|(_, code)| !code.trim().is_empty());
-        match first {
-            Some((_, code)) if code.contains(GUARD) => None,
-            Some((number, _)) => Some(format!(
-                "Fail: {rel}:{number}: the door {function} does not ask \
-                 {VARIABLE} first. Its first statement must be the guard: \
-                 if let Some(words) = diroxide_core::no_start::refusal(\"what \
-                 was tried\") {{ return Err(...) }} (lane PG)."
-            )),
-            None => Some(format!(
+            .filter(|(_, code)| !code.trim().is_empty())
+            .take(4)
+            .collect();
+        let Some((number, first)) = body.first().map(|(n, c)| (*n, c.as_str())) else {
+            return Some(format!(
                 "Fail: {rel}:{}: the door {function} has no statement.",
                 lines[open].0
-            )),
+            ));
+        };
+        let must = "Its first statement must be the guard, returning its \
+                    words: if let Some(words) = \
+                    diroxide_core::no_start::refusal(\"what was tried\") \
+                    { return Err(...) } (lane PG).";
+        if first.trim_start().starts_with("/*") {
+            return Some(format!(
+                "Fail: {rel}:{number}: the door {function} begins with a block \
+                 comment. {must}"
+            ));
         }
-    }
-
-    /// Whether a test line writes, removes or clears the variable.
-    fn writes_the_variable(code: &str) -> bool {
-        code.contains(ENV_CLEAR)
-            || (code.contains(VARIABLE) && ENV_WRITERS.iter().any(|w| code.contains(w)))
+        if !first.contains(GUARD) {
+            return Some(format!(
+                "Fail: {rel}:{number}: the door {function} does not ask \
+                 {VARIABLE} first. {must}"
+            ));
+        }
+        let returns = body
+            .iter()
+            .any(|(_, code)| RETURNS.iter().any(|r| code.contains(r)));
+        if !returns {
+            return Some(format!(
+                "Fail: {rel}:{number}: the door {function} asks {VARIABLE} \
+                 but does not return the refusal. {must}"
+            ));
+        }
+        None
     }
 
     /// Every failure of the check over these sources and these tables.
-    fn check(
-        sources: &[Source],
-        doors: &[Door],
-        not_doors: &[(&str, &str)],
-        env_allowed: &[(&str, &str)],
-    ) -> Vec<String> {
+    fn check(sources: &[Source], tables: &Tables<'_>) -> Vec<String> {
         let mut fails = Vec::new();
-        let is_door_file = |rel: &str| doors.iter().any(|(file, ..)| *file == rel);
+        let is_door_file = |rel: &str| tables.doors.iter().any(|(file, ..)| *file == rel);
         let find = |rel: &str| sources.iter().find(|s| s.rel == rel);
 
-        for (file, anchor, function, _) in doors {
+        for (file, anchor, function, _) in tables.doors {
             match find(file) {
                 Some(source) => fails.extend(door_fault(source, anchor, function)),
                 None => fails.push(format!(
@@ -400,11 +567,41 @@ mod tests {
             }
         }
 
+        for (file, ..) in tables.doors {
+            if !tables.counts.iter().any(|(counted, ..)| counted == file) {
+                fails.push(format!(
+                    "Fail: the door file {file} has no counts in DOOR_COUNTS \
+                     in xtask/src/start_doors.rs."
+                ));
+            }
+        }
+        for (file, windowed, starts) in tables.counts {
+            let Some(source) = find(file).filter(|_| is_door_file(file)) else {
+                fails.push(format!(
+                    "Fail: the counted file {file} is not a door file now; \
+                     remove it from DOOR_COUNTS in xtask/src/start_doors.rs."
+                ));
+                continue;
+            };
+            let code = source.program_text();
+            let (now_windowed, now_starts) = (windowed_count(&code), start_count(&code));
+            if now_windowed != *windowed || now_starts != *starts {
+                fails.push(format!(
+                    "Fail: {file}: the door file's starts changed: windowed \
+                     names {windowed} before, {now_windowed} now; process \
+                     starts {starts} before, {now_starts} now. Put a new start \
+                     behind a door of the table, then update DOOR_COUNTS in \
+                     xtask/src/start_doors.rs (lane PG)."
+                ));
+            }
+        }
+
         let mut started = Vec::new();
+        let mut spec_named = Vec::new();
         for source in sources.iter().filter(|s| s.in_program_folder()) {
             for (number, code) in &source.program {
                 for needle in WINDOWED {
-                    if names(code, needle) && !is_door_file(&source.rel) {
+                    if count_names(code, needle) > 0 && !is_door_file(&source.rel) {
                         fails.push(format!(
                             "Fail: {}:{number}: program code names {needle}, a \
                              way to open a window, outside the doors. Make it a \
@@ -415,10 +612,10 @@ mod tests {
                     }
                 }
             }
-            let program: Vec<&str> = source.program.iter().map(|(_, c)| c.as_str()).collect();
-            if starts_process(&program.join("\n")) {
+            let code = source.program_text();
+            if starts_process(&code) {
                 started.push(source.rel.clone());
-                let listed = not_doors.iter().any(|(file, _)| *file == source.rel);
+                let listed = tables.not_doors.iter().any(|(file, _)| *file == source.rel);
                 if !is_door_file(&source.rel) && !listed {
                     fails.push(format!(
                         "Fail: {}: program code starts a process and is neither \
@@ -429,8 +626,24 @@ mod tests {
                     ));
                 }
             }
+            if names(&code, PROCESS_SPEC) {
+                spec_named.push(source.rel.clone());
+                if !tables
+                    .spec_users
+                    .iter()
+                    .any(|(file, _)| *file == source.rel)
+                {
+                    fails.push(format!(
+                        "Fail: {}: program code names {PROCESS_SPEC} and is not \
+                         listed. List it with its reason in SPEC_USERS in \
+                         xtask/src/start_doors.rs, after reading what it \
+                         starts (lane PG).",
+                        source.rel
+                    ));
+                }
+            }
         }
-        for (file, reason) in not_doors {
+        for (file, reason) in tables.not_doors {
             if !started.iter().any(|rel| rel == file) {
                 fails.push(format!(
                     "Fail: the listed start {file} starts no process now; \
@@ -439,27 +652,52 @@ mod tests {
                 ));
             }
         }
+        for (file, reason) in tables.spec_users {
+            if !spec_named.iter().any(|rel| rel == file) {
+                fails.push(format!(
+                    "Fail: the listed file {file} names no {PROCESS_SPEC} now; \
+                     remove it from SPEC_USERS in xtask/src/start_doors.rs \
+                     (it said: {reason})."
+                ));
+            }
+        }
 
-        let mut writers = Vec::new();
+        let mut naming = Vec::new();
         for source in sources {
             for (number, code) in &source.tests {
-                if writes_the_variable(code) {
-                    writers.push(source.rel.clone());
-                    if !env_allowed.iter().any(|(file, _)| *file == source.rel) {
+                if code.contains(ENV_CLEAR) {
+                    fails.push(format!(
+                        "Fail: {}:{number}: a test clears a child's environment, \
+                         {VARIABLE} with it, which keeps every door closed in a \
+                         test run (lane PG).",
+                        source.rel
+                    ));
+                }
+                if code.contains(VARIABLE) || code.contains(VARIABLE_CONSTANT) {
+                    if !naming.contains(&source.rel) {
+                        naming.push(source.rel.clone());
+                    }
+                    if !tables
+                        .env_allowed
+                        .iter()
+                        .any(|(file, _)| *file == source.rel)
+                    {
                         fails.push(format!(
-                            "Fail: {}:{number}: a test writes, removes or clears \
-                             {VARIABLE}, which keeps every door closed in a test \
-                             run. Leave it as cargo sets it (lane PG).",
+                            "Fail: {}:{number}: test code names {VARIABLE}, which \
+                             keeps every door closed in a test run. A test leaves \
+                             it as cargo sets it; list a place that must name it, \
+                             with its reason, in ENV_ALLOWED in \
+                             xtask/src/start_doors.rs (lane PG).",
                             source.rel
                         ));
                     }
                 }
             }
         }
-        for (file, reason) in env_allowed {
-            if !writers.iter().any(|rel| rel == file) {
+        for (file, reason) in tables.env_allowed {
+            if !naming.iter().any(|rel| rel == file) {
                 fails.push(format!(
-                    "Fail: the allowed place {file} writes no {VARIABLE} now; \
+                    "Fail: the allowed place {file} names no {VARIABLE} now; \
                      remove it from ENV_ALLOWED in xtask/src/start_doors.rs \
                      (it said: {reason})."
                 ));
@@ -470,56 +708,141 @@ mod tests {
 
     #[test]
     fn every_door_asks_first_and_every_start_is_known() {
-        let fails = check(&sources(), &DOORS, &NOT_DOORS, &ENV_ALLOWED);
+        let fails = check(&sources(), &real());
         assert!(fails.is_empty(), "{}", fails.join("\n"));
     }
 
     // The planted faults, each in a small tree of its own.
 
-    /// A door's file with the guard first, as the check wants it.
+    const DOOR_FILE: &str = "crates/demo/src/door.rs";
+
+    /// A door's file with the guard first, as the check wants it: one
+    /// windowed name (the opener crate) and no process start.
     fn guarded(function: &str) -> String {
         format!(
             "use x;\n\
              pub fn {function}(file: &Path) -> Result<(), String> {{\n    \
              if let Some(words) = diroxide_core::{GUARD}\"opening\") {{\n        \
-             return Err(words);\n    }}\n    {}::open(file)\n}}\n",
-            WINDOWED[5].trim_end_matches(':')
+             return Err(words);\n    }}\n    {}open(file)\n}}\n",
+            WINDOWED[6]
         )
     }
 
-    fn door(file: &'static str, function: &'static str) -> Door {
-        (file, "", function, "a test door")
+    const ONE_DOOR: [Door; 1] = [(DOOR_FILE, "", "open_it", "a test door")];
+    const ONE_COUNT: [(&str, usize, usize); 1] = [(DOOR_FILE, 1, 0)];
+
+    /// Tables with the one test door and these lists.
+    fn planted<'a>(
+        not_doors: &'a [(&'a str, &'a str)],
+        spec_users: &'a [(&'a str, &'a str)],
+        env_allowed: &'a [(&'a str, &'a str)],
+    ) -> Tables<'a> {
+        Tables {
+            doors: &ONE_DOOR,
+            counts: &ONE_COUNT,
+            not_doors,
+            spec_users,
+            env_allowed,
+        }
     }
 
-    const DOOR_FILE: &str = "crates/demo/src/door.rs";
+    fn plain() -> Tables<'static> {
+        planted(&[], &[], &[])
+    }
 
     /// The tree the planted faults change: one guarded door.
     fn clean() -> Vec<Source> {
         vec![Source::of(DOOR_FILE, &guarded("open_it"), None)]
     }
 
+    /// The tree with the door's file replaced by `text`.
+    fn with_door(text: &str) -> Vec<Source> {
+        vec![Source::of(DOOR_FILE, text, None)]
+    }
+
     #[test]
     fn a_clean_tree_passes() {
-        assert_eq!(
-            check(&clean(), &[door(DOOR_FILE, "open_it")], &[], &[]),
-            Vec::<String>::new()
-        );
+        assert_eq!(check(&clean(), &plain()), Vec::<String>::new());
     }
 
     #[test]
     fn a_door_without_the_guard_fails() {
         let text = guarded("open_it").replace(GUARD, "other(");
-        let tree = vec![Source::of(DOOR_FILE, &text, None)];
-        let fails = check(&tree, &[door(DOOR_FILE, "open_it")], &[], &[]);
+        let fails = check(&with_door(&text), &plain());
         assert_eq!(fails.len(), 1, "{fails:?}");
         assert!(fails[0].starts_with(&format!("Fail: {DOOR_FILE}:3: the door open_it")));
         assert!(fails[0].contains("does not ask"), "{}", fails[0]);
         // The guard second, after another statement, fails too.
         let text = guarded("open_it").replacen("    if let", "    let _ = 1;\n    if let", 1);
-        let tree = vec![Source::of(DOOR_FILE, &text, None)];
-        assert_eq!(
-            check(&tree, &[door(DOOR_FILE, "open_it")], &[], &[]).len(),
-            1
+        assert_eq!(check(&with_door(&text), &plain()).len(), 1);
+    }
+
+    #[test]
+    fn a_guard_whose_answer_is_dropped_fails() {
+        // Called, and its answer thrown away.
+        let text = format!(
+            "pub fn open_it(file: &Path) -> Result<(), String> {{\n    \
+             let _ = diroxide_core::{GUARD}\"opening\");\n    {}open(file)\n}}\n",
+            WINDOWED[6]
+        );
+        let fails = check(&with_door(&text), &plain());
+        assert_eq!(fails.len(), 1, "{fails:?}");
+        assert!(
+            fails[0].contains("does not return the refusal"),
+            "{}",
+            fails[0]
+        );
+        // In an if let, with no return.
+        let text = guarded("open_it").replace("return Err(words);", "eprintln!(\"{words}\");");
+        let fails = check(&with_door(&text), &plain());
+        assert_eq!(fails.len(), 1, "{fails:?}");
+        assert!(
+            fails[0].contains("does not return the refusal"),
+            "{}",
+            fails[0]
+        );
+        // A door with no result returns with a bare return.
+        let text = guarded("open_it").replace("return Err(words);", "return;");
+        assert!(check(&with_door(&text), &plain()).is_empty());
+    }
+
+    #[test]
+    fn a_guard_in_a_block_comment_fails() {
+        let text = guarded("open_it").replace("    if let", "    /* if let");
+        let text = text.replace("\"opening\") {", "\"opening\") { */ if true {");
+        let fails = check(&with_door(&text), &plain());
+        assert_eq!(fails.len(), 1, "{fails:?}");
+        assert!(
+            fails[0].contains("begins with a block comment"),
+            "{}",
+            fails[0]
+        );
+    }
+
+    #[test]
+    fn one_more_start_in_a_door_file_fails() {
+        // A second, unguarded function that opens through the opener crate.
+        let mut text = guarded("open_it");
+        text.push_str(&format!(
+            "pub fn sneak(file: &Path) {{\n    let _ = {}open(file);\n}}\n",
+            WINDOWED[6]
+        ));
+        let fails = check(&with_door(&text), &plain());
+        assert_eq!(fails.len(), 1, "{fails:?}");
+        assert!(
+            fails[0].contains("windowed names 1 before, 2 now"),
+            "{}",
+            fails[0]
+        );
+        // A process start in a door file.
+        let mut text = guarded("open_it");
+        text.push_str("fn run() {\n    let _ = Command::new(\"x\").spawn();\n}\n");
+        let fails = check(&with_door(&text), &plain());
+        assert_eq!(fails.len(), 1, "{fails:?}");
+        assert!(
+            fails[0].contains("process starts 0 before, 1 now"),
+            "{}",
+            fails[0]
         );
     }
 
@@ -527,15 +850,14 @@ mod tests {
     fn a_new_file_naming_a_windowed_start_fails() {
         for needle in WINDOWED {
             let mut tree = clean();
-            let text = format!("use windows_sys::Win32::{needle}Thing;\nfn f() {{}}\n");
-            // An import alone counts.
-            let text = if needle == WINDOWED[5] {
+            // An import alone counts, and so does a variant of the name.
+            let text = if needle == WINDOWED[6] {
                 format!("fn f() {{ {needle}open(p); }}\n")
             } else {
-                text.replace("Thing", "")
+                format!("use windows_sys::Win32::{needle}A;\nfn f() {{}}\n")
             };
             tree.push(Source::of("crates/demo/src/new.rs", &text, None));
-            let fails = check(&tree, &[door(DOOR_FILE, "open_it")], &[], &[]);
+            let fails = check(&tree, &plain());
             assert_eq!(fails.len(), 1, "{needle}: {fails:?}");
             assert!(
                 fails[0].starts_with("Fail: crates/demo/src/new.rs:1: program code names"),
@@ -546,11 +868,11 @@ mod tests {
         // In a test module, or in a comment, it does not count.
         let mut tree = clean();
         let text = format!(
-            "// {}\nfn f() {{}}\n#[cfg(test)]\nmod tests {{\n    fn g() {{ {}(); }}\n}}\n",
-            WINDOWED[4], WINDOWED[4]
+            "// {}\nfn f() {{}}\n#[cfg(test)]\nmod tests {{\n    fn g() {{ {}W(); }}\n}}\n",
+            WINDOWED[2], WINDOWED[2]
         );
         tree.push(Source::of("crates/demo/src/new.rs", &text, Some(3)));
-        assert!(check(&tree, &[door(DOOR_FILE, "open_it")], &[], &[]).is_empty());
+        assert!(check(&tree, &plain()).is_empty());
     }
 
     #[test]
@@ -559,10 +881,12 @@ mod tests {
             format!("fn f() {{ std::{PROCESS_COMMAND}::new(\"x\"); }}\n"),
             format!("use std::{PROCESS_GROUP}Child, Command, Stdio}};\n"),
             format!("use std::{PROCESS_GROUP}\n    Child,\n    Command,\n}};\n"),
+            format!("use std::{PROCESS_GLOB};\n"),
+            format!("use std::{PROCESS_ALIAS}proc;\n"),
         ] {
             let mut tree = clean();
             tree.push(Source::of("crates/demo/src/tool.rs", &text, None));
-            let fails = check(&tree, &[door(DOOR_FILE, "open_it")], &[], &[]);
+            let fails = check(&tree, &plain());
             assert_eq!(fails.len(), 1, "{text}: {fails:?}");
             assert!(
                 fails[0].starts_with("Fail: crates/demo/src/tool.rs: program code starts"),
@@ -571,7 +895,7 @@ mod tests {
             );
             // Listed with its reason, it passes.
             let listed = [("crates/demo/src/tool.rs", "a console tool")];
-            assert!(check(&tree, &[door(DOOR_FILE, "open_it")], &listed, &[]).is_empty());
+            assert!(check(&tree, &planted(&listed, &[], &[])).is_empty());
         }
         // The core's own Command, an extension trait, and a longer name
         // are not process starts.
@@ -585,79 +909,129 @@ mod tests {
     }
 
     #[test]
-    fn a_test_that_changes_the_variable_fails() {
-        for line in [
-            format!(
-                "    unsafe {{ std::env::{}\"{VARIABLE}\") }};",
-                ENV_WRITERS[1]
-            ),
-            format!(
-                "    unsafe {{ std::env::{}\"{VARIABLE}\", \"0\") }};",
-                ENV_WRITERS[0]
-            ),
-            format!("    command{}\"{VARIABLE}\", \"0\");", ENV_WRITERS[2]),
-            format!("    command{}\"{VARIABLE}\");", ENV_WRITERS[3]),
-            format!("    command.{ENV_CLEAR});"),
+    fn a_new_file_naming_the_tools_starter_fails() {
+        let mut tree = clean();
+        let text = format!("use diroxide_tools::process::{PROCESS_SPEC};\n");
+        tree.push(Source::of("crates/demo/src/hook.rs", &text, None));
+        let fails = check(&tree, &plain());
+        assert_eq!(fails.len(), 1, "{fails:?}");
+        assert!(
+            fails[0].starts_with("Fail: crates/demo/src/hook.rs: program code names"),
+            "{}",
+            fails[0]
+        );
+        let listed = [("crates/demo/src/hook.rs", "a helper")];
+        assert!(check(&tree, &planted(&[], &listed, &[])).is_empty());
+        // A longer name is not the starter.
+        assert!(!names(&format!("My{PROCESS_SPEC}"), PROCESS_SPEC));
+    }
+
+    #[test]
+    fn test_code_that_names_the_variable_fails() {
+        let split = format!(
+            "    unsafe {{\n        std::env::remove_var(\n            \"{VARIABLE}\",\n        )\n    }};"
+        );
+        for body in [
+            format!("    unsafe {{ std::env::remove_var(\"{VARIABLE}\") }};"),
+            format!("    command.env(\"{VARIABLE}\", \"0\");"),
+            split,
+            format!("    command.env(diroxide_core::{VARIABLE_CONSTANT}, \"0\");"),
+            format!("    let name = {VARIABLE_CONSTANT};"),
         ] {
             let mut tree = clean();
-            let text = format!("#[test]\nfn t() {{\n{line}\n}}\n");
+            let text = format!("#[test]\nfn t() {{\n{body}\n}}\n");
             tree.push(Source::of("crates/demo/tests/it/main.rs", &text, Some(1)));
-            let fails = check(&tree, &[door(DOOR_FILE, "open_it")], &[], &[]);
-            assert_eq!(fails.len(), 1, "{line}: {fails:?}");
+            let fails = check(&tree, &plain());
+            assert_eq!(fails.len(), 1, "{body}: {fails:?}");
             assert!(
-                fails[0].starts_with("Fail: crates/demo/tests/it/main.rs:3: a test writes"),
+                fails[0].starts_with("Fail: crates/demo/tests/it/main.rs:"),
                 "{}",
                 fails[0]
             );
+            assert!(fails[0].contains("test code names"), "{}", fails[0]);
             let allowed = [("crates/demo/tests/it/main.rs", "a reason")];
-            assert!(check(&tree, &[door(DOOR_FILE, "open_it")], &[], &allowed).is_empty());
+            assert!(check(&tree, &planted(&[], &[], &allowed)).is_empty());
         }
-        // Reading it, or naming it in words, is not writing it.
-        assert!(!writes_the_variable(&format!(
-            "assert!(std::env::var_os(\"{VARIABLE}\").is_some());"
-        )));
+        // Clearing a child's environment fails even where naming is allowed.
+        let mut tree = clean();
+        let text = format!("#[test]\nfn t() {{\n    command.{ENV_CLEAR});\n}}\n");
+        tree.push(Source::of("crates/demo/tests/it/main.rs", &text, Some(1)));
+        let fails = check(&tree, &plain());
+        assert_eq!(fails.len(), 1, "{fails:?}");
+        assert!(
+            fails[0].starts_with("Fail: crates/demo/tests/it/main.rs:3: a test clears"),
+            "{}",
+            fails[0]
+        );
     }
 
     #[test]
     fn a_stale_entry_in_each_list_fails() {
         // A door whose function is gone.
-        let fails = check(&clean(), &[door(DOOR_FILE, "gone")], &[], &[]);
+        let doors = [(DOOR_FILE, "", "gone", "x")];
+        let tables = Tables {
+            doors: &doors,
+            ..plain()
+        };
+        let fails = check(&clean(), &tables);
         assert_eq!(fails.len(), 1, "{fails:?}");
         assert!(
-            fails
-                .iter()
-                .any(|f| f.contains("the door gone is not found"))
+            fails[0].contains("the door gone is not found"),
+            "{}",
+            fails[0]
         );
         // A door in a file that is gone.
-        let fails = check(
-            &clean(),
-            &[
-                door(DOOR_FILE, "open_it"),
-                door("crates/demo/src/gone.rs", "f"),
-            ],
-            &[],
-            &[],
+        let doors = [ONE_DOOR[0], ("crates/demo/src/gone.rs", "", "f", "x")];
+        let counts = [ONE_COUNT[0], ("crates/demo/src/gone.rs", 0, 0)];
+        let tables = Tables {
+            doors: &doors,
+            counts: &counts,
+            ..plain()
+        };
+        let fails = check(&clean(), &tables);
+        assert!(
+            fails.iter().any(|f| f.contains("the file is gone")),
+            "{fails:?}"
         );
-        assert_eq!(fails.len(), 1, "{fails:?}");
-        assert!(fails[0].contains("the file is gone"), "{}", fails[0]);
         // A door whose anchor reads nothing.
-        let fails = check(
-            &clean(),
-            &[(DOOR_FILE, "impl Gone for Nothing", "open_it", "x")],
-            &[],
-            &[],
-        );
+        let doors = [(DOOR_FILE, "impl Gone for Nothing", "open_it", "x")];
+        let tables = Tables {
+            doors: &doors,
+            ..plain()
+        };
+        assert_eq!(check(&clean(), &tables).len(), 1);
+        // A count for a file that is no door file.
+        let counts = [ONE_COUNT[0], ("crates/demo/src/other.rs", 0, 0)];
+        let tables = Tables {
+            counts: &counts,
+            ..plain()
+        };
+        let fails = check(&clean(), &tables);
         assert_eq!(fails.len(), 1, "{fails:?}");
+        assert!(fails[0].contains("is not a door file now"), "{}", fails[0]);
+        // A door file with no count.
+        let tables = Tables {
+            counts: &[],
+            ..plain()
+        };
+        let fails = check(&clean(), &tables);
+        assert_eq!(fails.len(), 1, "{fails:?}");
+        assert!(fails[0].contains("has no counts"), "{}", fails[0]);
         // A listed start that starts nothing.
-        let listed = [("crates/demo/src/door.rs", "it used to start curl")];
-        let fails = check(&clean(), &[door(DOOR_FILE, "open_it")], &listed, &[]);
+        let listed = [(DOOR_FILE, "it used to start curl")];
+        let fails = check(&clean(), &planted(&listed, &[], &[]));
         assert_eq!(fails.len(), 1, "{fails:?}");
         assert!(fails[0].contains("starts no process now"), "{}", fails[0]);
-        // An allowed writer that writes nothing.
-        let allowed = [("crates/demo/tests/it/main.rs", "it used to")];
-        let fails = check(&clean(), &[door(DOOR_FILE, "open_it")], &[], &allowed);
+        // A listed user of the starter that names it no more.
+        let listed = [(DOOR_FILE, "it used to")];
+        let fails = check(&clean(), &planted(&[], &listed, &[]));
         assert_eq!(fails.len(), 1, "{fails:?}");
-        assert!(fails[0].contains("writes no"), "{}", fails[0]);
+        assert!(fails[0].contains("names no"), "{}", fails[0]);
+        // An allowed place that names the variable no more.
+        let allowed = [("crates/demo/tests/it/main.rs", "it used to")];
+        let fails = check(&clean(), &planted(&[], &[], &allowed));
+        assert_eq!(fails.len(), 1, "{fails:?}");
+        assert!(fails[0].contains("names no"), "{}", fails[0]);
     }
 
     #[test]
