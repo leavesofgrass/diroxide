@@ -498,7 +498,7 @@ pub(crate) fn choose_another_program(file: &Path) -> std::io::Result<()> {
 /// Explorer does for a Store app: `ShellExecuteExW` with the class named,
 /// the open verb, and no message box of its own on failure.
 pub(crate) fn start_by_class(class: &str, file: &Path) -> std::io::Result<()> {
-    if let Some(words) = diroxide_core::no_start::refusal("starting a program by its class") {
+    if let Some(words) = diroxide_core::no_start::refusal("starting a program from Open with") {
         return Err(std::io::Error::other(words));
     }
     let class = wide(class);

@@ -14,7 +14,7 @@
 //!
 //! This is the one place the core model reads the environment: on every
 //! call, with no cache, so a change to the variable takes effect at once.
-//! The inner forms ([`closed_by`], [`refusal_by`], [`test_run_by`]) take
+//! The private inner forms (`closed_by`, `refusal_by`, `test_run_by`) take
 //! the variable's value as an argument, so their tests never change the
 //! process's environment.
 
@@ -33,7 +33,7 @@ pub fn closed() -> bool {
 
 /// Whether this value of the variable closes the doors: only exactly
 /// `1` does. Unset, empty, `0` and anything else leave them open.
-pub fn closed_by(value: Option<&OsStr>) -> bool {
+fn closed_by(value: Option<&OsStr>) -> bool {
     value.is_some_and(|value| value == OsStr::new("1"))
 }
 
@@ -51,7 +51,7 @@ pub fn refusal(tried: &str) -> Option<String> {
 }
 
 /// [`refusal`] for this value of the variable.
-pub fn refusal_by(value: Option<&OsStr>, tried: &str) -> Option<String> {
+fn refusal_by(value: Option<&OsStr>, tried: &str) -> Option<String> {
     closed_by(value).then(|| words(tried))
 }
 
@@ -84,7 +84,7 @@ pub fn test_run() -> Result<(), String> {
 }
 
 /// [`test_run`] for this value of the variable.
-pub fn test_run_by(value: Option<&OsStr>) -> Result<(), String> {
+fn test_run_by(value: Option<&OsStr>) -> Result<(), String> {
     if closed_by(value) {
         return Ok(());
     }

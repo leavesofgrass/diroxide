@@ -2191,7 +2191,14 @@ impl Runtime {
                         }
                     };
                     if let Some(said) = said {
-                        shared.send(AppEvent::Problem(Message::info(said)));
+                        // A refusal (DIRO_NO_START) is an error, as at
+                        // every other door; the dialog's own words stay
+                        // as they were.
+                        let line = match diroxide_core::no_start::said(&said) {
+                            Some(refusal) => Message::error(refusal),
+                            None => Message::info(said),
+                        };
+                        shared.send(AppEvent::Problem(line));
                     }
                 });
             }

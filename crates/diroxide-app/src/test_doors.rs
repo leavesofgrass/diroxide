@@ -64,7 +64,7 @@ pub fn quiet(runtime: Runtime) -> Runtime {
 
 /// Fails the test in words unless `DIRO_NO_START` is `1` in this
 /// process: the second layer under the closed doors.
-pub fn tripwire() {
+fn tripwire() {
     if let Err(words) = diroxide_core::no_start::test_run() {
         panic!("{words}");
     }

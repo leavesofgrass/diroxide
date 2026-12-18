@@ -262,7 +262,7 @@ pub fn choose_another_program(file: &Path) -> std::io::Result<()> {
 }
 
 fn start_by_class(class: &str, file: &Path) -> std::io::Result<()> {
-    if let Some(words) = diroxide_core::no_start::refusal("starting a program by its class") {
+    if let Some(words) = diroxide_core::no_start::refusal("starting a program from Open with") {
         return Err(std::io::Error::other(words));
     }
     #[cfg(windows)]
