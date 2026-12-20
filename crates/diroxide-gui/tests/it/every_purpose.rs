@@ -2964,7 +2964,7 @@ fn open_part(part: usize) {
         let Some(rig) = open(root.path()) else {
             not_here.push(purpose);
             drop(root);
-            step("temporary folder removed");
+            step(&format!("purpose {purpose}: temporary folder removed"));
             continue;
         };
         let shown = rig.f.app().dialog_purpose();
@@ -2987,9 +2987,9 @@ fn open_part(part: usize) {
             )),
         }
         drop(rig);
-        step("window dropped");
+        step(&format!("purpose {purpose}: window dropped"));
         drop(root);
-        step("temporary folder removed");
+        step(&format!("purpose {purpose}: temporary folder removed"));
     }
     for line in &opened {
         eprintln!("opened {line}");

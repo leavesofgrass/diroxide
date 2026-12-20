@@ -2,7 +2,8 @@
 # run many times on GitHub's Windows runner with nextest's hunt profile,
 # to catch a test that stops moving. Plain logs, no color, so they read
 # well in a screen reader. If a round hangs, the log ends with the test's
-# "No new step" lines and the sampler's readings of the stuck process.
+# "No new step" lines, the sampler's readings of the stuck process, and
+# the stacks of its threads when the runner's own debugger could take them.
 #
 # Started by hand: gh workflow run hang.yml --ref alpha7 -f count=300
 # A push to alpha7 that changes the hunt runs a short hunt of 3 rounds.
@@ -20,6 +21,9 @@ on:
       threads:
         description: "Test threads; empty means nextest's own count"
         default: ""
+      stacks_after:
+        description: "Seconds, 20 to 600: a test program this old that stands still gets the stacks of its threads written, by a debugger already on the runner"
+        default: "45"
   push:
     branches: [alpha7]
     paths:
@@ -57,8 +61,11 @@ jobs:
         shell: pwsh
         run: |
           $found = @(Get-ChildItem -Path 'C:/Program Files (x86)/Windows Kits/10/Debuggers' -Filter cdb.exe -Recurse -File -ErrorAction SilentlyContinue)
+          foreach ($one in $found) {
+            Write-Output ("cdb found: " + $one.FullName.Replace([char] 92, [char] 47))
+          }
           if ($found.Count -gt 0) {
-            Write-Output ("cdb found: " + $found[0].FullName.Replace([char] 92, [char] 47))
+            Write-Output ("cdb builds found: " + $found.Count)
           }
           else {
             Write-Output "cdb not found"
@@ -71,6 +78,7 @@ jobs:
           HUNT_COUNT: ${{ inputs.count || '3' }}
           HUNT_FILTER: ${{ inputs.filter }}
           HUNT_THREADS: ${{ inputs.threads }}
+          HUNT_STACKS_AFTER: ${{ inputs.stacks_after }}
         run: ./scripts/hang-hunt.ps1
       - uses: actions/upload-artifact@v4
         if: always()
