@@ -17,6 +17,10 @@ mod owners_check;
 mod owners_check_alpha3;
 // Alpha 2's stage 3 screens (lane A3).
 mod stage3;
+// Named steps and the watcher that says where a stuck test is (lane HH),
+// with its own tests.
+mod steps;
+mod steps_tests;
 // The saved queue's interrupted jobs (lane Q2).
 mod saved_queue;
 // A plugin's dialogs (W4d).
