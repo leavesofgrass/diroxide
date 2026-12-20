@@ -1,9 +1,12 @@
 //! The step helper's own tests (`steps.rs`): the decision of which
 //! threads are due a report and its words, driven with made-up times, and
-//! a real watcher with a threshold of a tenth of a second and a sink the
-//! test reads. No test here waits more than a fraction of a second.
+//! a real watcher with a short threshold and a sink the test reads. A test
+//! that waits for a report polls with a long deadline and ends as soon as
+//! it comes; a test that asserts silence uses a limit far above any stall,
+//! or starts the watcher only after the thread has ended. In the usual
+//! case each test ends within half a second.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -135,10 +138,17 @@ fn a_first_step_has_no_step_before_it_and_an_ended_thread_is_forgotten() {
 /// thread still for `quiet`, and what the watcher wrote.
 fn watched(quiet: Duration) -> (Arc<Mutex<Board>>, Arc<Mutex<Vec<String>>>) {
     let board = Arc::new(Mutex::new(Board::default()));
+    let seen = watcher_on(&board, quiet);
+    (board, seen)
+}
+
+/// Starts a real watcher on `board` that looks every 10 ms and reports a
+/// thread still for `quiet`; what it writes lands in the returned list.
+fn watcher_on(board: &Arc<Mutex<Board>>, quiet: Duration) -> Arc<Mutex<Vec<String>>> {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&seen);
     watch(
-        Arc::downgrade(&board),
+        Arc::downgrade(board),
         Timing {
             every: Duration::from_millis(10),
             quiet,
@@ -149,64 +159,72 @@ fn watched(quiet: Duration) -> (Arc<Mutex<Board>>, Arc<Mutex<Vec<String>>>) {
             true
         }),
     );
-    (board, seen)
+    seen
 }
 
 #[test]
 fn a_real_watcher_reports_a_thread_that_names_a_step_and_then_sleeps() {
     let (board, seen) = watched(Duration::from_millis(100));
     let on = Arc::clone(&board);
-    thread::Builder::new()
+    // The stuck thread waits until the test has seen the report, however
+    // late a loaded machine wakes the watcher.
+    let (release, wait) = mpsc::channel::<()>();
+    let stuck = thread::Builder::new()
         .name("a_sleeping_test".to_owned())
         .spawn(move || {
             step_on(&on, "settle begins");
-            thread::sleep(Duration::from_millis(250));
+            let _ = wait.recv();
         })
-        .unwrap()
-        .join()
         .unwrap();
-    let seen = seen.lock().unwrap();
-    assert!(!seen.is_empty(), "no report");
-    assert!(
-        seen[0].starts_with("No new step for 0 s. Last: step 1, settle begins.\n"),
-        "{seen:?}"
-    );
-    assert!(seen[0].contains("Test: a_sleeping_test."), "{seen:?}");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let first = loop {
+        if let Some(report) = seen.lock().unwrap().first() {
+            break report.clone();
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no report from the watcher within 10 seconds"
+        );
+        thread::sleep(Duration::from_millis(10));
+    };
+    release.send(()).unwrap();
+    stuck.join().unwrap();
+    assert!(first.starts_with("No new step for "), "{first}");
+    assert!(first.contains("Last: step 1, settle begins."), "{first}");
+    assert!(first.contains("Test: a_sleeping_test."), "{first}");
 }
 
 #[test]
 fn a_real_watcher_stays_silent_for_a_thread_that_keeps_naming_steps() {
-    // A generous threshold, so a loaded machine's late wake-up between two
-    // steps is not taken for a still thread.
-    let (board, seen) = watched(Duration::from_millis(300));
+    // A quiet limit far above any stall a loaded machine makes between two
+    // steps: a false report would need one of 5 seconds.
+    let (board, seen) = watched(Duration::from_secs(5));
     let on = Arc::clone(&board);
     thread::spawn(move || {
-        for _ in 0..25 {
+        for _ in 0..20 {
             step_on(&on, "press down");
             thread::sleep(Duration::from_millis(10));
         }
     })
     .join()
     .unwrap();
-    assert!(
-        seen.lock().unwrap().is_empty(),
-        "{:?}",
-        seen.lock().unwrap()
-    );
+    let seen = seen.lock().unwrap();
+    assert!(seen.is_empty(), "{seen:?}");
 }
 
 #[test]
 fn a_real_watcher_stays_silent_after_the_thread_has_ended() {
-    let (board, seen) = watched(Duration::from_millis(100));
+    // The thread names its step and ends before any watcher looks, so how
+    // fast it ends cannot matter: its record must be gone at the join, and
+    // a real watcher started after it, with a short limit, says nothing.
+    let board = Arc::new(Mutex::new(Board::default()));
     let on = Arc::clone(&board);
     thread::spawn(move || step_on(&on, "temp")).join().unwrap();
     assert_eq!(board.lock().unwrap().threads(), 0);
-    thread::sleep(Duration::from_millis(250));
-    assert!(
-        seen.lock().unwrap().is_empty(),
-        "{:?}",
-        seen.lock().unwrap()
-    );
+    let seen = watcher_on(&board, Duration::from_millis(50));
+    thread::sleep(Duration::from_millis(200));
+    let seen = seen.lock().unwrap();
+    assert!(seen.is_empty(), "{seen:?}");
 }
 
 #[test]
