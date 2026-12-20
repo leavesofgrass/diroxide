@@ -38,6 +38,7 @@ use masonry::accesskit::Role;
 
 use crate::doubles::{Doubles, OneItemBin, TwoPrograms, WindowTools};
 use crate::rig::{HostOf, Rig, app_with, name_of};
+use crate::steps::step;
 
 /// The purposes no test can open, each with the reason, in words: none
 /// since the file system crate's doubles (lane A5 removed JobHistory,
@@ -2959,8 +2960,11 @@ fn open_part(part: usize) {
             .prefix("gui-it-purpose-")
             .tempdir()
             .unwrap();
+        step(&format!("purpose {purpose}: open"));
         let Some(rig) = open(root.path()) else {
             not_here.push(purpose);
+            drop(root);
+            step("temporary folder removed");
             continue;
         };
         let shown = rig.f.app().dialog_purpose();
@@ -2982,6 +2986,10 @@ fn open_part(part: usize) {
                     .collect::<Vec<_>>()
             )),
         }
+        drop(rig);
+        step("window dropped");
+        drop(root);
+        step("temporary folder removed");
     }
     for line in &opened {
         eprintln!("opened {line}");

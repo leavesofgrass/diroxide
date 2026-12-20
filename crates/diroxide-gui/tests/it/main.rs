@@ -57,6 +57,11 @@ mod quick_view;
 mod rig;
 #[cfg(feature = "gui")]
 mod secret;
+// Named steps and the watcher that says where a stuck test is (lane HH):
+// the terminal's test program's own file, shared, not copied.
+#[cfg(feature = "gui")]
+#[path = "../../../diroxide-tui/tests/it/steps.rs"]
+mod steps;
 #[cfg(feature = "gui")]
 mod tabs;
 #[cfg(feature = "gui")]

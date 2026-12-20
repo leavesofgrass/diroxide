@@ -19,6 +19,8 @@ use masonry::accesskit::{Action, ActionRequest, Live, NodeId, Role, TreeId};
 use masonry::core::{FromDynWidget, TextEvent, Widget, WidgetId, WidgetMut, WidgetTag};
 use masonry_testing::TestHarness;
 
+use crate::steps::step;
+
 /// The harness as the driver's host.
 pub struct HostOf<'a>(pub &'a mut TestHarness<Root>);
 
@@ -89,10 +91,12 @@ impl Rig {
     }
 
     fn sized_on(app: App, runtime: Runtime, platform: Platform, size: (u32, u32)) -> Self {
+        step("window: frontend begins");
         let mut f = Frontend::new(app, runtime, "diroxide").with_platform(platform);
         f.start();
         let root = f.root_widget();
         let h = TestHarness::create_with_size(masonry::theme::default_property_set(), root, size);
+        step("window: test harness made");
         let mut rig = Self {
             f,
             h,
@@ -116,7 +120,9 @@ impl Rig {
     /// Waits for the workers, hands their results to the app, and draws
     /// the tree again.
     pub fn settle(&mut self) {
+        step("window settle: actions");
         self.pump();
+        step("window settle: first wait");
         self.f
             .settle(&mut HostOf(&mut self.h), self.now, Duration::from_secs(20));
         // The app's timers, as the terminal's scripted test runs them: a
@@ -125,9 +131,12 @@ impl Rig {
         self.f.tick(&mut HostOf(&mut self.h), self.now);
         self.now += Duration::from_millis(200);
         self.f.tick(&mut HostOf(&mut self.h), self.now);
+        step("window settle: second wait");
         self.f
             .settle(&mut HostOf(&mut self.h), self.now, Duration::from_secs(20));
+        step("window settle: redraw");
         self.redraw();
+        step("window settle: done");
     }
 
     /// Settles until `done` holds, the clock a tenth of a second on each
@@ -136,12 +145,15 @@ impl Rig {
     /// listed again after a rename). A state, never a time, so a loaded
     /// machine only makes it slower.
     pub fn settle_until(&mut self, mut done: impl FnMut(&Self) -> bool) -> bool {
+        step("settle until: begins");
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             if done(self) {
+                step("settle until: done");
                 return true;
             }
             if Instant::now() >= deadline {
+                step("settle until: gave up");
                 return false;
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -535,8 +547,11 @@ pub fn app_with(left: &Path, right: &Path, change: impl FnOnce(&mut AppOptions))
     options.keymap = diroxide_app::Keymap::defaults_for(diroxide_core::KeyColumn::Gui)
         .for_platform(Platform::current());
     change(&mut options);
+    step("app with: app");
     let app = App::new(options);
-    (app, diroxide_app::test_doors::local())
+    let runtime = diroxide_app::test_doors::local();
+    step("app with: runtime made");
+    (app, runtime)
 }
 
 /// A made-up place of the engine's fake provider, in this system's form:
@@ -598,6 +613,7 @@ pub fn over_fake_at(
     options.keymap = diroxide_app::Keymap::defaults_for(diroxide_core::KeyColumn::Gui)
         .for_platform(Platform::current());
     change(&mut options);
+    step("over fake: app");
     let app = App::new(options);
     let mut registry = diroxide_vfs::Registry::new();
     registry.set_local(std::sync::Arc::new(fake.clone()));
@@ -614,6 +630,7 @@ pub fn over_fake_at(
         .with_trash_bin(std::sync::Arc::new(fake.trash_list()))
         .with_launcher(std::sync::Arc::new(launcher))
         .with_tool_runner(tools);
+    step("over fake: runtime made");
     Ok(Rig::sized(app, runtime, size))
 }
 
@@ -664,5 +681,6 @@ pub fn fixture(names: &[&str], folders: &[&str]) -> tempfile::TempDir {
     for folder in folders {
         std::fs::create_dir_all(dir.path().join(folder)).unwrap();
     }
+    step("fixture made");
     dir
 }
