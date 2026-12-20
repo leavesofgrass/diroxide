@@ -155,6 +155,8 @@ gh workflow run hang.yml --ref alpha7 -f count=300
 
 GitHub may refuse that start while the workflow's file is not on the default branch. The `filter` input widens the hunt, for example to `package(diroxide-tui) | package(diroxide-gui)`, and the `threads` input sets nextest's test threads. If a round hangs, the job's log ends with the round's output, the "No new step" lines among it, and the sampler's lines; the samples are also uploaded as the run's `hang-hunt` artifact.
 
+The sampler also takes the stacks of a stuck test program: of one at least 45 seconds old whose processor seconds stood still since its last look, or of any at least twice that old, at most 3 in a hunt. The `stacks_after` input changes the 45, from 20 to 600 seconds. It uses the `cdb.exe` debugger already on GitHub's runner, attached without taking the program over, and reads symbols only from the test program's own folder, so nothing is downloaded for them; on any other computer it takes none. The stacks of every thread come after the sampler's lines in the job's log, up to 1,500 lines a program, on a pass and on a stop alike, and each whole file is in the `hang-hunt` artifact.
+
 A hunt that finds nothing does not prove there is no hang. Both hangs came in full runs on a busy machine, and a hunt of two tests is a quiet one; a wider filter and more threads make a hunt busier.
 
 ## The profiles
