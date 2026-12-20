@@ -131,6 +131,32 @@ Setting `0` for a test run makes every test that builds a runtime fail at once, 
 
 xtask's `start_doors` check reads the source: every door calls the guard, `diroxide_core::no_start::refusal`, as its first statement; a file outside the doors that names a way to open a window fails; every start of a process in program code is a door or listed with its reason; and no test writes, removes or clears the variable.
 
+## When a test hangs
+
+The terminal's and the window's integration tests name their steps as they go: the shared set-up (`tests/it/support.rs` in `diroxide-tui`, `tests/it/rig.rs` in `diroxide-gui`) and the two tests that once hung for 600 seconds call `step("settle begins")` and the like. Naming a step prints nothing. One file holds the helper, `crates/diroxide-tui/tests/it/steps.rs`, and the window's test program takes the same file by a `#[path]` module.
+
+A watcher thread looks every 5 seconds. When a thread has named no new step for 30 seconds, it writes a report of three short lines to standard error, and again every 30 seconds while the thread stays still:
+
+```text
+No new step for 30 s. Last: step 12, settle begins.
+Test: group_colors::without_color_and_in_high_contrast_the_rows_stay_plain.
+Before it: step 10, press down; step 11, settle done.
+```
+
+The first line says how long the test has stood still and the last step it named; the second names the test, from its thread's name; the third gives the two steps before. The report goes straight to standard error, past libtest's capture, so it shows while the test is still stuck. nextest shows a test's standard error when the test fails or is ended for taking too long, and hides it when the test passes. So a step that really takes over 30 seconds is reported too, also in a test that then passes; nobody sees that report under nextest, and a plain `cargo test` prints it.
+
+The `hunt` profile in `.config/nextest.toml` is for hunting a hang: a test is ended after four reports of 30 seconds, the run stops at the first failure, and no test is tried again. `scripts/hang-hunt.ps1` runs chosen tests with it many times on GitHub's Windows runner, by default the two tests that hung, and beside them a sampler that reads each test program's age, processor seconds and thread count every 10 seconds. A stuck test whose processor seconds climb is spinning; one whose processor seconds stand still is waiting. The script is for the runner only, never for a person's own computer.
+
+The Hang hunt workflow (`.github/workflows/hang.yml`) runs the script. It runs by itself, for 3 rounds, on a push to `alpha7` that changes the workflow, the script or the nextest settings. Once GitHub knows the workflow, a longer hunt can be started by hand:
+
+```bash
+gh workflow run hang.yml --ref alpha7 -f count=300
+```
+
+GitHub may refuse that start while the workflow's file is not on the default branch. The `filter` input widens the hunt, for example to `package(diroxide-tui) | package(diroxide-gui)`, and the `threads` input sets nextest's test threads. If a round hangs, the job's log ends with the round's output, the "No new step" lines among it, and the sampler's lines; the samples are also uploaded as the run's `hang-hunt` artifact.
+
+A hunt that finds nothing does not prove there is no hang. Both hangs came in full runs on a busy machine, and a hunt of two tests is a quiet one; a wider filter and more threads make a hunt busier.
+
 ## The profiles
 
 - `dev` and `test`: line-tables-only debug info, no incremental compilation; dependencies at `opt-level = 1` with no debug info.

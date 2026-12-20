@@ -13,6 +13,13 @@ Alpha 7 follows alpha 6 and is in the making, on the branch `alpha7`. This secti
 - No test starts a program or opens a window. Every runtime a test builds goes through one quiet set-up whose opener and launcher start nothing, and a test that reaches one of them fails in words that say what was tried. Before, a test that pressed Enter on a text file could open the system's editor on the desktop of the person running the tests.
 - Two source checks and a tripwire keep it so. One check fails when a test builds a runtime outside the quiet set-up. The other fails when a door to the system does not ask the switch first, or when new code starts a process or shows a system window without being listed. The tripwire fails a test run in which the switch is not set.
 
+### Finding a test that hangs
+
+These are for people who build diroxide; the program itself does not change.
+
+- The terminal's and the window's integration tests name their steps as they go. When a test names no new step for 30 seconds, its output says so in words, with the last step and the two before it, for example "No new step for 30 s. Last: step 12, settle begins." A test that passes, or fails in the ordinary way, shows nothing new.
+- A Hang hunt workflow runs chosen tests many times on GitHub's Windows runner, by default the two that once hung for 600 seconds, with a new `hunt` profile for nextest and a script, `scripts/hang-hunt.ps1`, that also reads the stuck test's processor time. [Building](docs/dev/building.md) says how to start one and what its lines mean.
+
 ## 0.1.0-alpha.6
 
 Alpha 6 follows alpha 5 and was released on Wednesday, December 16, 2026: saved tasks, scripts saved from a plan, the folder tree, extended attributes, music tags, rename by a file's details, duplicates replaced by links or deleted for good, new disk images, GitHub commands in the git plugin, phones over USB, and the follow-ups to alpha 5. No real phone, no real GitHub account and no real scheduler took part in the checks.
