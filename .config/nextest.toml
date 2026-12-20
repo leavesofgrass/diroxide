@@ -79,3 +79,18 @@ test(=demo::tests::the_demo_set_holds_every_file_part_six_names)
 | test(=carta_paths::five_megabytes_of_org_for_the_record)
 '''
 success-output = 'immediate'
+
+# The hunt (docs/dev/building.md, "When a test hangs"): the profile of
+# scripts/hang-hunt.ps1 and the Hang hunt workflow, which run chosen tests
+# many times on GitHub's Windows runner to catch a hang. A test is ended
+# after four reports of 30 seconds, so a hang ends a round in two minutes
+# rather than ten, once the step helper's "No new step" lines have had
+# time to show; the run stops at the first failure; and no test is tried
+# again, so a retry never hides a hang. A profile keeps the default
+# profile's overrides, the two task-save tests' retries among them, which
+# matters only when a hunt's filter is widened to them. No override is
+# added here.
+[profile.hunt]
+slow-timeout = { period = "30s", terminate-after = 4 }
+fail-fast = true
+retries = 0
