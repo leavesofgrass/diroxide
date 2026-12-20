@@ -15,6 +15,7 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::style::Color;
 
+use crate::steps::step;
 use crate::support::{Clock, place, settings, start, temp};
 
 /// The owner's theme file mapping the Images group to heading 2's color,
@@ -49,6 +50,7 @@ fn drawn(
     theme: &str,
     support: ColorSupport,
 ) -> ((String, Option<Color>), (String, Option<Color>)) {
+    step("drawn: folders and files");
     let work = dir.join("work");
     fs::create_dir_all(work.join("Albums")).unwrap();
     fs::write(work.join("crow.png"), b"crow picture").unwrap();
@@ -63,6 +65,7 @@ fn drawn(
     )
     .unwrap();
     let mut registry = Registry::builtin();
+    step("drawn: load themes");
     let report = registry.load_dir(&themes_dir);
     assert!(report.errors.is_empty(), "{:?}", report.errors);
     let themes: Vec<Theme> = report
@@ -76,7 +79,9 @@ fn drawn(
     options.settings = settings;
     options.startup.user_themes = themes;
     options.startup.themes_dir = Some(themes_dir.clone());
+    step("drawn: app");
     let mut app = App::new(options);
+    step("drawn: runtime");
     let mut runtime = diroxide_app::test_doors::local();
     let terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     let options = TuiOptions {
@@ -84,10 +89,13 @@ fn drawn(
         color: Some(support),
         ..TuiOptions::default()
     };
+    step("drawn: session");
     let mut s =
         Session::new(&mut app, &mut runtime, terminal, options).with_themes_dir(Some(themes_dir));
     let clock = Clock::at_start();
+    step("drawn: start");
     start(&mut s, &clock);
+    step("drawn: started");
     (fg_of(&s, "crow.png"), fg_of(&s, "notes.txt"))
 }
 
@@ -96,6 +104,7 @@ fn a_theme_files_group_color_draws_the_groups_rows_only() {
     let dir = temp();
     let ((crow_line, crow), (notes_line, notes)) =
         drawn(dir.path(), "crows", ColorSupport::TrueColor);
+    step("drawn returned, its session, runtime and app dropped");
     // The words say the type either way; the color is the extra.
     assert!(crow_line.contains("crow.png"), "{crow_line}");
     assert!(notes_line.contains("notes.txt"), "{notes_line}");
@@ -121,9 +130,13 @@ fn without_color_and_in_high_contrast_the_rows_stay_plain() {
         ("crows", ColorSupport::Ansi16),
         ("stark", ColorSupport::TrueColor),
     ] {
+        step(&format!("pass: {theme} at {support:?}"));
         let dir = temp();
         let ((crow_line, crow), (_, notes)) = drawn(dir.path(), theme, support);
+        step("drawn returned, its session, runtime and app dropped");
         assert_eq!(crow, notes, "{theme} at {support:?}: {crow_line}");
+        drop(dir);
+        step("temporary folder removed");
     }
 }
 

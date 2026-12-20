@@ -16,6 +16,8 @@ use diroxide_tui::{Screen, Session, TuiOptions};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
+use crate::steps::step;
+
 /// A place for a path.
 pub fn place(path: &Path) -> Place {
     Place::parse(path.to_str().unwrap()).unwrap()
@@ -23,10 +25,12 @@ pub fn place(path: &Path) -> Place {
 
 /// A temporary folder for one test.
 pub fn temp() -> tempfile::TempDir {
-    tempfile::Builder::new()
+    let dir = tempfile::Builder::new()
         .prefix("tui-it-")
         .tempdir()
-        .unwrap()
+        .unwrap();
+    step("temporary folder made");
+    dir
 }
 
 /// The fixture: plain names, accents, Japanese and an emoji, a `Backup`
@@ -66,7 +70,11 @@ pub fn app(left: Place, right: Place, settings: Settings) -> (App, Runtime) {
         Timestamp::from_civil(2026, 10, 16, 9, 0, 0, UtcOffset::UTC).unwrap(),
         UtcOffset::UTC,
     ));
-    (App::new(options), diroxide_app::test_doors::local())
+    step("app begins");
+    let app = App::new(options);
+    let runtime = diroxide_app::test_doors::local();
+    step("app and runtime made");
+    (app, runtime)
 }
 
 /// A session on a test backend of a size.
@@ -115,25 +123,32 @@ impl Clock {
 
 /// Starts the session, waits for the listings and draws.
 pub fn start(s: &mut Session<'_, TestBackend>, clock: &Clock) {
+    step("session start");
     s.start(clock.now());
     settle(s, clock);
 }
 
 /// Waits for the workers, takes their results, and draws.
 pub fn settle(s: &mut Session<'_, TestBackend>, clock: &Clock) {
+    step("settle begins");
     s.settle(clock.now(), Duration::from_secs(10));
+    step("settle tick");
     s.tick(clock.now());
+    step("settle draw");
     s.draw(clock.now()).unwrap();
+    step("settle done");
 }
 
 /// Presses a key by its name, waits for the workers, and draws.
 pub fn press(s: &mut Session<'_, TestBackend>, clock: &Clock, key: &str) {
+    step(&format!("press {key}"));
     s.key(Key::parse(key).unwrap(), clock.now());
     settle(s, clock);
 }
 
 /// Types text, one key a character.
 pub fn type_text(s: &mut Session<'_, TestBackend>, clock: &Clock, text: &str) {
+    step("type text");
     for c in text.chars() {
         s.key(
             Key::new(
