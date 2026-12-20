@@ -138,6 +138,19 @@ try {
             $failed = $round
             break
         }
+        if ($round -eq 1) {
+            # Says once what a round runs, from nextest's own summary, so a
+            # filter that chose the wrong tests is seen at the start of a
+            # long hunt and not after it.
+            $ran = @(Select-String -LiteralPath $roundLog -SimpleMatch 'tests run:' |
+                    ForEach-Object { $_.Line.Trim() })
+            if ($ran.Count -gt 0) {
+                Write-Output ('Round 1 ran: ' + $ran[-1])
+            }
+            else {
+                Write-Output 'Round 1 passed, but nextest gave no summary line.'
+            }
+        }
         if ($round % 25 -eq 0 -and $round -lt $count) {
             $seconds = [int] $clock.Elapsed.TotalSeconds
             Write-Output "Round $round of $count passed, $seconds s so far."
