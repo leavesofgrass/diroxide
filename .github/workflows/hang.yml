@@ -1,0 +1,80 @@
+# The hang hunt (docs/dev/building.md, "When a test hangs"): chosen tests
+# run many times on GitHub's Windows runner with nextest's hunt profile,
+# to catch a test that stops moving. Plain logs, no color, so they read
+# well in a screen reader. If a round hangs, the log ends with the test's
+# "No new step" lines and the sampler's readings of the stuck process.
+#
+# Started by hand: gh workflow run hang.yml --ref alpha7 -f count=300
+# A push to alpha7 that changes the hunt runs a short hunt of 3 rounds.
+name: Hang hunt
+
+on:
+  workflow_dispatch:
+    inputs:
+      count:
+        description: "Rounds to run, a whole number from 1 to 5000"
+        default: "300"
+      filter:
+        description: "A nextest filter; empty means the two tests that hung. Wider: package(diroxide-tui) | package(diroxide-gui)"
+        default: ""
+      threads:
+        description: "Test threads; empty means nextest's own count"
+        default: ""
+  push:
+    branches: [alpha7]
+    paths:
+      - .github/workflows/hang.yml
+      - scripts/hang-hunt.ps1
+      - .config/nextest.toml
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+  RUST_BACKTRACE: "1"
+  # DIRO_SLOW is not set, so the slow tests skip at once.
+
+jobs:
+  hunt:
+    name: Hang hunt on Windows
+    runs-on: windows-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      # Built once with CI's flags, so each round only runs the tests.
+      - name: Build the test programs
+        run: cargo nextest run --workspace --all-features --no-run
+      # Only reports; changes nothing and downloads nothing.
+      - name: Is a debugger already on the runner
+        shell: pwsh
+        run: |
+          $found = @(Get-ChildItem -Path 'C:/Program Files (x86)/Windows Kits/10/Debuggers' -Filter cdb.exe -Recurse -File -ErrorAction SilentlyContinue)
+          if ($found.Count -gt 0) {
+            Write-Output ("cdb found: " + $found[0].FullName.Replace([char] 92, [char] 47))
+          }
+          else {
+            Write-Output "cdb not found"
+          }
+      # The inputs reach the script through env: only. A push has no
+      # inputs, so the count falls back to 3 there.
+      - name: Hunt
+        shell: pwsh
+        env:
+          HUNT_COUNT: ${{ inputs.count || '3' }}
+          HUNT_FILTER: ${{ inputs.filter }}
+          HUNT_THREADS: ${{ inputs.threads }}
+        run: ./scripts/hang-hunt.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hang-hunt
+          path: ${{ runner.temp }}/hang-hunt
+          if-no-files-found: warn
