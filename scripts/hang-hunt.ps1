@@ -13,6 +13,9 @@
   HUNT_COUNT    the number of rounds, a whole number from 1 to 5000.
   HUNT_FILTER   a nextest filter; empty means the two tests that hung.
   HUNT_THREADS  nextest's test threads; empty means nextest's own count.
+  HUNT_STACKS_AFTER  seconds, a whole number from 20 to 600; empty means
+                45. A test program at least this old is a candidate for
+                stacks (see below).
 
   Each round runs cargo nextest run --workspace --all-features --profile
   hunt with the filter, the same flags as CI's test job, so the test
@@ -27,6 +30,26 @@
   whose processor seconds stand still is waiting on something. The lines
   go to samples.txt in the hunt folder under the runner's temporary
   folder, which the workflow uploads.
+
+  Stacks. On GitHub's runner only (GITHUB_ACTIONS is true), and only when
+  the debugger cdb.exe of this machine's architecture is already there
+  (x64 under Windows Kits\10\Debuggers in the 32-bit program files
+  folder), the sampler also writes the stacks of every thread of a stuck
+  test program to stacks-PID.txt in the hunt folder. It takes them of a
+  program at least HUNT_STACKS_AFTER seconds old whose processor seconds
+  did not change since the sampler's last look at it, or of any program
+  at least twice that old, at most once a program and at most 3 in a
+  hunt. The debugger attaches without taking the program over (-pv),
+  reads symbols only from the test program's own folder (-y), so no
+  symbol server is asked and nothing is downloaded, writes up to 40
+  frames of every thread, and detaches. It shows no window, its input is
+  closed so it cannot wait for typing, and it is stopped after 60
+  seconds. While it is attached it holds the test program's threads
+  still, and while it runs (up to 60 seconds) the sampler writes no
+  samples. If the debugger cannot start or writes nothing, the stacks
+  file says so in one line. At the end, on a pass and on a stop alike,
+  each stacks file is printed, up to 1500 lines of it; the whole file is
+  in the uploaded hunt folder.
 
   Every message puts its meaning first, in words, with no color and no
   symbol that carries meaning. The last line says Pass or Stopped.
@@ -65,6 +88,40 @@ if ($rawThreads -ne '') {
 }
 $threadWords = if ($threads -gt 0) { "$threads" } else { "nextest's own count" }
 
+$rawStacksAfter = "$env:HUNT_STACKS_AFTER".Trim()
+$stacksAfter = 45
+if ($rawStacksAfter -ne '') {
+    if ($rawStacksAfter -notmatch '^[0-9]{1,3}$' -or [int] $rawStacksAfter -lt 20 -or [int] $rawStacksAfter -gt 600) {
+        Write-Output "Refused: the stacks limit must be empty or a whole number from 20 to 600, not '$rawStacksAfter'."
+        exit 2
+    }
+    $stacksAfter = [int] $rawStacksAfter
+}
+
+# The debugger for this machine, only if it is already there. Nothing is
+# installed or downloaded for it.
+$debugger = ''
+if ("$env:GITHUB_ACTIONS" -ne 'true') {
+    $debuggerWords = 'Not on GitHub Actions, so no stacks will be taken.'
+}
+else {
+    $arch = "$env:PROCESSOR_ARCHITECTURE"
+    $archFolder = if ($arch -eq 'AMD64') { 'x64' } else { $arch.ToLowerInvariant() }
+    $programFiles32 = "${env:ProgramFiles(x86)}"
+    if ($archFolder -ne '' -and $programFiles32 -ne '') {
+        $candidate = [System.IO.Path]::Combine($programFiles32, 'Windows Kits', '10', 'Debuggers', $archFolder, 'cdb.exe')
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+            $debugger = $candidate
+        }
+    }
+    if ($debugger -eq '') {
+        $debuggerWords = 'No debugger for this machine was found; no stacks will be taken.'
+    }
+    else {
+        $debuggerWords = "Debugger for the stacks: $debugger"
+    }
+}
+
 $temp = $env:RUNNER_TEMP
 if ([string]::IsNullOrEmpty($temp)) {
     $temp = [System.IO.Path]::GetTempPath()
@@ -78,9 +135,16 @@ Set-Content -LiteralPath $samplesFile -Value 'Samples of test programs older tha
 Write-Output "Hang hunt: $count rounds of $filterWords."
 Write-Output "Test threads: $threadWords."
 Write-Output "Samples go to: $samplesFile"
+Write-Output "Stacks are taken of a test older than $stacksAfter s."
+Write-Output $debuggerWords
 
-$sampler = Start-Job -ArgumentList $samplesFile -ScriptBlock {
-    param($out)
+$sampler = Start-Job -ArgumentList $samplesFile, $huntDir, $debugger, $stacksAfter -ScriptBlock {
+    param($out, $dir, $debugger, $limit)
+    # A job does not inherit the script's error preference or strict mode,
+    # so what must be caught says -ErrorAction Stop itself.
+    $lastCpu = @{}
+    $done = New-Object 'System.Collections.Generic.List[int]'
+    $written = 0
     while ($true) {
         $now = Get-Date
         $procs = @()
@@ -110,6 +174,103 @@ $sampler = Start-Job -ArgumentList $samplesFile -ScriptBlock {
             $fields = @($now.ToString('HH:mm:ss'), $name, $p.ProcessId, $age, $cpu, $p.ThreadCount)
             $line = '{0} {1}, process {2}, age {3} s, processor {4} s, threads {5}' -f $fields
             Add-Content -LiteralPath $out -Value $line -Encoding utf8
+
+            # Stacks: of a program old enough whose processor seconds stood
+            # still since the last look, or of one twice as old whatever
+            # they do; once a program, 3 in a hunt.
+            $procId = [int] $p.ProcessId
+            $previous = $null
+            if ($lastCpu.ContainsKey($procId)) {
+                $previous = $lastCpu[$procId]
+            }
+            $lastCpu[$procId] = $cpu
+            if ([string]::IsNullOrEmpty($debugger) -or $written -ge 3 -or $done.Contains($procId) -or $age -lt $limit) {
+                continue
+            }
+            $still = ($null -ne $previous) -and ($previous -eq $cpu)
+            if (-not $still -and $age -lt 2 * $limit) {
+                continue
+            }
+            $done.Add($procId)
+            $written++
+            $lines = New-Object 'System.Collections.Generic.List[string]'
+            $symbols = ''
+            $exe = "$($p.ExecutablePath)"
+            if ($exe -ne '') {
+                $symbols = [System.IO.Path]::GetDirectoryName($exe)
+            }
+            if ([string]::IsNullOrEmpty($symbols)) {
+                $symbols = ''
+                $lines.Add("Stacks of $line; the program's path was not known, so no symbol folder was given.")
+            }
+            else {
+                $lines.Add("Stacks of $line")
+            }
+            $stacksFile = ''
+            try {
+                $stacksFile = Join-Path $dir ('stacks-{0}.txt' -f $procId) -ErrorAction Stop
+                $info = New-Object System.Diagnostics.ProcessStartInfo
+                $info.FileName = $debugger
+                $info.ArgumentList.Add('-pv')
+                $info.ArgumentList.Add('-p')
+                $info.ArgumentList.Add("$procId")
+                if ($symbols -ne '') {
+                    $info.ArgumentList.Add('-y')
+                    $info.ArgumentList.Add($symbols)
+                }
+                $info.ArgumentList.Add('-c')
+                # 0n40 is decimal 40: the debugger reads a bare number as hex.
+                $info.ArgumentList.Add('~*k 0n40; qd')
+                $info.UseShellExecute = $false
+                $info.CreateNoWindow = $true
+                $info.RedirectStandardOutput = $true
+                $info.RedirectStandardError = $true
+                $info.RedirectStandardInput = $true
+                $run = [System.Diagnostics.Process]::Start($info)
+                $outRead = $run.StandardOutput.ReadToEndAsync()
+                $errRead = $run.StandardError.ReadToEndAsync()
+                # End of file at once, so the debugger cannot wait for typing.
+                $run.StandardInput.Close()
+                $stopped = $false
+                if (-not $run.WaitForExit(60000)) {
+                    $stopped = $true
+                    try {
+                        $run.Kill($true)
+                    }
+                    catch {
+                        $lines.Add('The debugger could not be stopped: ' + $_.Exception.Message)
+                    }
+                    $null = $run.WaitForExit(5000)
+                }
+                $text = ''
+                if ($outRead.Wait(5000)) {
+                    $text += $outRead.Result
+                }
+                if ($errRead.Wait(5000)) {
+                    $text += $errRead.Result
+                }
+                if ($text.Trim() -eq '') {
+                    $lines.Add('The debugger wrote nothing.')
+                }
+                else {
+                    $lines.Add($text.TrimEnd())
+                }
+                if ($stopped) {
+                    $lines.Add('The debugger did not end within 60 s and was stopped.')
+                }
+            }
+            catch {
+                $lines.Add('The debugger could not be run: ' + $_.Exception.Message)
+            }
+            try {
+                if ($stacksFile -eq '') {
+                    $stacksFile = [System.IO.Path]::Combine($dir, ('stacks-{0}.txt' -f $procId))
+                }
+                Set-Content -LiteralPath $stacksFile -Value $lines -Encoding utf8 -ErrorAction Stop
+            }
+            catch {
+                Add-Content -LiteralPath $out -Value ('Stacks file not written: ' + $_.Exception.Message) -Encoding utf8 -ErrorAction SilentlyContinue
+            }
         }
         Start-Sleep -Seconds 10
     }
@@ -162,6 +323,15 @@ finally {
     Remove-Job -Job $sampler -Force -ErrorAction SilentlyContinue
 }
 
+# Prints each stacks file the sampler wrote, up to 1500 lines of it.
+function Write-Stacks {
+    $files = @(Get-ChildItem -LiteralPath $huntDir -Filter 'stacks-*.txt' -File | Sort-Object -Property Name)
+    foreach ($file in $files) {
+        Write-Output "Stacks of a test program, from $($file.Name). The whole file is also in the hang-hunt artifact."
+        Get-Content -LiteralPath $file.FullName -TotalCount 1500
+    }
+}
+
 $seconds = [int] $clock.Elapsed.TotalSeconds
 if ($failed -gt 0) {
     Write-Output "Stopped at round $failed of ${count}: a test failed or hung."
@@ -169,7 +339,9 @@ if ($failed -gt 0) {
     Get-Content -LiteralPath $roundLog
     Write-Output 'The sampler, last 60 lines:'
     Get-Content -LiteralPath $samplesFile -Tail 60
+    Write-Stacks
     exit 1
 }
+Write-Stacks
 Write-Output "Pass: $count of $count rounds in $seconds s, no hang and no failure."
 exit 0
