@@ -20,6 +20,10 @@ These are for people who build diroxide; the program itself does not change.
 - The terminal's and the window's integration tests name their steps as they go. When a test names no new step for 30 seconds, its output says so in words, with the last step and the two before it, for example "No new step for 30 s. Last: step 12, settle begins." A test that passes, or fails in the ordinary way, shows nothing new.
 - A Hang hunt workflow runs chosen tests many times on GitHub's Windows runner, by default the two that once hung for 600 seconds, with a new `hunt` profile for nextest and a script, `scripts/hang-hunt.ps1`, that also reads the stuck test's processor time. [Building](docs/dev/building.md) says how to start one and what its lines mean. When a test program stands still, the hunt also writes the stacks of its threads with the debugger already on the runner, after the number of seconds in its new `stacks_after` input; nothing is downloaded for them.
 
+### A rare freeze on Windows when a folder stops being watched
+
+- On Windows the program could, rarely, stop answering when a panel left a folder at the same instant another part of the program opened or removed one. The file watching library, `notify` 8.2.0 and 8.2.1, closed a watched folder's handle before that watch's last notice had run. Windows could then give the same handle number to the other part, and both waited forever. The lock files of the program and of the five plugins now hold `notify` 8.2.2, where the library's authors fixed this. It was found as a test that hung three times in six busy hunts of up to 300 rounds each on GitHub's Windows runner; nobody reported it from use.
+
 ## 0.1.0-alpha.6
 
 Alpha 6 follows alpha 5 and was released on Wednesday, December 16, 2026: saved tasks, scripts saved from a plan, the folder tree, extended attributes, music tags, rename by a file's details, duplicates replaced by links or deleted for good, new disk images, GitHub commands in the git plugin, phones over USB, and the follow-ups to alpha 5. No real phone, no real GitHub account and no real scheduler took part in the checks.
