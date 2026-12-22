@@ -127,7 +127,9 @@ reflink-copy = "0.1.30"
 # Watching, trash, volumes, folders, hashing. trash 5.2.9 is the version
 # spikes four and six measured; it is used only behind the trash gate
 # (plan section 5.12). Keep sysinfo on its default features.
-notify = "8.2.0"
+# notify stays at 8.2.2 or newer: 8.2.0 and 8.2.1 can freeze on Windows
+# when a watch stops (plan answers 184 to 186).
+notify = "8.2.2"
 # Without its default chrono feature, which reaches a C build dependency
 # through a Haiku-only time-zone crate (W1a's contract request 1).
 trash = { version = "=5.2.9", default-features = false, features = ["coinit_apartmentthreaded"] }

@@ -22,7 +22,7 @@ These are for people who build diroxide; the program itself does not change.
 
 ### A rare freeze on Windows when a folder stops being watched
 
-- On Windows the program could, rarely, stop answering when a panel left a folder at the same instant another part of the program opened or removed one. The file watching library, `notify` 8.2.0 and 8.2.1, closed a watched folder's handle before that watch's last notice had run. Windows could then give the same handle number to the other part, and both waited forever. The lock files of the program and of the five plugins now hold `notify` 8.2.2, where the library's authors fixed this. It was found as a test that hung three times in six busy hunts of up to 300 rounds each on GitHub's Windows runner; nobody reported it from use.
+- On Windows the program could, rarely, stop answering when a panel left a folder at the same instant another part of the program opened or removed one. The file watching library, `notify` 8.2.0 and 8.2.1, closed a watched folder's handle before that watch's last notice had run. Windows could then give the same handle number to the other part, and both waited forever. The lock files of the program and of the five plugins now hold `notify` 8.2.2, where the library's authors fixed this, and the manifest asks for 8.2.2 or newer, so a build made without the lock files cannot pick an older release. It was found as a test that hung three times in six busy hunts of up to 300 rounds each on GitHub's Windows runner; nobody reported it from use.
 
 ## 0.1.0-alpha.6
 
