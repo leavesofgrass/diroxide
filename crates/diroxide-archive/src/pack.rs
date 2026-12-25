@@ -149,13 +149,14 @@ pub fn takes_password(format: ArchiveFormat) -> bool {
 
 /// The excludes, compiled: a pattern with a `/` inside matches the stored
 /// path, any other matches the name (with `/` at an end for folders).
-struct Excludes {
+pub(crate) struct Excludes {
     names: Vec<Pattern>,
     paths: Vec<Glob>,
 }
 
 impl Excludes {
-    fn new(patterns: &[String]) -> Result<Self, VfsError> {
+    /// Compiles the patterns; one that cannot be read is refused in words.
+    pub(crate) fn new(patterns: &[String]) -> Result<Self, VfsError> {
         let mut names = Vec::new();
         let mut paths = Vec::new();
         for text in patterns {
@@ -207,6 +208,176 @@ fn stored_path(store: StorePaths, source: &Place, relative: &str, leaf: &str) ->
     }
 }
 
+/// What a walk of sources needs to know besides the sources.
+pub(crate) struct SourceWalk<'a> {
+    /// The archive the entries go into: left out when a source holds it.
+    pub(crate) destination: &'a Place,
+    /// The patterns that leave entries out.
+    pub(crate) excludes: &'a Excludes,
+    /// Which part of each path is stored.
+    pub(crate) store_paths: StorePaths,
+    /// Whether owner names are kept (tar only).
+    pub(crate) keep_owner: bool,
+    /// For a format that holds only files (xz): the refusal said, whole,
+    /// at the first folder or link that would be stored. `None` takes all.
+    pub(crate) files_only: Option<String>,
+}
+
+/// What a walk of sources found: `items` and `write_items` match by
+/// number.
+#[derive(Debug, Default)]
+pub(crate) struct Walked {
+    /// The entries that go in, in the order they are written.
+    pub(crate) items: Vec<PackItem>,
+    /// The same entries as the writer needs them. None is marked plain, so
+    /// a job with a password locks every file among them.
+    pub(crate) write_items: Vec<WriteItem>,
+    /// The entries left out, with the reason in words.
+    pub(crate) left_out: Vec<(Place, String)>,
+}
+
+/// Walks every source through its provider, a folder with all it holds,
+/// in name order, a folder before its members and no link followed.
+/// Nothing is read but the listings. A source that is missing, a folder
+/// that cannot be listed and a cancel stop the walk with their error.
+///
+/// Left out, with the reason in [`Walked::left_out`]:
+/// - the destination itself, which cannot hold itself;
+/// - what a pattern leaves out, and all a folder so left out holds;
+/// - a folder deeper than [`MAX_DEPTH`], so a walk always ends;
+/// - a link whose target cannot be read, since a link is stored as its
+///   target and would come back broken;
+/// - a device or another special entry, which holds no bytes to store;
+/// - a stored path met already, upper and lower case alike, since the two
+///   would be one file on Windows; the first one met stays. Only the
+///   sources are compared, never what an old archive holds.
+///
+/// Left out with no word at all, so a caller that must account for every
+/// entry has to look for them itself:
+/// - diroxide's own temporary files, a pack's temporary archive
+///   ([`is_pack_temp`]) and a copy's unfinished file: they are another
+///   job's, or a crash's, and are gone soon;
+/// - an entry whose name no place can hold;
+/// - with [`StorePaths::NamesOnly`], every folder's own entry: its members
+///   are stored without it.
+pub(crate) fn walk_sources(
+    registry: &Registry,
+    sources: &[Place],
+    walk: &SourceWalk<'_>,
+    ctx: &OpContext,
+) -> Result<Walked, ArchiveError> {
+    let mut items = Vec::new();
+    let mut write_items = Vec::new();
+    let mut left_out = Vec::new();
+    let mut names = HashSet::new();
+    for source in sources {
+        ctx.check()?;
+        let source_provider = registry.resolve(source)?;
+        let entry = source_provider.stat(source, ctx)?;
+        let leaf = source.name().unwrap_or("item").to_owned();
+        let mut stack = vec![(source.clone(), entry, leaf.clone(), 0usize)];
+        while let Some((place, entry, relative, depth)) = stack.pop() {
+            ctx.check()?;
+            if place == *walk.destination {
+                left_out.push((place, "the archive being made".to_owned()));
+                continue;
+            }
+            let entry_name = place.name().unwrap_or(&leaf).to_owned();
+            if is_pack_temp(&entry_name) || diroxide_vfs::names::is_unfinished(&entry_name) {
+                continue;
+            }
+            let folder_entry = entry.kind == EntryKind::Folder && entry.link.is_none();
+            if walk
+                .excludes
+                .leaves_out(&entry_name, &relative, folder_entry)
+            {
+                left_out.push((place, "left out by a pattern".to_owned()));
+                continue;
+            }
+            let stored = stored_path(walk.store_paths, source, &relative, &entry_name);
+            let kind = match entry.kind {
+                EntryKind::Folder if entry.link.is_some() => EntryKind::Link,
+                EntryKind::File | EntryKind::Archive => EntryKind::File,
+                other => other,
+            };
+            match kind {
+                EntryKind::Folder => {
+                    if depth >= MAX_DEPTH {
+                        left_out.push((place, "too deep to pack".to_owned()));
+                        continue;
+                    }
+                    let mut children = source_provider.list(&place, ctx)?;
+                    // Written in name order, so the archive's order is the
+                    // same on every platform.
+                    children.sort_by(|a, b| b.name.cmp(&a.name));
+                    for child in children {
+                        let Ok(child_place) = place.join(&child.name) else {
+                            continue;
+                        };
+                        let child_relative = format!("{relative}/{}", child.name);
+                        stack.push((child_place, child, child_relative, depth + 1));
+                    }
+                    if walk.store_paths == StorePaths::NamesOnly {
+                        continue;
+                    }
+                }
+                EntryKind::Link if entry.link.is_none() => {
+                    left_out.push((place, "a link whose target cannot be read".to_owned()));
+                    continue;
+                }
+                EntryKind::Special => {
+                    left_out.push((place, "device or special entry, not packed".to_owned()));
+                    continue;
+                }
+                _ => {}
+            }
+            if let Some(line) = &walk.files_only
+                && kind != EntryKind::File
+            {
+                return Err(ArchiveError::Refused(line.clone()));
+            }
+            if !names.insert(stored.to_lowercase()) {
+                left_out.push((place, format!("{stored} is in the archive already")));
+                continue;
+            }
+            let item_kind = match kind {
+                EntryKind::Folder => ItemKind::Folder,
+                EntryKind::Link => ItemKind::Link(
+                    entry
+                        .link
+                        .as_ref()
+                        .map(|l| l.target.clone())
+                        .unwrap_or_default(),
+                ),
+                _ => ItemKind::File,
+            };
+            let size = if kind == EntryKind::File {
+                entry.size.unwrap_or(0)
+            } else {
+                0
+            };
+            write_items.push(write_item(
+                &stored,
+                item_kind,
+                size,
+                &entry,
+                walk.keep_owner,
+            ));
+            items.push(PackItem {
+                source: place,
+                name: stored,
+                kind,
+                size,
+            });
+        }
+    }
+    Ok(Walked {
+        items,
+        write_items,
+        left_out,
+    })
+}
+
 /// Plans a pack: checks the format's limits (one file for xz, no password
 /// for tar), walks every source through its provider without following
 /// links, applies the excludes, leaves out the archive itself and what
@@ -254,106 +425,23 @@ pub fn plan_pack(
         return Err(VfsError::PermissionDenied.into());
     }
     let excludes = Excludes::new(&request.exclude)?;
-    let mut plan_items = Vec::new();
-    let mut write_items = Vec::new();
-    let mut left_out = Vec::new();
-    let mut names = HashSet::new();
-    for source in &request.sources {
-        ctx.check()?;
-        let source_provider = registry.resolve(source)?;
-        let entry = source_provider.stat(source, ctx)?;
-        let leaf = source.name().unwrap_or("item").to_owned();
-        let mut stack = vec![(source.clone(), entry, leaf.clone(), 0usize)];
-        while let Some((place, entry, relative, depth)) = stack.pop() {
-            ctx.check()?;
-            if place == request.destination {
-                left_out.push((place, "the archive being made".to_owned()));
-                continue;
-            }
-            let entry_name = place.name().unwrap_or(&leaf).to_owned();
-            if is_pack_temp(&entry_name) || diroxide_vfs::names::is_unfinished(&entry_name) {
-                continue;
-            }
-            let folder_entry = entry.kind == EntryKind::Folder && entry.link.is_none();
-            if excludes.leaves_out(&entry_name, &relative, folder_entry) {
-                left_out.push((place, "left out by a pattern".to_owned()));
-                continue;
-            }
-            let stored = stored_path(request.store_paths, source, &relative, &entry_name);
-            let kind = match entry.kind {
-                EntryKind::Folder if entry.link.is_some() => EntryKind::Link,
-                EntryKind::File | EntryKind::Archive => EntryKind::File,
-                other => other,
-            };
-            match kind {
-                EntryKind::Folder => {
-                    if depth >= MAX_DEPTH {
-                        left_out.push((place, "too deep to pack".to_owned()));
-                        continue;
-                    }
-                    let mut children = source_provider.list(&place, ctx)?;
-                    // Written in name order, so the archive's order is the
-                    // same on every platform.
-                    children.sort_by(|a, b| b.name.cmp(&a.name));
-                    for child in children {
-                        let Ok(child_place) = place.join(&child.name) else {
-                            continue;
-                        };
-                        let child_relative = format!("{relative}/{}", child.name);
-                        stack.push((child_place, child, child_relative, depth + 1));
-                    }
-                    if request.store_paths == StorePaths::NamesOnly {
-                        continue;
-                    }
-                }
-                EntryKind::Link if entry.link.is_none() => {
-                    left_out.push((place, "a link whose target cannot be read".to_owned()));
-                    continue;
-                }
-                EntryKind::Special => {
-                    left_out.push((place, "device or special entry, not packed".to_owned()));
-                    continue;
-                }
-                _ => {}
-            }
-            if format == ArchiveFormat::Xz && kind != EntryKind::File {
-                return Err(refuse("xz holds one file. Use tar.xz."));
-            }
-            if !names.insert(stored.to_lowercase()) {
-                left_out.push((place, format!("{stored} is in the archive already")));
-                continue;
-            }
-            let item_kind = match kind {
-                EntryKind::Folder => ItemKind::Folder,
-                EntryKind::Link => ItemKind::Link(
-                    entry
-                        .link
-                        .as_ref()
-                        .map(|l| l.target.clone())
-                        .unwrap_or_default(),
-                ),
-                _ => ItemKind::File,
-            };
-            let size = if kind == EntryKind::File {
-                entry.size.unwrap_or(0)
-            } else {
-                0
-            };
-            write_items.push(write_item(
-                &stored,
-                item_kind,
-                size,
-                &entry,
-                request.keep_owner,
-            ));
-            plan_items.push(PackItem {
-                source: place,
-                name: stored,
-                kind,
-                size,
-            });
-        }
-    }
+    let Walked {
+        items: plan_items,
+        mut write_items,
+        left_out,
+    } = walk_sources(
+        registry,
+        &request.sources,
+        &SourceWalk {
+            destination: &request.destination,
+            excludes: &excludes,
+            store_paths: request.store_paths,
+            keep_owner: request.keep_owner,
+            files_only: (format == ArchiveFormat::Xz)
+                .then(|| refuse("xz holds one file. Use tar.xz.").to_string()),
+        },
+        ctx,
+    )?;
     if format == ArchiveFormat::Xz && plan_items.len() != 1 {
         return Err(refuse("xz holds one file. Use tar.xz."));
     }
