@@ -576,14 +576,21 @@ pub fn run(args: &SearchArgs, out: &mut dyn Write) -> Result<i32, CliError> {
         .as_ref()
         .map(|paths| diroxide_config::load_settings(paths).value)
         .unwrap_or_default();
-    let registry = registry_for(&settings.archives, paths.as_ref());
+    // Only a search that enters archives needs the spool folder.
+    let spool = paths.as_ref().filter(|_| args.archives);
+    let registry = registry_for(&settings.archives, spool);
     run_with(args, out, &registry, &clock, &here)
 }
 
 /// The registry a search runs on: the local provider, and the archive
 /// provider with the `[archives]` table's limits and the spool folder of
-/// `paths`, as the panels have them.
+/// `paths`, as the panels have them. The spool folder is made here, since
+/// the archive provider writes into it and never makes it; when it cannot
+/// be made, a large archive inside an archive counts as unreadable.
 fn registry_for(settings: &ArchiveSettings, paths: Option<&Paths>) -> Arc<Registry> {
+    if let Some(paths) = paths {
+        let _ = std::fs::create_dir_all(settings.spool_dir(paths));
+    }
     let provider = diroxide_app::archives::provider(settings, paths);
     diroxide_app::archives::install(&Registry::with_local(), provider).0
 }

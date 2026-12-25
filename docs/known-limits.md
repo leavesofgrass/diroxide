@@ -135,6 +135,7 @@ Each item below was planned for alpha 4, is known, and was left for a later alph
 - A search inside archives skips locked archives and archives that need 7-Zip, and says how many. It asks for no password and starts no program. A damaged archive, or one that uses something diroxide does not read, counts as "1 folder unreadable."
 - In a search inside archives, a member whose reading fails partway, at a limit or at damaged data, counts as "1 file unreadable." Only a limit found before the reading starts is said as "too large to read".
 - A folder of an archive with more than 500,000 entries is searched up to that number, and the summary does not say so.
+- An archive over 64 MiB that lies inside another archive (the `archives.spool_memory_mib` setting) is unpacked to the spool folder before it is searched. The program does not make that folder yet, so where it is missing the search counts such an archive as "1 folder unreadable." `diro search --archives` makes the folder.
 - A search inside archives enters an online-only archive, which can make the cloud program download it.
 - Results inside an archive are copied from one archive at a time, and never moved. Enter on one does not open it in another program. F3 views it.
 - In a search, `selected` and `bookmarked` are left undecided, because a search has no panel. `empty` on a folder reads that folder when asked.
