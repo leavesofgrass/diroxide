@@ -8,6 +8,7 @@
 use diroxide_archive::{FolderRule, UnpackRequest};
 use diroxide_core::{Command, Effect, JobKind, Message, Place, Redraw, Side};
 
+use super::plugin_lists::{under_list_row, under_list_words};
 use super::{App, Flow, Purpose, Then};
 use crate::commands::ids;
 use crate::dialog::{Dialog, with_default_no};
@@ -251,11 +252,28 @@ impl App {
     fn confirm_archive(&mut self, plan: Box<ArchivePlan>) -> Vec<Effect> {
         let job = plan.job();
         let confirm = self.flows.get(&job).is_none_or(|flow| flow.confirm);
-        if !confirm {
+        // Into a folder hidden under a list: asked whatever the settings
+        // say, and named.
+        let under = match plan.as_ref() {
+            ArchivePlan::Unpack { plan, .. } => Some(plan.chosen.clone()),
+            ArchivePlan::Pack { plan, .. } => plan.destination.parent(),
+            ArchivePlan::Rewrite { .. } => None,
+        }
+        .filter(|to| self.goes_under_list(to));
+        if !confirm && under.is_none() {
             return self.run_archive(*plan);
         }
-        let question = with_default_no(plan.question());
-        let mut listing = Vec::new();
+        let mut question = plan.question();
+        if let Some(to) = &under {
+            // An unpack that makes no folder of its own names this one.
+            let before = match plan.as_ref() {
+                ArchivePlan::Unpack { plan, .. } if plan.made_folder.is_none() => Some("into"),
+                _ => None,
+            };
+            question.text = under_list_words(&question.text, to, before);
+        }
+        let question = with_default_no(question);
+        let mut listing: Vec<String> = under.iter().map(under_list_row).collect();
         if let Some(note) = self.flows.get(&job).and_then(|f| f.note.clone()) {
             listing.push(note);
         }

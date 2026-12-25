@@ -740,6 +740,9 @@ impl App {
     }
 
     pub(super) fn this_in_other(&mut self) -> Vec<Effect> {
+        if let Some(refused) = self.this_list_refusal() {
+            return vec![self.say(refused)];
+        }
         let side = self.active;
         let place = self.panel(side).place().clone();
         let focus = self.panel(side).list().focused().map(|r| r.id.clone());

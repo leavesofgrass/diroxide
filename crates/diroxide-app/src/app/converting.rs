@@ -18,6 +18,7 @@ use diroxide_core::clock::describe_time;
 use diroxide_core::{Command, Effect, JobKind, ListModel, ListRow, Message, Place, Redraw, Side};
 use diroxide_ops::convert::KeptReport;
 
+use super::plugin_lists::{under_list_row, under_list_words};
 use super::{App, Flow, Purpose, Then};
 use crate::commands::ids;
 use crate::conversions::{ConvertAsk, ConvertNote, PlanToRun, RecipeChoice, SharedTypes};
@@ -259,8 +260,15 @@ impl App {
             }
             return vec![self.say(Message::info(text))];
         }
-        let question = with_default_no(plan.question());
-        let listing = plan.lines();
+        let mut question = plan.question();
+        let mut listing = plan.lines();
+        // Into a folder hidden under a list: named, since nothing else in
+        // this question does.
+        if self.goes_under_list(&plan.destination) {
+            question.text = under_list_words(&question.text, &plan.destination, None);
+            listing.insert(0, under_list_row(&plan.destination));
+        }
+        let question = with_default_no(question);
         self.open_dialog(
             Dialog::Confirm {
                 question,

@@ -845,8 +845,12 @@ impl App {
     /// screen over, so its line says how to come back first; the GUI's
     /// shell runs in a terminal window of its own while diroxide stays,
     /// so the GUI hears only "Started a shell in work" when it has (lane
-    /// A5): the app knows the keymap column it runs with.
+    /// A5): the app knows the keymap column it runs with. Refused when the
+    /// folder is hidden under a list.
     pub(super) fn shell_here(&mut self) -> Vec<Effect> {
+        if let Some(refused) = self.this_list_refusal() {
+            return vec![self.say(refused)];
+        }
         let side = self.active;
         let spawn = self.spawn_for(side, SpawnKind::Shell);
         self.request(Request::Spawn(Box::new(spawn)));
