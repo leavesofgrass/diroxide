@@ -56,6 +56,11 @@ pub(crate) struct WriteItem {
     /// member stored, as an EPUB's or an OpenDocument's `mimetype` must
     /// be.
     pub(crate) stored: bool,
+    /// Written plain even when the job has a password (zip only): a
+    /// rewrite keeps a plain file plain beside the locked ones. `false`
+    /// is a file locked whenever [`Settings::password`] is set, as every
+    /// file of a new archive is. Folders and links are never locked.
+    pub(crate) plain: bool,
 }
 
 impl WriteItem {
@@ -292,7 +297,8 @@ pub(crate) fn dos_time(time: Option<Timestamp>) -> zip::DateTime {
 }
 
 /// Writes a zip: deflate at the level's number, AES-256 when a password
-/// is set (ZipCrypto never), data descriptors so the sink needs no seek,
+/// is set and the item is not marked plain (ZipCrypto never), folders and
+/// links unlocked, data descriptors so the sink needs no seek,
 /// zip64 for a member of 4 GiB or more, times from the sources, Unix
 /// modes, links as links.
 pub(crate) fn write_zip<W: Write>(
@@ -325,7 +331,7 @@ pub(crate) fn write_zip<W: Write>(
                         .compression_level(level)
                 }
                 .large_file(item.size >= u64::from(u32::MAX));
-                let started = match settings.password {
+                let started = match settings.password.filter(|_| !item.plain) {
                     Some(password) => zip.start_file(
                         item.name.as_str(),
                         options.with_aes_encryption(zip::AesMode::Aes256, password),
@@ -600,6 +606,7 @@ mod tests {
             mode: Some(0o640),
             owner: None,
             stored: false,
+            plain: false,
         }
     }
 

@@ -8,9 +8,12 @@
 //! in its place, the old archive to the trash, so Undo is the trash.
 //!
 //! What a rewrite keeps: every member's path, bytes, time and mode, the
-//! members' order, links as links, and the password (one prompt for the
-//! job, used to read the old members and to lock the new ones with
-//! AES-256). What it loses, said in the plan's rows before the question:
+//! members' order, links as links, and each file locked or plain as it
+//! was (the owner's answer 194): one prompt for the job, its password used
+//! to read the locked members and to lock those same files again with
+//! AES-256, while a plain file is written plain. A locked link is written
+//! unlocked, as every link is. What it loses, said in the plan's rows
+//! before the question:
 //! the zip's comments and extra fields, the compression choices (every
 //! compressed file is compressed again at the normal level; a stored one
 //! stays stored, as an EPUB's `mimetype` must), older copies of a
@@ -46,7 +49,7 @@ use crate::request::{CompressionLevel, StorePaths};
 use crate::run_pack::run_pack;
 use crate::secrets::JobSecrets;
 use crate::unpack::{Room, drive_of};
-use crate::write::{Contents, ItemKind, WriteItem};
+use crate::write::{Contents, ItemKind, PackFailure, WriteItem};
 
 /// The formats a rewrite may change: zip only (the owner's answer 114).
 /// Adding 7z or the tars here is the one line that enables them; their
@@ -76,6 +79,10 @@ pub const PASSWORD_ONCE: &str = "Password: asked once, kept for the job";
 /// The note of an archive with ZipCrypto members.
 pub const ZIPCRYPTO_UPGRADED: &str = "ZipCrypto members become AES-256";
 
+/// The note of an archive with locked links: a link is never written
+/// locked, so its target can be read in the new archive.
+pub const LINKS_UNLOCKED: &str = "Locked links are written unlocked";
+
 /// The row when the old archive goes to the trash.
 pub const OLD_TO_TRASH: &str = "Old copy: to the trash, Undo restores";
 
@@ -94,6 +101,10 @@ pub(crate) struct FromIndex {
     /// Each item's record in the old archive, by the item's number; `None`
     /// for a folder the rewrite makes.
     pub(crate) records: Vec<Option<u32>>,
+    /// The links, by item number, whose targets the listing could not
+    /// give: a locked link's target needs the job's password. The run
+    /// reads them before it writes ([`IndexContents::with_link_targets`]).
+    pub(crate) unread_links: Vec<usize>,
 }
 
 /// The members' bytes of a rewrite, read by record from the old archive
@@ -127,6 +138,44 @@ impl<'a> IndexContents<'a> {
             records: &source.records,
             ctx,
         })
+    }
+
+    /// The plan with the targets of its unread links filled in, each read
+    /// from the old archive with the job's password. A target that cannot
+    /// be read, or is longer than the limit, stops the job with the link's
+    /// number and the cause, so a link is never written with a target it
+    /// did not have.
+    pub(crate) fn with_link_targets(
+        &self,
+        plan: &PackPlan,
+        unread: &[usize],
+    ) -> Result<PackPlan, PackFailure> {
+        let mut filled = plan.clone();
+        for &n in unread {
+            let target = self
+                .link_target(n)
+                .map_err(|error| PackFailure::Source(n, error))?;
+            if let Some(item) = filled.write_items.get_mut(n) {
+                item.kind = ItemKind::Link(target);
+            }
+        }
+        Ok(filled)
+    }
+
+    /// Item `n`'s link target, read as the listing reads an unlocked one.
+    fn link_target(&self, n: usize) -> Result<String, VfsError> {
+        let max = self.archives.limits().max_link_target_bytes;
+        let mut target = Vec::new();
+        self.open(n)?
+            .take(max as u64 + 1)
+            .read_to_end(&mut target)
+            .map_err(crate::guard::from_io)?;
+        if target.len() > max {
+            return Err(VfsError::Unsafe {
+                why: format!("a link's target is longer than {max} bytes"),
+            });
+        }
+        Ok(String::from_utf8_lossy(&target).into_owned())
     }
 }
 
@@ -362,6 +411,9 @@ pub fn plan_rewrite(
     if built.weak {
         notes.push(ZIPCRYPTO_UPGRADED.to_owned());
     }
+    if built.locked_links {
+        notes.push(LINKS_UNLOCKED.to_owned());
+    }
     notes.extend(built.dropped_lines());
     let keeps_old = provider.capabilities(archive).trash;
     let count_of = |kind: EntryKind| built.items.iter().filter(|i| i.kind == kind).count() as u64;
@@ -401,6 +453,7 @@ pub fn plan_rewrite(
             archive: archive.clone(),
             key: opened.key().clone(),
             records: built.records,
+            unread_links: built.unread_links,
         }),
     };
     Ok(RewritePlan {
@@ -485,7 +538,9 @@ struct Built {
     items: Vec<PackItem>,
     write_items: Vec<WriteItem>,
     records: Vec<Option<u32>>,
+    unread_links: Vec<usize>,
     locked: Option<u32>,
+    locked_links: bool,
     weak: bool,
     removed: u64,
     older_copies: u64,
@@ -565,12 +620,18 @@ fn build_items(
         }
         let modified = record.modified().map(|secs| Timestamp::from_unix(secs, 0));
         let mode = record.mode().map(|m| m & 0o7777);
+        let encrypted = record.flags.contains(RecordFlags::ENCRYPTED);
         let (kind, item_kind) = match record.kind {
             // A folder only a member's path implies stays implied.
             RecordKind::Folder if record.flags.contains(RecordFlags::SYNTHESIZED) => continue,
             RecordKind::Folder => (EntryKind::Folder, ItemKind::Folder),
             RecordKind::Link => {
-                let target = index.link_target(id).unwrap_or_default().to_owned();
+                let target = index.link_target(id);
+                if target.is_none() {
+                    built.unread_links.push(built.items.len());
+                }
+                built.locked_links |= encrypted;
+                let target = target.unwrap_or_default().to_owned();
                 (EntryKind::Link, ItemKind::Link(target))
             }
             RecordKind::Special => {
@@ -585,13 +646,15 @@ fn build_items(
                         spell_out(&path)
                     )));
                 }
-                if record.flags.contains(RecordFlags::ENCRYPTED) && built.locked.is_none() {
-                    built.locked = Some(id);
-                }
                 built.weak |= record.flags.contains(RecordFlags::WEAK_CRYPTO);
                 (EntryKind::File, ItemKind::File)
             }
         };
+        // The first locked entry, a file or a link, is the one the
+        // password is tried on.
+        if encrypted && kind != EntryKind::Folder && built.locked.is_none() {
+            built.locked = Some(id);
+        }
         let size = if kind == EntryKind::File {
             record.size
         } else {
@@ -605,6 +668,7 @@ fn build_items(
             mode,
             owner: None,
             stored: kind == EntryKind::File && stored(id),
+            plain: !encrypted,
         });
         built.items.push(PackItem {
             source: member_place(archive, &index.path(id)),
@@ -624,6 +688,7 @@ fn build_items(
             mode: None,
             owner: None,
             stored: false,
+            plain: true,
         });
         built.items.push(PackItem {
             source: member_place(archive, path),
@@ -861,8 +926,8 @@ fn failure_lines(spoken: &str, report: &JobReport) -> Vec<String> {
 
 /// Asks the password of a locked zip once for the whole rewrite and tries
 /// it on the first locked member: three tries at most, as every job's
-/// passwords are. The same password then reads every old member and locks
-/// every new one.
+/// passwords are. The same password then reads every locked member and
+/// locks those files again; plain files stay plain.
 fn unlock(
     plan: &RewritePlan,
     id: u32,
@@ -907,6 +972,7 @@ mod tests {
             COMPRESSION_REDONE,
             PASSWORD_ONCE,
             ZIPCRYPTO_UPGRADED,
+            LINKS_UNLOCKED,
             OLD_TO_TRASH,
             OLD_NOT_KEPT,
         ] {

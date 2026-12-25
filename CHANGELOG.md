@@ -24,6 +24,10 @@ These are for people who build diroxide; the program itself does not change.
 
 - On Windows the program could, rarely, stop answering when a panel left a folder at the same instant another part of the program opened or removed one. The file watching library, `notify` 8.2.0 and 8.2.1, closed a watched folder's handle before that watch's last notice had run. Windows could then give the same handle number to the other part, and both waited forever. The lock files of the program and of the five plugins now hold `notify` 8.2.2, where the library's authors fixed this, and the manifest asks for 8.2.2 or newer, so a build made without the lock files cannot pick an older release. It was found as a test that hung three times in six busy hunts of up to 300 rounds each on GitHub's Windows runner; nobody reported it from use.
 
+### Changing a zip that holds both locked and plain files
+
+- Delete, Rename and Make folder inside a zip keep each file as it was, locked or plain. Before, one locked file in the zip meant that every plain file came out locked with its password too. A link that was stored locked keeps its target, which was lost before; it is written unlocked, and the question says so: "Locked links are written unlocked".
+
 ## 0.1.0-alpha.6
 
 Alpha 6 follows alpha 5 and was released on Wednesday, December 16, 2026: saved tasks, scripts saved from a plan, the folder tree, extended attributes, music tags, rename by a file's details, duplicates replaced by links or deleted for good, new disk images, GitHub commands in the git plugin, phones over USB, and the follow-ups to alpha 5. No real phone, no real GitHub account and no real scheduler took part in the checks.

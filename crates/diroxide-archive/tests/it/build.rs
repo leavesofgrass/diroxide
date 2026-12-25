@@ -693,7 +693,12 @@ impl ZipCrypto {
 
 /// A zip of one deflated member under ZipCrypto with `password`.
 pub fn zipcrypto_zip(name: &str, contents: &[u8], password: &str) -> Vec<u8> {
-    let mut member = RawMember::new(name, contents, Method::Deflated);
+    let member = zipcrypto(RawMember::new(name, contents, Method::Deflated), password);
+    RawZip::new().member(&member).finish(b"")
+}
+
+/// A raw member, a file or a link, locked with ZipCrypto.
+pub fn zipcrypto(mut member: RawMember, password: &str) -> RawMember {
     let mut cipher = ZipCrypto::new(password.as_bytes());
     let mut header: Vec<u8> = noise(11, 3);
     header.push((member.crc >> 24) as u8);
@@ -701,5 +706,5 @@ pub fn zipcrypto_zip(name: &str, contents: &[u8], password: &str) -> Vec<u8> {
     data.extend(member.data.iter().map(|&b| cipher.encrypt(b)));
     member.data = data;
     member.flags |= 1;
-    RawZip::new().member(&member).finish(b"")
+    member
 }

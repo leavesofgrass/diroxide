@@ -101,6 +101,22 @@ fn failed(report: &mut JobReport, place: &Place, error: VfsError) {
     }
 }
 
+/// Notes why the writing stopped: a member's failure under its own place,
+/// any other under the new archive's.
+fn stopped(report: &mut JobReport, plan: &PackPlan, failure: PackFailure) {
+    match failure {
+        PackFailure::Cancelled => report.cancelled = true,
+        PackFailure::Source(n, error) => {
+            let place = plan
+                .items
+                .get(n)
+                .map_or_else(|| plan.destination.clone(), |i| i.source.clone());
+            failed(report, &place, error);
+        }
+        PackFailure::Write(error) => failed(report, &plan.destination, error),
+    }
+}
+
 /// A temporary name beside the destination that nothing holds yet.
 fn free_temp(provider: &dyn Provider, plan: &PackPlan, ctx: &OpContext) -> Result<Place, VfsError> {
     let folder = plan.destination.parent().ok_or(VfsError::NotFound)?;
@@ -178,11 +194,26 @@ pub fn run_pack(plan: &PackPlan, password: Option<&Secret>, env: &JobEnv<'_>) ->
     };
     let from_providers;
     let from_index;
+    let filled;
+    let mut plan = plan;
     let contents: &dyn Contents = match &plan.rewrite {
         // A rewrite reads the old archive's members by record, and stops
         // before it writes when the archive changed since the plan.
         Some(source) => match IndexContents::open(env.archives, source, &ctx) {
             Ok(opened) => {
+                if !source.unread_links.is_empty() {
+                    match opened.with_link_targets(plan, &source.unread_links) {
+                        Ok(with_targets) => {
+                            filled = with_targets;
+                            plan = &filled;
+                        }
+                        Err(failure) => {
+                            stopped(&mut report, plan, failure);
+                            meter.with(|progress| progress.finish());
+                            return finish(report, Vec::new(), None);
+                        }
+                    }
+                }
                 from_index = opened;
                 &from_index
             }
@@ -205,17 +236,7 @@ pub fn run_pack(plan: &PackPlan, password: Option<&Secret>, env: &JobEnv<'_>) ->
         provider, &temp, plan, contents, &settings, &meter, &records, &ctx,
     );
     if let Err(failure) = written {
-        match failure {
-            PackFailure::Cancelled => report.cancelled = true,
-            PackFailure::Source(n, error) => {
-                let place = plan
-                    .items
-                    .get(n)
-                    .map_or_else(|| plan.destination.clone(), |i| i.source.clone());
-                failed(&mut report, &place, error);
-            }
-            PackFailure::Write(error) => failed(&mut report, &plan.destination, error),
-        }
+        stopped(&mut report, plan, failure);
         meter.with(|progress| progress.finish());
         return finish(report, Vec::new(), None);
     }

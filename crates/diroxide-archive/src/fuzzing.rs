@@ -583,6 +583,7 @@ pub fn roundtrip(data: &[u8]) {
             mode: Some(if folder { 0o755 } else { 0o644 }),
             owner: None,
             stored: false,
+            plain: false,
         });
         contents.push(if folder { Vec::new() } else { bytes });
     }

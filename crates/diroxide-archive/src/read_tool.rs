@@ -1103,6 +1103,7 @@ mod tests {
                 mode: None,
                 owner: None,
                 stored: false,
+                plain: false,
             })
             .collect();
         let settings = Settings {

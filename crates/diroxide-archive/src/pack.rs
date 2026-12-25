@@ -438,6 +438,7 @@ fn write_item(name: &str, kind: ItemKind, size: u64, entry: &Entry, keep_owner: 
         mode,
         owner,
         stored: false,
+        plain: false,
     }
 }
 
