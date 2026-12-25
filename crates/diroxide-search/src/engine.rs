@@ -135,6 +135,18 @@ impl Facts<'_> {
         Truth::Unknown(why)
     }
 
+    /// Counts a read that failed by its reason: a locked archive, one
+    /// that needs 7-Zip, a member past a limit, or a file unreadable.
+    fn unread(&self, error: &VfsError) -> Truth {
+        let archive = match &self.candidate.location {
+            Location::Place(place, _) => place.archive().map(|(archive, _)| archive),
+            Location::Local(_) => None,
+        };
+        self.skip(Unknown::Unreadable, |skips| {
+            skips.unread_file(archive, error);
+        })
+    }
+
     fn reader_key(query: &ContentQuery) -> ReaderKey {
         (
             query.regex().as_str().to_owned(),
@@ -214,17 +226,17 @@ impl Lookup for Facts<'_> {
         let Some(reader) = reader.as_mut() else {
             return Truth::Unknown(Unknown::ContentNotRead);
         };
-        let opened: Option<Box<dyn std::io::Read>> = match &self.candidate.location {
+        let opened: Result<Box<dyn std::io::Read>, VfsError> = match &self.candidate.location {
             Location::Local(path) => std::fs::File::open(path)
-                .ok()
-                .map(|file| Box::new(file) as Box<dyn std::io::Read>),
+                .map(|file| Box::new(file) as Box<dyn std::io::Read>)
+                .map_err(VfsError::from),
             Location::Place(place, provider) => provider
                 .read(place, &self.contents.control.op_context())
-                .ok()
                 .map(|read| read as Box<dyn std::io::Read>),
         };
-        let Some(file) = opened else {
-            return self.skip(Unknown::Unreadable, |skips| skips.unreadable_files += 1);
+        let file = match opened {
+            Ok(file) => file,
+            Err(error) => return self.unread(&error),
         };
         let stop = || self.contents.control.checkpoint();
         match reader.search(file, self.contents.keep, &stop) {
@@ -243,7 +255,15 @@ impl Lookup for Facts<'_> {
                     Found::Binary => self.skip(Unknown::Binary, |skips| skips.binary += 1),
                 }
             }
-            Err(_) => self.skip(Unknown::Unreadable, |skips| skips.unreadable_files += 1),
+            // An error met while reading: the provider's own when the I/O
+            // error carries it openly, else the system's.
+            Err(error) => {
+                let carried = error
+                    .get_ref()
+                    .and_then(|inner| inner.downcast_ref::<VfsError>())
+                    .cloned();
+                self.unread(&carried.unwrap_or_else(|| VfsError::from(error)))
+            }
         }
     }
 }
@@ -507,6 +527,7 @@ pub fn run_search(
     )
     .map_err(|error| SearchError::Vfs(VfsError::from(error)))?;
     let ended = deliver(&rx, &counts, control, network, started, sink, &mut summary);
+    summary.skipped.sort();
     summary.hits = counts.found.load(Ordering::Relaxed);
     summary.entries = counts.entries.load(Ordering::Relaxed);
     summary.files_read = counts.files_read.load(Ordering::Relaxed);

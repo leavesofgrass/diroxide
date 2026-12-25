@@ -7,7 +7,7 @@ use diroxide_core::{FixedClock, Place, UtcOffset};
 use diroxide_search::{
     FnSink, Scope, SearchControl, SearchHit, SearchQuery, SearchSummary, run_search,
 };
-use diroxide_vfs::Registry;
+use diroxide_vfs::{Registry, VfsError};
 
 use crate::fake::{Fake, WHEN};
 use crate::fake_archives::FakeArchives;
@@ -97,4 +97,130 @@ fn with_the_option_off_no_archive_is_opened() {
     let (hits, _) = search(&registry, "name course*", |s| s);
     assert_eq!(places(&hits), ["fake://box/work/course.zip"]);
     assert!(archives.listed().is_empty(), "{:?}", archives.listed());
+}
+
+/// The skip sentences of a summary.
+fn skips(summary: &SearchSummary) -> Vec<String> {
+    summary.skip_sentences()
+}
+
+#[test]
+fn a_locked_archive_counts_once_and_its_other_members_are_searched() {
+    let (fake, archives) = shelf();
+    // Names locked: nothing inside is seen.
+    archives.refuse_list(&outer(), VfsError::PasswordRequired);
+    // Two members locked, one not.
+    archives.refuse_read(&course(), "week1/notes.txt", VfsError::PasswordRequired);
+    archives.member(&course(), "week1/also.txt", b"the crow hides");
+    archives.refuse_read(&course(), "week1/also.txt", VfsError::PasswordRequired);
+    archives.member(&course(), "open.txt", b"the crow calls\n");
+    let registry = archives.registry(&fake);
+    let (hits, summary) = search(&registry, "content \"the crow\"", |s| s.with_archives(true));
+    assert_eq!(
+        places(&hits),
+        [
+            "fake://box/work/course.zip!open.txt",
+            "fake://box/work/plain.txt"
+        ],
+        "{summary:?}"
+    );
+    assert_eq!(summary.skipped.locked_archives, [course(), outer()]);
+    assert_eq!(summary.unreadable, 0);
+    assert_eq!(summary.skipped.unreadable_files, 0);
+    assert!(summary.unknown.is_empty(), "{summary:?}");
+    assert!(
+        skips(&summary).contains(&"2 locked archives skipped.".to_owned()),
+        "{summary:?}"
+    );
+    assert!(summary.is_partial());
+    // By name nothing has to be read, so only the locked names are told.
+    let (hits, summary) = search(&registry, "name notes*", |s| s.with_archives(true));
+    assert_eq!(hits.len(), 1);
+    assert_eq!(skips(&summary), ["1 locked archive skipped."]);
+}
+
+#[test]
+fn an_archive_locked_inside_another_counts_as_the_outer_one() {
+    let (fake, archives) = shelf();
+    archives.refuse_list(&inner(), VfsError::PasswordRequired);
+    let registry = archives.registry(&fake);
+    // The inner archive has a password of its own.
+    let (_, summary) = search(&registry, "name notes*", |s| s.with_archives(true));
+    assert_eq!(summary.skipped.locked_archives, [inner()]);
+    // The inner archive is a locked member: the outer one's password.
+    archives.refuse_read(&outer(), "docs/inner.zip", VfsError::PasswordRequired);
+    let (_, summary) = search(&registry, "name notes*", |s| s.with_archives(true));
+    assert_eq!(summary.skipped.locked_archives, [outer()]);
+}
+
+#[test]
+fn an_archive_that_needs_7_zip_or_lies_too_deep_says_so() {
+    let (fake, archives) = shelf();
+    archives.refuse_list(
+        &course(),
+        VfsError::NeedsHelper {
+            what: "7-Zip".to_owned(),
+        },
+    );
+    archives.refuse_list(
+        &inner(),
+        VfsError::LimitReached {
+            what: "nesting".to_owned(),
+            limit: "1 archives deep".to_owned(),
+        },
+    );
+    let registry = archives.registry(&fake);
+    let (hits, summary) = search(&registry, "name notes*", |s| s.with_archives(true));
+    assert!(hits.is_empty(), "{hits:?}");
+    assert_eq!(
+        skips(&summary),
+        [
+            "1 archive needs 7-Zip, skipped.",
+            "1 archive too deep, not entered."
+        ]
+    );
+    assert_eq!(summary.skipped.seven_zip_archives, [course()]);
+    assert_eq!(summary.unreadable, 0);
+    assert!(summary.is_partial());
+}
+
+#[test]
+fn a_member_past_a_limit_is_too_large_and_a_damaged_archive_unreadable() {
+    let (fake, archives) = shelf();
+    let limit = VfsError::LimitReached {
+        what: "one member's size".to_owned(),
+        limit: "8 GB".to_owned(),
+    };
+    archives.refuse_read(&course(), "week1/notes.txt", limit);
+    archives.refuse_list(
+        &outer(),
+        VfsError::Corrupt {
+            what: "the central directory".to_owned(),
+        },
+    );
+    let registry = archives.registry(&fake);
+    let (_, summary) = search(&registry, "content \"the crow\"", |s| s.with_archives(true));
+    assert_eq!(summary.skipped.large_members, 1);
+    assert_eq!(summary.unreadable, 1);
+    assert!(
+        skips(&summary).contains(&"1 file in an archive too large to read.".to_owned()),
+        "{summary:?}"
+    );
+}
+
+#[test]
+fn a_depth_the_person_set_is_not_counted_and_the_walks_own_is() {
+    let (fake, archives) = shelf();
+    let registry = archives.registry(&fake);
+    let (_, summary) = search(&registry, "name notes*", |s| {
+        s.with_archives(true).with_max_depth(Some(1))
+    });
+    assert_eq!(skips(&summary), Vec::<String>::new());
+    // 255 folders below /work, then an archive at level 256.
+    let deep = format!("/work{}/last.zip", "/d".repeat(255));
+    fake.file(&deep, b"zip");
+    archives.member(&Fake::place(&deep), "notes.txt", b"far down");
+    let (_, summary) = search(&registry, "name notes*", |s| s.with_archives(true));
+    assert_eq!(skips(&summary), ["1 archive too deep, not entered."]);
+    assert_eq!(summary.skipped.too_deep, 0);
 }

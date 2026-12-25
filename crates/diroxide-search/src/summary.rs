@@ -3,8 +3,12 @@
 //! thing it skipped, so nothing is filtered silently ("214 found. Hidden
 //! files skipped.").
 
+use std::collections::HashSet;
+
+use diroxide_core::Place;
 use diroxide_core::filter::Unknown;
 use diroxide_core::format::{grouped, human_size};
+use diroxide_vfs::VfsError;
 
 /// A count in words with the number grouped by three: "no folders", "1
 /// folder", "3,120 folders".
@@ -52,6 +56,42 @@ pub struct Skips {
     /// Entries whose name a place cannot hold, such as a name that reads
     /// as a path inside an archive.
     pub odd_names: u64,
+    /// Archives that need a password, each once, in place order: the
+    /// names are locked, or a member the search had to read is. The rest
+    /// of such an archive is still searched. Kept as places, so they can
+    /// be searched again once the passwords are known.
+    pub locked_archives: Vec<Place>,
+    /// Archives that open only through 7-Zip (or a plugin that is not
+    /// there), each once, in place order.
+    pub seven_zip_archives: Vec<Place>,
+    /// Archives not entered because they lie too deep: inside more
+    /// archives than the nesting limit allows, or past the walk's limit
+    /// of 256 levels.
+    pub archives_too_deep: u64,
+    /// Files in archives whose contents were not read, because a limit
+    /// for archives was reached.
+    pub large_members: u64,
+}
+
+/// Adds a place to a list that holds each place once. The members of one
+/// archive come one after another, so the last place is looked at first.
+fn note(list: &mut Vec<Place>, place: &Place) {
+    if list.last() != Some(place) && !list.contains(place) {
+        list.push(place.clone());
+    }
+}
+
+/// Adds the places of another list that this one does not hold.
+fn merge(list: &mut Vec<Place>, other: &[Place]) {
+    let fresh: Vec<Place> = {
+        let have: HashSet<&Place> = list.iter().collect();
+        other
+            .iter()
+            .filter(|place| !have.contains(place))
+            .cloned()
+            .collect()
+    };
+    list.extend(fresh);
 }
 
 impl Skips {
@@ -71,6 +111,47 @@ impl Skips {
         self.online_only_bytes += other.online_only_bytes;
         self.unreadable_files += other.unreadable_files;
         self.odd_names += other.odd_names;
+        merge(&mut self.locked_archives, &other.locked_archives);
+        merge(&mut self.seven_zip_archives, &other.seven_zip_archives);
+        self.archives_too_deep += other.archives_too_deep;
+        self.large_members += other.large_members;
+    }
+
+    /// Puts the lists of places in order, so the threads' order does not
+    /// show.
+    pub(crate) fn sort(&mut self) {
+        for list in [&mut self.locked_archives, &mut self.seven_zip_archives] {
+            list.sort_by_cached_key(ToString::to_string);
+        }
+    }
+
+    /// Counts a file whose contents could not be read: `archive` is the
+    /// archive it is in, when it is a member of one.
+    pub(crate) fn unread_file(&mut self, archive: Option<&Place>, error: &VfsError) {
+        match (archive, error) {
+            (Some(archive), VfsError::PasswordRequired) => {
+                note(&mut self.locked_archives, archive);
+            }
+            (Some(archive), VfsError::NeedsHelper { .. }) => {
+                note(&mut self.seven_zip_archives, archive);
+            }
+            (Some(_), VfsError::LimitReached { .. }) => self.large_members += 1,
+            _ => self.unreadable_files += 1,
+        }
+    }
+
+    /// Counts an archive that could not be listed, when the reason is one
+    /// the summary says on its own; `false` for any other reason.
+    pub(crate) fn unlisted_archive(&mut self, archive: &Place, error: &VfsError) -> bool {
+        match error {
+            VfsError::PasswordRequired => note(&mut self.locked_archives, archive),
+            VfsError::NeedsHelper { .. } => note(&mut self.seven_zip_archives, archive),
+            VfsError::LimitReached { what, .. } if what == "nesting" => {
+                self.archives_too_deep += 1;
+            }
+            _ => return false,
+        }
+        true
     }
 }
 
@@ -148,8 +229,9 @@ impl SearchSummary {
 
     /// One sentence for each thing skipped or left undecided, in the order
     /// said: the row cap, hidden files, ignore files, links, other drives,
-    /// unreadable folders and files, binary and online-only files, unknown
-    /// answers, and the folders still being read after a stop.
+    /// unreadable folders and files, archives not searched and why, binary
+    /// and online-only files, unknown answers, and the folders still being
+    /// read after a stop.
     pub fn skip_sentences(&self) -> Vec<String> {
         let s = &self.skipped;
         let mut sentences = Vec::new();
@@ -216,6 +298,30 @@ impl SearchSummary {
             ),
             (self.unreadable, "folder", "folders", "unreadable"),
             (s.unreadable_files, "file", "files", "unreadable"),
+            (
+                s.locked_archives.len() as u64,
+                "locked archive",
+                "locked archives",
+                "skipped",
+            ),
+            (
+                s.seven_zip_archives.len() as u64,
+                "archive needs 7-Zip,",
+                "archives need 7-Zip,",
+                "skipped",
+            ),
+            (
+                s.archives_too_deep,
+                "archive too deep,",
+                "archives too deep,",
+                "not entered",
+            ),
+            (
+                s.large_members,
+                "file in an archive",
+                "files in archives",
+                "too large to read",
+            ),
             (s.binary, "binary file", "binary files", "skipped"),
             (
                 s.odd_names,
@@ -284,11 +390,18 @@ impl SearchSummary {
         parts.join(" ")
     }
 
-    /// Whether only part of the place was searched: a folder or a file
-    /// could not be read, or a read was left behind. `diro search` exits
-    /// with 3.
+    /// Whether only part of the place was searched: a folder, a file or an
+    /// archive could not be read, or a read was left behind. `diro search`
+    /// exits with 3.
     pub fn is_partial(&self) -> bool {
-        self.unreadable > 0 || self.skipped.unreadable_files > 0 || self.still_reading > 0
+        let s = &self.skipped;
+        self.unreadable > 0
+            || s.unreadable_files > 0
+            || !s.locked_archives.is_empty()
+            || !s.seven_zip_archives.is_empty()
+            || s.archives_too_deep > 0
+            || s.large_members > 0
+            || self.still_reading > 0
     }
 
     /// Counts an undecided entry.
@@ -316,6 +429,92 @@ fn capital(text: &str) -> String {
 mod tests {
     use super::*;
     use diroxide_core::format::BRAILLE_CELLS;
+
+    /// So many archives in one folder.
+    fn archives(count: usize) -> Vec<Place> {
+        (0..count)
+            .map(|n| Place::parse(&format!("fake://box/a{n}.zip")).unwrap())
+            .collect()
+    }
+
+    /// Alpha 7, lane SA1: each reason an archive was not searched has a
+    /// line of its own, singular and plural, whole within 40 characters,
+    /// and each makes the search partial.
+    #[test]
+    fn archives_not_searched_say_why_within_forty_characters() {
+        type Case = (fn(usize) -> Skips, [&'static str; 2]);
+        let cases: [Case; 4] = [
+            (
+                |n| Skips {
+                    locked_archives: archives(n),
+                    ..Skips::default()
+                },
+                ["1 locked archive skipped.", "2 locked archives skipped."],
+            ),
+            (
+                |n| Skips {
+                    seven_zip_archives: archives(n),
+                    ..Skips::default()
+                },
+                [
+                    "1 archive needs 7-Zip, skipped.",
+                    "2 archives need 7-Zip, skipped.",
+                ],
+            ),
+            (
+                |n| Skips {
+                    archives_too_deep: n as u64,
+                    ..Skips::default()
+                },
+                [
+                    "1 archive too deep, not entered.",
+                    "2 archives too deep, not entered.",
+                ],
+            ),
+            (
+                |n| Skips {
+                    large_members: n as u64,
+                    ..Skips::default()
+                },
+                [
+                    "1 file in an archive too large to read.",
+                    "2 files in archives too large to read.",
+                ],
+            ),
+        ];
+        for (skips, lines) in cases {
+            for (n, line) in lines.into_iter().enumerate() {
+                let summary = SearchSummary {
+                    skipped: skips(n + 1),
+                    ..SearchSummary::default()
+                };
+                assert_eq!(summary.skip_sentences(), [line]);
+                assert!(line.chars().count() <= BRAILLE_CELLS, "{line}");
+                assert!(summary.is_partial(), "{line}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_archive_met_by_two_threads_counts_once() {
+        let one = archives(3);
+        let mut first = Skips::default();
+        first.unread_file(Some(&one[2]), &VfsError::PasswordRequired);
+        first.unread_file(Some(&one[2]), &VfsError::PasswordRequired);
+        first.unread_file(Some(&one[0]), &VfsError::PasswordRequired);
+        let mut second = Skips::default();
+        second.unread_file(Some(&one[0]), &VfsError::PasswordRequired);
+        assert!(second.unlisted_archive(&one[1], &VfsError::PasswordRequired));
+        first.add(&second);
+        first.sort();
+        assert_eq!(first.locked_archives, one);
+        // The same errors outside an archive are files not read, and any
+        // other listing error is the caller's to count.
+        first.unread_file(None, &VfsError::PasswordRequired);
+        assert_eq!(first.unreadable_files, 1);
+        assert!(!first.unlisted_archive(&one[1], &VfsError::PermissionDenied));
+        assert_eq!(first.locked_archives.len(), 3);
+    }
 
     #[test]
     fn the_lines_say_the_count_first() {
@@ -361,6 +560,10 @@ mod tests {
                 online_only_bytes: 1_400_000_000,
                 unreadable_files: 3,
                 odd_names: 1,
+                locked_archives: archives(2),
+                seven_zip_archives: archives(1),
+                archives_too_deep: 1,
+                large_members: 3,
             },
             ..SearchSummary::default()
         };
@@ -382,6 +585,10 @@ mod tests {
                 "2 places marked Skip in searches skipped.",
                 "2 folders unreadable.",
                 "3 files unreadable.",
+                "2 locked archives skipped.",
+                "1 archive needs 7-Zip, skipped.",
+                "1 archive too deep, not entered.",
+                "3 files in archives too large to read.",
                 "4 binary files skipped.",
                 "1 name that reads as an archive path skipped.",
                 "12 online-only files skipped, 1.4 GB.",

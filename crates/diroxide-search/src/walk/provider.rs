@@ -283,8 +283,15 @@ fn work<V: Visitor>(shared: &Shared<'_>, mut visitor: V) {
                 shared.done(Vec::new());
                 break;
             }
-            Err(_) => {
-                stats.unreadable += 1;
+            Err(error) => {
+                let archive = job.place.archive().map(|(archive, _)| archive);
+                let said = archive.is_some_and(|archive| {
+                    let archive = refused_by(shared, archive, &error);
+                    stats.skips.unlisted_archive(archive, &error)
+                });
+                if !said {
+                    stats.unreadable += 1;
+                }
                 shared.done(Vec::new());
                 continue;
             }
@@ -471,8 +478,29 @@ fn enter_link(
     Some((place.clone(), Arc::clone(&job.provider), target, None))
 }
 
+/// The archive a password is needed for when `archive` cannot be listed:
+/// the archive itself, or the one it lies in, when it is a locked member
+/// of that one and cannot even be opened. So one locked archive with
+/// archives inside counts once.
+fn refused_by<'a>(shared: &Shared<'_>, archive: &'a Place, error: &VfsError) -> &'a Place {
+    if *error == VfsError::PasswordRequired
+        && let Some((outer, _)) = archive.archive()
+        && let Ok(provider) = shared.registry.resolve(archive)
+        && matches!(
+            provider.read(archive, &shared.plan.control.op_context()),
+            Err(VfsError::PasswordRequired)
+        )
+    {
+        return outer;
+    }
+    archive
+}
+
 fn enter_archive(shared: &Shared<'_>, place: &Place, depth: u32, stats: &mut WalkStats) -> Next {
     if !shared.plan.enters(depth) {
+        if shared.plan.too_deep(depth) {
+            stats.skips.archives_too_deep += 1;
+        }
         return None;
     }
     let inside = place.clone().into_archive();
