@@ -9,8 +9,8 @@
 use std::sync::Arc;
 
 use diroxide_archive::rewrite::{
-    COMMENTS_LOST, COMPRESSION_REDONE, NESTED_REFUSAL, OLD_NOT_KEPT, OLD_TO_TRASH, PASSWORD_ONCE,
-    SPLIT_REFUSAL, ZIPCRYPTO_UPGRADED,
+    COMMENTS_LOST, COMPRESSION_REDONE, LINKS_UNLOCKED, NESTED_REFUSAL, OLD_NOT_KEPT, OLD_TO_TRASH,
+    PASSWORD_ONCE, SPLIT_REFUSAL, ZIPCRYPTO_UPGRADED,
 };
 use diroxide_archive::{
     ArchiveError, RewriteOutcome, RewritePlan, ZIP_ONLY, plan_rewrite, run_rewrite,
@@ -20,10 +20,10 @@ use diroxide_core::{JobId, Place};
 use diroxide_ops::{FakeProvider, FakeSwitches, JobControl};
 use diroxide_vfs::{OpContext, SecretSource};
 
-use crate::build::{noise, sevenz_of, zip_of, zipcrypto_zip};
+use crate::build::{Method, RawMember, RawZip, noise, sevenz_of, zip_of, zipcrypto, zipcrypto_zip};
 use crate::jobs::{Answers, Sink, engine, env};
 use crate::pack_zip::read_zip;
-use crate::prompt::{Answer, Prompt, aes_zip};
+use crate::prompt::{Answer, Prompt, aes_link_zip, aes_zip, mixed_zip};
 use crate::world::World;
 
 /// The course: two folders, a deep member, and a member whose bytes are
@@ -342,6 +342,234 @@ fn zipcrypto_members_are_written_with_aes() {
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(new)).unwrap();
     let file = zip.by_name_decrypt("secret.txt", b"pw").unwrap();
     assert!(file.encrypted());
+}
+
+/// Reads a member with no password and says it is not locked.
+fn plain_member(bytes: &[u8], name: &str) -> Vec<u8> {
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut file = zip
+        .by_name(name)
+        .unwrap_or_else(|e| panic!("{name} opens with no password: {e}"));
+    assert!(!file.encrypted(), "{name} is plain");
+    let mut data = Vec::new();
+    std::io::Read::read_to_end(&mut file, &mut data).unwrap();
+    data
+}
+
+/// Reads a member that needs `password` and does not open without it.
+fn locked_member(bytes: &[u8], name: &str, password: &str) -> Vec<u8> {
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    assert!(zip.by_name(name).is_err(), "{name} needs its password");
+    let mut file = zip.by_name_decrypt(name, password.as_bytes()).unwrap();
+    assert!(file.encrypted(), "{name} is locked");
+    let mut data = Vec::new();
+    std::io::Read::read_to_end(&mut file, &mut data).unwrap();
+    data
+}
+
+#[test]
+fn each_file_of_a_mixed_zip_stays_locked_or_plain() {
+    let old = mixed_zip(
+        &[
+            ("open.txt", b"for everyone", false),
+            ("secret.txt", b"for a few", true),
+            ("extra.txt", b"to remove", false),
+            ("last.txt", b"after a locked one", false),
+        ],
+        "right",
+    );
+    type Edit = (
+        &'static [&'static str],
+        &'static [(&'static str, &'static str)],
+        &'static [&'static str],
+    );
+    let edits: [Edit; 3] = [
+        (&["extra.txt"], &[], &[]),
+        (&[], &[("extra.txt", "other.txt")], &[]),
+        (&[], &[], &["drafts"]),
+    ];
+    for (removals, renames, folders) in edits {
+        let world = World::plain();
+        let archive = world.put("mixed.zip", &old);
+        let plan = plan(&world, &archive, removals, renames, folders).unwrap();
+        assert!(plan.locked);
+        assert_fits(&plan.rows());
+        let prompt = Prompt::new(vec![Answer::Type("right")]);
+        let outcome = run(&world, &plan, Some(prompt.clone()));
+        assert!(outcome.changed, "{:?}", outcome.lines);
+        assert_eq!(prompt.asked().len(), 1, "one password for the job");
+        let new = world.fake.contents(&archive).unwrap();
+        let summary = plan.summary();
+        assert_eq!(plain_member(&new, "open.txt"), b"for everyone", "{summary}");
+        assert_eq!(plain_member(&new, "last.txt"), b"after a locked one");
+        assert_eq!(locked_member(&new, "secret.txt", "right"), b"for a few");
+        if !renames.is_empty() {
+            assert_eq!(plain_member(&new, "other.txt"), b"to remove");
+        }
+    }
+}
+
+#[test]
+fn removing_the_last_locked_file_asks_nothing() {
+    let world = World::plain();
+    let old = mixed_zip(
+        &[("open.txt", b"for everyone", false), ("s.txt", b"s", true)],
+        "right",
+    );
+    let archive = world.put("mixed.zip", &old);
+    let plan = plan(&world, &archive, &["s.txt"], &[], &[]).unwrap();
+    assert!(!plan.locked);
+    assert!(!plan.rows().contains(&PASSWORD_ONCE.to_owned()));
+    let prompt = Prompt::always("right");
+    let outcome = run(&world, &plan, Some(prompt.clone()));
+    assert!(outcome.changed, "{:?}", outcome.lines);
+    assert!(prompt.asked().is_empty());
+    let new = world.fake.contents(&archive).unwrap();
+    assert_eq!(plain_member(&new, "open.txt"), b"for everyone");
+}
+
+#[test]
+fn a_plain_file_beside_a_zipcrypto_one_stays_plain() {
+    let world = World::plain();
+    let old = RawZip::new()
+        .member(&zipcrypto(
+            RawMember::new("secret.txt", b"the plans", Method::Deflated),
+            "pw",
+        ))
+        .member(&RawMember::new("open.txt", b"for all", Method::Deflated))
+        .finish(b"");
+    let archive = world.put("weak.zip", &old);
+    let plan = plan(&world, &archive, &[], &[], &["drafts"]).unwrap();
+    let rows = plan.rows();
+    assert!(rows.contains(&PASSWORD_ONCE.to_owned()));
+    assert!(rows.contains(&ZIPCRYPTO_UPGRADED.to_owned()));
+    let outcome = run(&world, &plan, Some(Prompt::always("pw")));
+    assert!(outcome.changed, "{:?}", outcome.lines);
+    let new = world.fake.contents(&archive).unwrap();
+    assert_eq!(plain_member(&new, "open.txt"), b"for all");
+    assert_eq!(locked_member(&new, "secret.txt", "pw"), b"the plans");
+}
+
+/// Each way a zip may lock a link: AES-256 and ZipCrypto. The link is the
+/// only locked entry.
+fn locked_link_zips() -> [(&'static str, Vec<u8>); 2] {
+    let weak = RawZip::new()
+        .member(&RawMember::new("notes.txt", b"notes", Method::Deflated))
+        .member(&zipcrypto(RawMember::symlink("link", "notes.txt"), "pw"))
+        .finish(b"");
+    [
+        (
+            "aes.zip",
+            aes_link_zip(&[("notes.txt", b"notes")], "link", "notes.txt", "pw"),
+        ),
+        ("weak.zip", weak),
+    ]
+}
+
+#[test]
+fn a_locked_link_keeps_its_target_and_is_written_unlocked() {
+    for (name, old) in locked_link_zips() {
+        let world = World::plain();
+        let archive = world.put(name, &old);
+        let plan = plan(&world, &archive, &[], &[], &["drafts"]).unwrap();
+        assert!(plan.locked, "{name}: the link's target needs the password");
+        let rows = plan.rows();
+        assert_eq!(LINKS_UNLOCKED, "Locked links are written unlocked");
+        assert!(rows.contains(&LINKS_UNLOCKED.to_owned()), "{rows:?}");
+        assert!(rows.contains(&PASSWORD_ONCE.to_owned()), "{rows:?}");
+        assert!(!rows.contains(&ZIPCRYPTO_UPGRADED.to_owned()), "{rows:?}");
+        assert_fits(&rows);
+        let prompt = Prompt::new(vec![Answer::Type("wrong"), Answer::Type("pw")]);
+        let outcome = run(&world, &plan, Some(prompt.clone()));
+        assert!(outcome.changed, "{name}: {:?}", outcome.lines);
+        assert_eq!(prompt.asked().len(), 2, "{name}");
+        let new = world.fake.contents(&archive).unwrap();
+        assert_eq!(plain_member(&new, "link"), b"notes.txt", "{name}");
+        assert_eq!(plain_member(&new, "notes.txt"), b"notes", "{name}");
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(new)).unwrap();
+        assert!(zip.by_name("link").unwrap().is_symlink(), "{name}");
+    }
+}
+
+#[test]
+fn a_locked_link_beside_a_locked_file_asks_once() {
+    let world = World::plain();
+    let old = RawZip::new()
+        .member(&zipcrypto(RawMember::symlink("link", "s.txt"), "pw"))
+        .member(&zipcrypto(
+            RawMember::new("s.txt", b"secret", Method::Stored),
+            "pw",
+        ))
+        .member(&RawMember::symlink("open-link", "s.txt"))
+        .finish(b"");
+    let archive = world.put("both.zip", &old);
+    // A renamed link keeps its target.
+    let plan = plan(&world, &archive, &[], &[("link", "renamed")], &[]).unwrap();
+    let prompt = Prompt::new(vec![Answer::Type("pw")]);
+    let outcome = run(&world, &plan, Some(prompt.clone()));
+    assert!(outcome.changed, "{:?}", outcome.lines);
+    assert_eq!(prompt.asked().len(), 1);
+    let new = world.fake.contents(&archive).unwrap();
+    assert_eq!(plain_member(&new, "renamed"), b"s.txt");
+    assert_eq!(plain_member(&new, "open-link"), b"s.txt");
+    assert_eq!(locked_member(&new, "s.txt", "pw"), b"secret");
+}
+
+#[test]
+fn only_a_kept_locked_link_is_said() {
+    let world = World::plain();
+    let [(name, old), _] = locked_link_zips();
+    let archive = world.put(name, &old);
+    let removing = plan(&world, &archive, &["link"], &[], &[]).unwrap();
+    assert!(!removing.locked);
+    assert!(!removing.rows().contains(&LINKS_UNLOCKED.to_owned()));
+    let locked = world.put("locked.zip", &aes_zip(&[("a.txt", b"a")], "pw"));
+    let files_only = plan(&world, &locked, &[], &[], &["new"]).unwrap();
+    assert!(!files_only.rows().contains(&LINKS_UNLOCKED.to_owned()));
+}
+
+#[test]
+fn a_locked_link_with_too_long_a_target_changes_nothing() {
+    let world = World::plain();
+    let long = "a/".repeat(4_000);
+    let old = aes_link_zip(&[("notes.txt", b"notes")], "link", &long, "pw");
+    let archive = world.put("long.zip", &old);
+    let plan = plan(&world, &archive, &[], &[], &["new"]).unwrap();
+    let outcome = run(&world, &plan, Some(Prompt::always("pw")));
+    assert!(!outcome.changed);
+    assert_eq!(outcome.lines.len(), 2);
+    assert!(
+        outcome.lines[0].starts_with("Could not change long.zip: "),
+        "{:?}",
+        outcome.lines
+    );
+    assert!(
+        outcome.lines[0].contains("a link's target is longer than 4096 bytes"),
+        "{:?}",
+        outcome.lines
+    );
+    assert_eq!(outcome.lines[1], "long.zip is unchanged");
+    assert_eq!(world.fake.contents(&archive).unwrap(), old);
+    assert!(world.fake.unfinished().is_empty());
+}
+
+#[test]
+fn a_locked_link_with_no_password_given_changes_nothing() {
+    for (name, old) in locked_link_zips() {
+        let world = World::plain();
+        let archive = world.put(name, &old);
+        let plan = plan(&world, &archive, &[], &[], &["drafts"]).unwrap();
+        let outcome = run(&world, &plan, Some(Prompt::new(vec![Answer::Escape])));
+        assert_eq!(
+            outcome.lines,
+            [
+                format!("Could not change {name}: a password is needed"),
+                format!("{name} is unchanged"),
+            ]
+        );
+        assert_eq!(world.fake.contents(&archive).unwrap(), old);
+        assert!(world.fake.unfinished().is_empty());
+    }
 }
 
 #[test]

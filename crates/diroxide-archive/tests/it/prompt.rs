@@ -80,3 +80,43 @@ pub fn aes_zip(members: &[(&str, &[u8])], password: &str) -> Vec<u8> {
     }
     writer.finish().unwrap().into_inner()
 }
+
+/// A zip of AES-256 members and plain ones side by side, by the zip
+/// crate: each member says whether `password` locks it.
+pub fn mixed_zip(members: &[(&str, &[u8], bool)], password: &str) -> Vec<u8> {
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let plain = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    for (name, data, locked) in members {
+        let started = if *locked {
+            let options = plain.with_aes_encryption(zip::AesMode::Aes256, password);
+            writer.start_file(*name, options)
+        } else {
+            writer.start_file(*name, plain)
+        };
+        started.unwrap();
+        writer.write_all(data).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
+}
+
+/// A zip of plain files and one symbolic link locked with AES-256, its
+/// target the locked data.
+pub fn aes_link_zip(files: &[(&str, &[u8])], link: &str, target: &str, password: &str) -> Vec<u8> {
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let plain = zip::write::SimpleFileOptions::default();
+    for (name, data) in files {
+        writer.start_file(*name, plain).unwrap();
+        writer.write_all(data).unwrap();
+    }
+    let options = plain.with_aes_encryption(zip::AesMode::Aes256, password);
+    writer.add_symlink(link, target, options).unwrap();
+    let bytes = writer.finish().unwrap().into_inner();
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes.clone())).unwrap();
+    let last = zip
+        .by_index_decrypt(files.len(), password.as_bytes())
+        .unwrap();
+    assert!(last.is_symlink() && last.encrypted(), "the link is locked");
+    drop(last);
+    bytes
+}
