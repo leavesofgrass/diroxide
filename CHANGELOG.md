@@ -6,6 +6,15 @@ Notable changes to diroxide, newest first. Agents write under a scratch heading 
 
 Alpha 7 follows alpha 6 and is in the making, on the branch `alpha7`. This section was opened on Friday, December 18, 2026 with the work merged since alpha 6's tag, and the lanes still to come add their entries. What else alpha 7 holds is not decided yet. Nothing is released until the owner says so.
 
+### Search inside archives
+
+- A result inside an archive says so right after its name: "notes.txt, in zip course.zip, week1, in work, 4.0 KB". An archive inside an archive names the nearest one first. `diro search` prints the same rows.
+- A search inside archives says what it could not search, and why: "2 locked archives skipped.", "1 archive needs 7-Zip, skipped.", "1 archive too deep, not entered.", "3 files in archives too large to read." Before, these were counted as unreadable folders or files, or not said. A locked archive never interrupts a search, and its members that are not locked are still searched.
+- Copy on results inside one archive unpacks them into the other panel's folder. Copy from two archives, or of members and other files together, is refused: "Copy members of one archive at a time." Move of a member is refused, and so is Delete across two archives or of members and other files together. Each says why, and nothing is done.
+- An archive labeled Skip in searches is not entered.
+- `diro search --archives` reads the `[archives]` table of the settings, and unpacks archives inside archives in the program's own spool folder.
+- Search inside archives now has tests with real zip, 7z and tar.gz files. The option stays off until you turn it on.
+
 ### Tests that start nothing, and a switch in the program
 
 - With `DIRO_NO_START` set to exactly `1`, diroxide opens no file and no address through the system, starts no program from its launcher, from Open with or from the window, and shows no Open with dialog, no Security dialog and no message box. Each try is refused in words, for example "Nothing was started: opening a file is refused while DIRO_NO_START is 1, as it is in test runs." Without the variable, nothing changes.
