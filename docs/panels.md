@@ -163,7 +163,9 @@ A plugin can show a list of rows that are not files inside a panel, such as the 
 - Left, Backspace or Alt+Up leaves the list and says the folder again. Escape leaves it when no job or filter is there to cancel. Back and Forward only leave the list the first time.
 - Go to a path, Home or a place list closes the list and goes there.
 - The list is not saved when you quit.
-- The other panel's folder beneath a list is still where F5 and F6 copy and move to. The confirmation names it.
+- The other panel's folder beneath a list is still where F5 and F6 copy and move to, and where Pack, Unpack, Make link, Split, Join and Convert write. The question is then always asked, even when you turned that confirmation off. It says so, "Copy 3 items to backup, under the list, 312 bytes?", and its first row has the whole path: "Under the list: D:\backup".
+- A command that uses the other panel's folder with no such question is refused: "Other panel shows a list. Open a folder there first." These are Compare files and Compare properties with one file here, Select the differences, New task, Run and Dry run of a task whose places are the panels, and a file type's tool action that uses `{other}` or `{dest}`.
+- A command that works in this panel's folder is refused while the list covers it: "This panel shows a list. Open a folder first." These are Shell here, This in other panel, New task, Save as script, and Run and Dry run of a task whose places are the panels.
 
 ## Tabs
 

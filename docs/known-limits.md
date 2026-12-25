@@ -49,6 +49,7 @@ Each item below was planned for alpha 4, is known, and was left for a later alph
 - A plugin's command run by a watched folder's task pauses the task: "plugin commands are not available here".
 - A watched folder's script task runs only a script that promises `unattended = "ok"`, and has been built and not run through the real script host. [Watched folders](#watched-folders) says more. Saved tasks other than watched folders are in alpha 6: [Saved tasks](tasks.md).
 - A plugin list opens inside a panel. These lists still open over the panels, as dialogs: the Volumes list, the trash browser, the Jobs list, search results, and the results of a script in `lister` mode.
+- A script command that uses `{other}` is given the other panel's folder even while a plugin's list covers it, and nothing says so first. Look at the other panel before you run one.
 - A plugin list is not saved when you quit, and it stays in its panel when its plugin stops or is turned off: leave it with Backspace.
 - The window draws a plugin list in its panel. A click on a row of a plugin list does not move the focus to it yet, and a double click presses Enter on the row that has the focus. Use the keys.
 - A plugin's keys are lines in `keymap.toml` and rows in the Keys list. Enter on a plugin command's row opens Change key, Remove a key and, when your own lines change it, Reset this key. `diro keys check` does not know plugin commands and calls such a line unknown; the program does not. Manage plugins, on a plugin's Commands and keys row, also says what happened to each proposed key.
