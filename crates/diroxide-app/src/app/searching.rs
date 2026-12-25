@@ -38,6 +38,7 @@ use diroxide_search::{
     SearchSummary,
 };
 
+use super::archive_jobs::members_of;
 use super::{App, Open, Purpose, Then};
 use crate::commands::ids;
 use crate::dialog::Dialog;
@@ -56,6 +57,14 @@ const CONTENT_HISTORY: &str = "search-content";
 const PLACE_HISTORY: &str = "search-place";
 /// How long the focus rests on a result before its file is checked.
 const STALE_PAUSE_MS: u64 = 300;
+/// Copy on results that are members of two archives, or of one beside
+/// files outside it: an unpack reads one archive.
+const COPY_ONE_ARCHIVE: &str = "Copy members of one archive at a time.";
+/// Delete on members of two archives: each archive is a rewrite of its
+/// own, with its own question.
+const DELETE_ONE_ARCHIVE: &str = "Delete members of one archive at a time.";
+/// Delete on members beside files outside archives.
+const DELETE_MIXED: &str = "Cannot delete members and files together.";
 
 /// The settings of a search, as its dialog shows them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1012,20 +1021,13 @@ impl App {
     /// A result's row: the hit's words, with "missing" after the name of a
     /// labeled item that is gone.
     fn result_row(search: &Search, hit: &SearchHit) -> ListRow {
-        let mut row = hit.row(search.root.as_ref());
         // A flat view's rows drop its own folder's name: "readme.txt, in
         // b/deep", a file directly in it its name alone (lane FA).
-        if search.kind == ListKind::Flat {
-            let words = hit.folder_words(search.root.as_ref());
-            let flat = hit.flat_folder_words(search.root.as_ref());
-            row.details
-                .retain(|detail| *detail != words || !flat.is_empty());
-            for detail in &mut row.details {
-                if *detail == words {
-                    detail.clone_from(&flat);
-                }
-            }
-        }
+        let row = if search.kind == ListKind::Flat {
+            hit.flat_row(search.root.as_ref())
+        } else {
+            hit.row(search.root.as_ref())
+        };
         let gone = search.stale.get(&hit.id()) == Some(&Freshness::Gone);
         if (search.label.is_some() || search.kind.trash_removes_item()) && gone {
             let mut details = vec!["missing".to_owned()];
@@ -1582,9 +1584,34 @@ impl App {
         vec![Effect::Redraw(Redraw::All), self.say(Message::info(line))]
     }
 
+    /// Why a job on these results is refused before it is planned: some
+    /// of them are members of archives. Members are copied out of, or
+    /// deleted from, one archive at a time, and are never moved. `None`
+    /// when the job can go on.
+    fn members_refused(kind: JobKind, sources: &[Place]) -> Option<&'static str> {
+        let is_member = |place: &Place| place.archive().is_some_and(|(_, m)| !m.is_empty());
+        if !sources.iter().any(is_member) {
+            return None;
+        }
+        let one_archive = members_of(sources).is_some();
+        match kind {
+            JobKind::Move => Some(super::archive::READ_ONLY),
+            JobKind::Copy if !one_archive => Some(COPY_ONE_ARCHIVE),
+            JobKind::Trash | JobKind::DeletePermanently if !one_archive => {
+                Some(if sources.iter().all(is_member) {
+                    DELETE_ONE_ARCHIVE
+                } else {
+                    DELETE_MIXED
+                })
+            }
+            _ => None,
+        }
+    }
+
     /// The copy, move and trash keys on the results: a job on the real
     /// files, planned and confirmed as from a panel. Copy and move go to
-    /// the other panel's folder.
+    /// the other panel's folder. Members of one archive are copied by
+    /// unpacking them there, all into that folder.
     fn result_job(&mut self, kind: JobKind) -> Vec<Effect> {
         let sources = self.result_targets();
         if sources.is_empty() {
@@ -1593,7 +1620,22 @@ impl App {
                 Err(effects) => effects,
             };
         }
+        if let Some(refusal) = Self::members_refused(kind, &sources) {
+            return vec![self.say(Message::error(refusal))];
+        }
         let side = self.active;
+        let flat = self
+            .searching
+            .current
+            .as_ref()
+            .is_some_and(|search| search.kind == ListKind::Flat);
+        if kind == JobKind::Copy && !flat && members_of(&sources).is_some() {
+            let destination = self.panel(side.other()).place().clone();
+            if destination.kind() == diroxide_core::PlaceKind::Archive {
+                return vec![self.say(Message::error(super::archive::READ_ONLY))];
+            }
+            return self.copy_out(side, sources, None, destination);
+        }
         let job = self.next_job_id();
         let mut request = JobRequest::new(job, kind, sources);
         let confirm = match kind {

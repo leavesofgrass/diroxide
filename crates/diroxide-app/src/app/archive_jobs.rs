@@ -26,7 +26,7 @@ fn start_line(plan: &ArchivePlan) -> String {
 
 /// The member paths of places inside one archive, `/` between names, and
 /// that archive; `None` when a place is not inside it.
-fn members_of(places: &[Place]) -> Option<(Place, Vec<String>)> {
+pub(super) fn members_of(places: &[Place]) -> Option<(Place, Vec<String>)> {
     let (container, _) = places.first()?.archive()?;
     let container = container.clone();
     let mut members = Vec::new();
@@ -125,7 +125,9 @@ impl App {
 
     /// A copy whose sources are inside an archive: an unpack of those
     /// members into the destination, with no folder made for the archive
-    /// (W2b's notes). Never asked of a place outside an archive.
+    /// (W2b's notes). The archive is the sources' own, since a list of
+    /// results holds members of archives no panel shows. Never asked of a
+    /// place outside an archive.
     pub(super) fn copy_out(
         &mut self,
         side: Side,
@@ -133,7 +135,7 @@ impl App {
         note: Option<String>,
         destination: Place,
     ) -> Vec<Effect> {
-        let Some((container, _)) = self.panel(side).place().archive() else {
+        let Some((container, _)) = sources.first().and_then(Place::archive) else {
             return Vec::new();
         };
         let container = container.clone();

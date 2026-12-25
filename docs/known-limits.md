@@ -132,6 +132,12 @@ Each item below was planned for alpha 4, is known, and was left for a later alph
 - Content search on Windows is bound by the cost of opening each file: reading every file of a 1 GB tree whole takes about 1.5 seconds on the test machine, and a search needs about 2. Memory maps are off.
 - Search over a network has been tested against a fake place that answers in 5 milliseconds, not against a real share. The thread counts and the rates in [the search guide](search.md) come from that fake place.
 - A search that follows links or looks inside archives always uses the slower walk, one folder at a time through the provider.
+- A search inside archives skips locked archives and archives that need 7-Zip, and says how many. It asks for no password and starts no program. A damaged archive, or one that uses something diroxide does not read, counts as "1 folder unreadable."
+- In a search inside archives, a member whose reading fails partway, at a limit or at damaged data, counts as "1 file unreadable." Only a limit found before the reading starts is said as "too large to read".
+- A folder of an archive with more than 500,000 entries is searched up to that number, and the summary does not say so.
+- An archive over 64 MiB that lies inside another archive (the `archives.spool_memory_mib` setting) is unpacked to the spool folder before it is searched. The program does not make that folder yet, so where it is missing the search counts such an archive as "1 folder unreadable." `diro search --archives` makes the folder.
+- A search inside archives enters an online-only archive, which can make the cloud program download it.
+- Results inside an archive are copied from one archive at a time, and never moved. Enter on one does not open it in another program. F3 views it.
 - In a search, `selected` and `bookmarked` are left undecided, because a search has no panel. `empty` on a folder reads that folder when asked.
 - A depth test works in a search and not in a panel, which shows one folder.
 - `type` matches only entries whose type is already known. `group` goes by the type model in a panel, with eight groups and yours, and a file can be in two. In a search, and in Space by kind, it goes by extension, with seven groups.
@@ -296,7 +302,7 @@ The trash is the default way to delete, and the places where it cannot be truste
 ## Archives
 
 - Limits: [the archives guide](archives.md) lists them with the questions they ask. A listing shows at most 500,000 entries of one folder and says so. An archive with more than a million members is refused unless you raise `archives.max_entries`.
-- The command-line `diro archive` commands use the built-in limits, not the `[archives]` table in your settings. Only the program in the terminal or the GUI reads the table.
+- The command-line `diro archive` commands use the built-in limits, not the `[archives]` table in your settings. The program in the terminal, the GUI and `diro search --archives` read the table.
 - 7z passwords: diroxide wipes its own copy of a typed password when the job ends, and leaving a locked 7z makes it forget the password. The library that reads and writes 7z keeps a copy in memory in a form diroxide cannot wipe, for as long as it needs it: one read, or the whole time a 7z is being packed. A zip password is only borrowed by its library and does not have this limit.
 - A tar.gz, tar.xz or solid 7z is listed with no progress line. A "Reading logs.tar.xz: 3.2 of 14.0 GB" line is planned and not wired, so a big one shows nothing until the list is ready.
 - Junk entries such as `__MACOSX` are marked hidden by the archive reader. Whether Show hidden files lists them in the panel has not been checked.

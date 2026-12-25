@@ -225,7 +225,7 @@ Enter on a row changes it. Typing a letter on a text row opens its field with th
 - It starts in the active panel's folder, or in the marked entries.
 - Hidden entries follow the panel's setting. The `search_respect_ignore` setting sets whether ignore files are read.
 - Links to folders are not followed, a search stays on one drive, archives are not entered, and the depth is not limited, until you change those rows.
-- The folders that a label called Skip in searches marks are left out.
+- The folders that a label called Skip in searches marks are left out. An archive with that label is not entered, and its file can still be a result.
 
 Whatever a search skipped is named in the summary.
 
@@ -244,15 +244,34 @@ Skips are said as sentences, meaning first: "Hidden files skipped.", "Files in i
 
 On Windows a leading dot does not make a file hidden, so "Hidden files skipped." appears there only for files with the hidden attribute.
 
+### Inside archives
+
+With "Inside archives: searched", a search goes into each archive it meets as if it were a folder, and into the archives inside it. It finds members by name, size, date and contents. The archive file itself can be a result too, as it is with the option off. The option is off at the start.
+
+It searches zip, 7z and tar, compressed or not, and the other formats diroxide reads by itself. A search inside archives takes longer, because each archive has to be opened, and a member has to be unpacked to read its contents.
+
+What could not be searched is said at the end, one line for each reason:
+
+- "2 locked archives skipped." They need a password. A search never stops to ask for one. When only some members are locked, the others are still searched, and the archive counts once.
+- "1 archive needs 7-Zip, skipped." RAR and the other formats that open through 7-Zip are not searched.
+- "1 archive too deep, not entered." It lies inside more archives than `archives.max_nesting` allows, four by default, or more than 256 levels down.
+- "3 files in archives too large to read." A limit of the [archive settings](archives.md) was reached before their contents were read.
+
+Searching locked archives with their passwords, and archives that need 7-Zip, comes later in this alpha.
+
 ### A result row
 
 A row starts with the name, then what the hit is, then where it is, with the position last: "notes.txt, in work, 4 KB". A folder: "q3, folder, in Documents". A content hit says the line: "invoice.txt, line 3: total due now". With more matches in the file: "report.txt, line 42: total due, 3 more, in Documents/q3".
+
+A result inside an archive says so right after its name: "notes.txt, in zip course.zip, week1, in work, 4.0 KB". After the archive comes the folder inside it, when there is one, then the folder that holds the archive. The word is zip, 7z or tar for those kinds, and archive for the others. In an archive inside an archive, the nearest one is named first: "notes.txt, in zip inner.zip, in work/outer.zip/docs, 4.0 KB". A contents hit says its line after the archive: "notes.txt, in zip course.zip, line 42: the text, week1, in work".
 
 The keys in the results:
 
 - Enter opens a file with its program ("Opening report.txt") and a folder in the panel.
 - F3 views the file at the match: "At line 3 of 4". Escape from the viewer: "Back in the results, invoice.txt". F4 edits at the line. The line number goes to vi and its family, nano, Emacs, micro, Kakoune, joe, ne and mcedit.
 - F5 and F6 copy and move the marked results, or the focused one, to the other panel. F8 or Delete moves them to the trash, with the usual question, starting on No. Shift+Delete deletes for good.
+- Results inside an archive: F3 views one, and Backspace opens the archive at its folder. F5 unpacks the members of one archive into the other panel's folder, all in that one folder, and asks about a name already taken. F8 or Delete removes members from one zip, after a question. Enter does not open a member in another program.
+- Three things are refused, and nothing is done. F5 on results from two archives, or on members and other files together: "Copy members of one archive at a time." F6 on a member: "Archives are read only here. Use Pack to make a new one." Delete on members of two archives: "Delete members of one archive at a time.", and on members and other files together: "Cannot delete members and files together."
 - Space marks a result: "Selected notes.txt. 1 selected."
 - Backspace shows the result in its folder, with the entry focused. The Search menu has Show in its folder too.
 - Ctrl+S refines the results with a filter, without searching again: "Refined: 4 of 9 shown". Refining by file contents is not built yet: "Refining by contents is not built yet. Search again with Contains text."
@@ -335,7 +354,7 @@ Several of fd's habits are accepted. Each one turns into a part of the filter, a
 
 - `--hidden`, `-H`: search hidden entries too.
 - `--ignore-files`: skip what `.gitignore` and `.ignore` files list. `--no-ignore`, `-I`: read no ignore files (the default).
-- `--follow`, `-L`: follow links to folders. `--archives`: search inside archives.
+- `--follow`, `-L`: follow links to folders. `--archives`: search inside archives, with the limits of the `[archives]` table in your settings.
 - `--max-depth N`, `-d N`: at most N folders deep, as `depth at most N`.
 - `--type T`, `-t T`: `f` file, `d` folder, `l` link, `x` executable, `e` empty.
 - `--extension E`, `-e E`: this extension.
@@ -366,7 +385,7 @@ Reads as: modified last week, October 4 to 10. The next lines show the tree, the
 - 0: found something.
 - 1: found nothing.
 - 2: wrong use, or a bad filter.
-- 3: partly done. Some folders or files could not be read, and the output says which.
+- 3: partly done. Some folders, files or archives could not be searched, and the output says how many and why.
 
 `diro diff` follows the same idea: 0 for the same, 1 for different, 2 for trouble.
 

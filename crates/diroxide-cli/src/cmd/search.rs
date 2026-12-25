@@ -21,7 +21,9 @@
 //! expression, 3 partly done (some folders or files could not be read).
 
 use std::io::{BufWriter, Write};
+use std::sync::Arc;
 
+use diroxide_config::{ArchiveSettings, Paths};
 use diroxide_core::filter::{Expr, FilterOptions};
 use diroxide_core::{CaseRule, Clock, Explain, Message, Place, Timestamp, UtcOffset};
 use diroxide_search::{
@@ -569,8 +571,28 @@ pub fn run(args: &SearchArgs, out: &mut dyn Write) -> Result<i32, CliError> {
     }
     let clock = diroxide_app::startup::local_clock();
     let here = current_place()?;
-    let registry = crate::cmd::archive::archive_registry().0;
+    let paths = crate::open::paths(false);
+    let settings = paths
+        .as_ref()
+        .map(|paths| diroxide_config::load_settings(paths).value)
+        .unwrap_or_default();
+    // Only a search that enters archives needs the spool folder.
+    let spool = paths.as_ref().filter(|_| args.archives);
+    let registry = registry_for(&settings.archives, spool);
     run_with(args, out, &registry, &clock, &here)
+}
+
+/// The registry a search runs on: the local provider, and the archive
+/// provider with the `[archives]` table's limits and the spool folder of
+/// `paths`, as the panels have them. The spool folder is made here, since
+/// the archive provider writes into it and never makes it; when it cannot
+/// be made, a large archive inside an archive counts as unreadable.
+fn registry_for(settings: &ArchiveSettings, paths: Option<&Paths>) -> Arc<Registry> {
+    if let Some(paths) = paths {
+        let _ = std::fs::create_dir_all(settings.spool_dir(paths));
+    }
+    let provider = diroxide_app::archives::provider(settings, paths);
+    diroxide_app::archives::install(&Registry::with_local(), provider).0
 }
 
 /// [`run`] with the providers, the clock and the current folder given.
@@ -860,6 +882,104 @@ mod tests {
         let (_, text) = search(&[".", "modified last week", "--explain"]);
         assert!(
             text.starts_with("Reads as: modified last week, September 20 to 26"),
+            "{text}"
+        );
+    }
+
+    /// `work` in a folder of the test's own: `outer.zip`, which holds
+    /// `docs/inner.zip`, which holds `notes.txt`, and `locked.zip`, whose
+    /// one member needs a password.
+    fn archives() -> (tempfile::TempDir, Place) {
+        use diroxide_app::archives::{ArchiveFormat, PackRequest, pack_local};
+
+        let dir = tempfile::tempdir().unwrap();
+        let at = |path: &Path| Place::parse(&path.to_string_lossy()).unwrap();
+        let pack = |from: &Path, to: &Path, password: Option<&str>| {
+            let mut request = PackRequest::new(vec![at(from)], at(to), ArchiveFormat::Zip);
+            request.password = password.map(|p| diroxide_core::Secret::new(p.to_owned()));
+            pack_local(&request).unwrap();
+        };
+        let work = dir.path().join("work");
+        let docs = dir.path().join("build").join("docs");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&docs).unwrap();
+        let notes = dir.path().join("build").join("notes.txt");
+        std::fs::write(&notes, "the crow\n").unwrap();
+        pack(&notes, &docs.join("inner.zip"), None);
+        pack(&docs, &work.join("outer.zip"), None);
+        pack(&notes, &work.join("locked.zip"), Some("test only"));
+        let work = at(&work);
+        (dir, work)
+    }
+
+    fn search_in(work: &Place, registry: &Registry, list: &[&str]) -> (i32, String) {
+        let parsed = parse(&args(list)).unwrap();
+        let mut out = Vec::new();
+        let clock = FixedClock::new(Timestamp::from_unix(1_791_000_000, 0), UtcOffset::UTC);
+        let code = run_with(&parsed, &mut out, registry, &clock, work).unwrap();
+        (code, String::from_utf8(out).unwrap())
+    }
+
+    /// Alpha 7, lane SA1: the `[archives]` table reaches the search. The
+    /// settings are handed in; a test never reads the real ones.
+    #[test]
+    fn the_archives_settings_reach_the_search() {
+        let (dir, work) = archives();
+        let find = [".", "name notes.txt", "--archives"];
+        let mut settings = ArchiveSettings::default();
+        let (code, text) = search_in(&work, &registry_for(&settings, None), &find);
+        assert_eq!(code, 0, "{text}");
+        assert!(
+            text.contains("notes.txt, in zip inner.zip, in work/outer.zip/docs, 9 bytes"),
+            "{text}"
+        );
+        assert!(
+            text.contains("notes.txt, in zip locked.zip, in work, 9 bytes"),
+            "{text}"
+        );
+        settings.max_nesting = 1;
+        let (code, text) = search_in(&work, &registry_for(&settings, None), &find);
+        assert_eq!(code, 3, "{text}");
+        assert!(
+            text.trim_end()
+                .ends_with("1 archive too deep, not entered."),
+            "{text}"
+        );
+        // An archive inside an archive is unpacked to the spool folder of
+        // the settings when no memory is allowed for it.
+        let settings = ArchiveSettings {
+            spool_memory_mib: 0,
+            ..ArchiveSettings::default()
+        };
+        let paths = Paths::portable(dir.path());
+        let spool = settings.spool_dir(&paths);
+        assert!(!spool.exists());
+        let (code, text) = search_in(&work, &registry_for(&settings, Some(&paths)), &find);
+        assert_eq!(code, 0, "{text}");
+        assert!(spool.is_dir(), "{}", spool.display());
+    }
+
+    #[test]
+    fn a_locked_archive_is_said_and_exits_with_3() {
+        let (_dir, work) = archives();
+        let registry = registry_for(&ArchiveSettings::default(), None);
+        let list = [".", "--content", "the crow", "--archives"];
+        let (code, text) = search_in(&work, &registry, &list);
+        assert_eq!(code, 3, "{text}");
+        assert!(
+            text.contains("notes.txt, in zip inner.zip, line 1: the crow, in work/outer.zip/docs"),
+            "{text}"
+        );
+        assert!(text.contains("1 locked archive skipped."), "{text}");
+        // For programs: the same words, and the same exit.
+        let (_, text) = search_in(&work, &registry, &[&list[..], &["--json"]].concat());
+        let last: serde_json::Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+        assert_eq!(last["exit"], 3);
+        assert!(
+            last["summary"]
+                .as_str()
+                .unwrap()
+                .contains("1 locked archive skipped."),
             "{text}"
         );
     }
