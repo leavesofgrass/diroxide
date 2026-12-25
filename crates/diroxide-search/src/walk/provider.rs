@@ -496,14 +496,25 @@ fn refused_by<'a>(shared: &Shared<'_>, archive: &'a Place, error: &VfsError) -> 
     archive
 }
 
+/// An archive to enter as a folder. One marked Skip in searches is not
+/// entered, whether the mark is on the file or on the place inside it;
+/// the archive file itself stays a candidate, as every file does.
 fn enter_archive(shared: &Shared<'_>, place: &Place, depth: u32, stats: &mut WalkStats) -> Next {
+    let inside = place.clone().into_archive();
+    let marks = shared.plan.skip_places;
+    if marks
+        .iter()
+        .any(|p| place.is_within(p) || inside.is_within(p))
+    {
+        stats.skips.marked += 1;
+        return None;
+    }
     if !shared.plan.enters(depth) {
         if shared.plan.too_deep(depth) {
             stats.skips.archives_too_deep += 1;
         }
         return None;
     }
-    let inside = place.clone().into_archive();
     match shared.registry.resolve(&inside) {
         Ok(provider) => Some((inside, provider, Real::Untracked, None)),
         Err(_) => {

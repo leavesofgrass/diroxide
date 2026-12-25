@@ -209,6 +209,37 @@ fn a_member_past_a_limit_is_too_large_and_a_damaged_archive_unreadable() {
 }
 
 #[test]
+fn an_archive_marked_skip_in_searches_is_not_entered() {
+    let (fake, archives) = shelf();
+    let registry = archives.registry(&fake);
+    // The mark may be on the archive file or on the place inside it.
+    for mark in [course(), course().into_archive()] {
+        let (hits, summary) = search(&registry, "name notes*", |s| {
+            s.with_archives(true).with_skip_places(vec![mark.clone()])
+        });
+        assert_eq!(
+            places(&hits),
+            ["fake://box/work/outer.zip!docs/inner.zip!notes.txt"]
+        );
+        assert_eq!(
+            skips(&summary),
+            ["1 place marked Skip in searches skipped."]
+        );
+        assert!(!summary.is_partial());
+    }
+    assert!(
+        !archives.listed().iter().any(|a| a.contains("course")),
+        "{:?}",
+        archives.listed()
+    );
+    // The archive file is still a file of its folder.
+    let (hits, _) = search(&registry, "name course*", |s| {
+        s.with_archives(true).with_skip_places(vec![course()])
+    });
+    assert_eq!(places(&hits), ["fake://box/work/course.zip"]);
+}
+
+#[test]
 fn a_depth_the_person_set_is_not_counted_and_the_walks_own_is() {
     let (fake, archives) = shelf();
     let registry = archives.registry(&fake);
