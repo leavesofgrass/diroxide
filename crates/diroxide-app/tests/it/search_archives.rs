@@ -8,7 +8,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use diroxide_app::Dialog;
-use diroxide_vfs::Registry;
+use diroxide_archive::{ArchiveFormat, PackRequest};
+use diroxide_core::Secret;
+use diroxide_vfs::{OpContext, Registry};
 
 use crate::archives::pack_into;
 use crate::support::{Session, Setup, place, temp};
@@ -195,4 +197,52 @@ fn with_the_option_off_the_archive_alone_is_a_result() {
     // With the option on the archive file is still a result of its own.
     let said = search(&mut s, "course*", "", true);
     assert_eq!(places(&s, &work), ["course.zip"], "{said:?}");
+}
+
+/// Real locked archives: a zip with one locked member beside an open one,
+/// a 7z whose names are locked; and a RAR's first bytes, which need
+/// 7-Zip. The search asks nothing and says each reason once.
+#[test]
+fn locked_archives_and_a_rar_are_skipped_and_said() {
+    let dir = temp();
+    let work = shelf(dir.path());
+    let build = dir.path().join("build");
+    fs::write(build.join("secret.txt"), "the crow lands here\n").unwrap();
+    pack_into(&build, "locked.zip", &["secret.txt"], Some("test only"));
+    fs::rename(build.join("locked.zip"), work.join("locked.zip")).unwrap();
+    let mut request = PackRequest::new(
+        vec![place(&build.join("secret.txt"))],
+        place(&work.join("locked.7z")),
+        ArchiveFormat::SevenZ,
+    );
+    request.password = Some(Secret::new("test only".to_owned()));
+    request.encrypt_names = true;
+    diroxide_archive::pack(&request, &Registry::with_local(), &OpContext::new()).unwrap();
+    let mut rar = b"Rar!\x1a\x07\x01\x00".to_vec();
+    rar.extend([0u8; 64]);
+    fs::write(work.join("old.rar"), rar).unwrap();
+    let mut s = session(dir.path(), &work);
+    // By name only the 7z's names are out of reach.
+    let said = search(&mut s, "*.txt", "", true);
+    let done = said.last().cloned().unwrap_or_default();
+    assert!(done.contains(" 1 locked archive skipped."), "{said:?}");
+    assert!(
+        done.contains(" 1 archive needs 7-Zip, skipped."),
+        "{said:?}"
+    );
+    assert!(!done.contains("unreadable"), "{said:?}");
+    assert!(
+        rows(&s)
+            .iter()
+            .any(|r| r.starts_with("secret.txt, in zip locked.zip, in work")),
+        "{:?}",
+        rows(&s)
+    );
+    s.key("escape");
+    // By contents the zip's member is locked too.
+    let said = search(&mut s, "", "crow lands", true);
+    let done = said.last().cloned().unwrap_or_default();
+    assert!(done.contains(" 2 locked archives skipped."), "{said:?}");
+    assert_eq!(rows(&s).len(), 3, "{:?}", rows(&s));
+    assert!(matches!(s.dialog(), Some(Dialog::Choose { .. })));
 }

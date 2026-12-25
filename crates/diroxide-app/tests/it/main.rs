@@ -65,6 +65,7 @@ mod preview;
 mod privacy;
 // Search inside archives (alpha 7, lane SA1).
 mod search_archives;
+mod search_archives_actions;
 // Saved searches, the Space list, sizes and newest files (W3a).
 mod search_tools;
 // Search, its dialog and its results (W3a).
