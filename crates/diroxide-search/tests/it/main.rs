@@ -8,6 +8,8 @@ mod content;
 mod dirsize;
 mod engine;
 mod fake;
+mod fake_archives;
+mod in_archives;
 mod saved;
 mod space;
 
