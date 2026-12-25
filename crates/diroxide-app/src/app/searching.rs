@@ -1012,20 +1012,13 @@ impl App {
     /// A result's row: the hit's words, with "missing" after the name of a
     /// labeled item that is gone.
     fn result_row(search: &Search, hit: &SearchHit) -> ListRow {
-        let mut row = hit.row(search.root.as_ref());
         // A flat view's rows drop its own folder's name: "readme.txt, in
         // b/deep", a file directly in it its name alone (lane FA).
-        if search.kind == ListKind::Flat {
-            let words = hit.folder_words(search.root.as_ref());
-            let flat = hit.flat_folder_words(search.root.as_ref());
-            row.details
-                .retain(|detail| *detail != words || !flat.is_empty());
-            for detail in &mut row.details {
-                if *detail == words {
-                    detail.clone_from(&flat);
-                }
-            }
-        }
+        let row = if search.kind == ListKind::Flat {
+            hit.flat_row(search.root.as_ref())
+        } else {
+            hit.row(search.root.as_ref())
+        };
         let gone = search.stale.get(&hit.id()) == Some(&Freshness::Gone);
         if (search.label.is_some() || search.kind.trash_removes_item()) && gone {
             let mut details = vec!["missing".to_owned()];
