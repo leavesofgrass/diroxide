@@ -65,7 +65,8 @@ These lines show what diroxide says for each key. The status line says the same 
 - F5 out of an archive: "Unpack 4 members into out? No is the default. y or n", then the job lines, then "Unpack finished: 4 done." A skipped member has a line, the name first: "Skipped ../escape.txt: name leaves the archive."
 - Pack, from the palette or File, Archive, Pack: a list, "Pack, Pack 2 items into demo.zip, 1 of 9", then the question "Pack 2 items into demo.zip? No is the default. y or n", the job lines, and "Pack finished: 2 done. Checked 2 of 2 entries, all good."
 - Test archive: "Test started: demo.zip", then "Archive is sound: 2 members."
-- Copying into an archive, or changing a 7z, a tar or a RAR: "Archives are read only here. Use Pack to make a new one."
+- Copying into a zip: the question starts on No, "Copy new.txt into course.zip? No is the default. y or n". When there is no Undo, the first row under it says so. After it, "Copied new.txt into course.zip". A name that is taken is asked first.
+- Copying into a 7z, a tar or a RAR, or changing one: "Archives are read only here. Use Pack to make a new one."
 - Delete, Rename or Make folder inside a zip: the question starts on No and names the change: "Remove notes.txt from course.zip? No is the default. y or n". The rows under it say the cost first, "Rewrites all of course.zip: 1.2 GB". After it, "Old copy of course.zip is in the trash".
 
 ### The viewer
@@ -274,7 +275,7 @@ If you build from source, `cargo xtask demo` followed by a new or empty folder o
 6. Open `locked.zip`. It lists at once. Press F3 on a member: "Password for locked.zip (hidden):". Type a wrong password: "Wrong password for locked.zip. Try again? No is the default. y or n". Answer y and type the right one. Is anything you typed spoken?
 7. Open `hostile.zip`. It lists two items, without `../escape.txt`. Unpack it into `out` with Unpack from the File menu, Archive: "Unpack finished: 2 done, 1 skipped. Skipped ../escape.txt: name leaves the archive."
 8. Mark two files and run Pack from the palette. You hear "Pack, Pack 2 items into" and the folder's name, "1 of 9". Press Enter on the first row: "Pack 2 items into" and the name, "? No is the default. y or n". Answer y: "Pack finished: 2 done. Checked 2 of 2 entries, all good." Run Test archive on the new zip: "Test started" and the name, then "Archive is sound: 2 members."
-9. Put the right panel inside `course.zip`, mark a file in the left panel and press F5: "Archives are read only here. Use Pack to make a new one."
+9. Put the right panel inside `course.zip`, put the cursor on a file in the left panel and press F5. If the zip has that name already, you hear the question about it first; choose Keep both. Then you hear "Copy", the name, and "into course.zip? No is the default. y or n". Answer n: "Nothing changed."
 10. Press F3 on `report.md`. Press Ctrl+D: "Line 1 of ...". Press the slash key, type a word that occurs more than once and press Enter: "Match 1 of ...". Press N. Search for a word that is not there: "No match for".
 11. Press F3 on `big.bin`: "big.bin looks binary; hex mode". Press B to hear one byte: "Byte 0 is" and a value. Is eight bytes a row comfortable by ear?
 12. Press F3 on `main.rs`. Nothing about color is spoken. Press Right on a word, then K, Shift+K and O: the token, "Function name:", "Line 4:" and "Outline:".

@@ -40,9 +40,14 @@ These are for people who build diroxide; the program itself does not change.
 
 - Delete, Rename and Make folder inside a zip keep each file as it was, locked or plain. Before, one locked file in the zip meant that every plain file came out locked with its password too. A link that was stored locked keeps its target, which was lost before; it is written unlocked, and the question says so: "Locked links are written unlocked".
 
-### Adding files to a zip: the part underneath
+### Adding files to a zip
 
-- The archive code can now plan and run an add of files and folders to a zip. No key and no command leads to it yet; Copy and Move to a zip are still refused until a later change connects them.
+- Copy, Move, Copy to, Move to and Paste now add files and folders to a zip. The zip is written again beside the old one and tested before it takes the old one's place, and the old one goes to the trash. Before, each was refused with "Archives are read only here."
+- Every name that is taken is asked before anything is written: Skip, Replace, Keep both, or one answer for all. Cancel says "Nothing was added to course.zip".
+- The question always comes, and starts on No. When the change could not be undone, its first row says so: "No Undo: sources removed for good", or "No Undo: old copy is not kept".
+- A Move removes its sources only after the new zip is tested and in place, to the trash where there is one. A file that was skipped stays, with the folders above it. Undo brings back the old zip and the sources.
+- Copy on search results adds them to a zip in the other panel. A flat view's files all go into the one folder, and the first row says so.
+- A Move out of an archive into a zip is refused: "Move from an archive is refused. Use Copy." A 7z, a tar and an archive read through 7-Zip are still never changed.
 - The plan names every file whose name is taken before anything is written, and takes Replace, Skip or Keep both for each, or one answer for the rest. Folders of the same name merge. A file and a folder of the same name never replace each other: the new one is skipped, and the question says so.
 - An add rewrites the whole zip beside the old one, tests it, and then takes its place; the old copy goes to the trash, so Undo brings it back. A cancel or a failure leaves the zip as it was.
 - When the zip holds a locked file, new files are locked with the zip's password, and every old file stays as it was, locked or plain. Locked files copied out of another archive into a zip with no password are written unlocked, and the question says how many.
