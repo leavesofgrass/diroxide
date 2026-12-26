@@ -79,7 +79,7 @@ Trash, what is in the trash
 ```
 
 - A Site is a saved site or a host from your ssh configuration. After the name come its state word (such as "saved", "connected" or "lost"), its details, and the plugin's name last. Enter on a site connects through the plugin and opens its start folder in the active panel. [Remote places over SFTP](remote-places.md) has the rest.
-- A Volume is a drive, a mount or a storage a plugin reaches. After the name come its state ("mounted" or "connected"), its kind, and its free space when it is known. Enter goes to it. The list reads the volumes once a session, quietly, so a local volume has no free space here until you open the Volumes list.
+- A Volume is a drive, a mount or a storage a plugin reaches. After the name come its state ("mounted" or "connected"), its kind, and its free space when it is known. Enter goes to it. The list reads the volumes once a session, quietly, so a local volume has no free space here until you open the Volumes list. Volumes in this panel, in the Go menu, shows the volumes as a list inside the panel.
 - The Trash row opens the trash browser. Trash in this panel, in the Go menu, shows the same items as a list inside the panel.
 
 [Volumes and the trash](volumes-trash.md) describes the Volumes list and the trash browser.
@@ -169,14 +169,15 @@ A plugin can show a list of rows that are not files inside a panel, such as the 
 
 ## Lists in a panel
 
-diroxide has a list of its own that shows inside a panel the same way: the trash. Trash in this panel, in the Go menu and the palette, opens it in the active panel, and you hear "Trash, 12 items, left panel". What is said above of a plugin list's keys, of leaving it and of the folder beneath it holds here too, with these differences:
+diroxide has two lists of its own that show inside a panel the same way: the trash and the volumes. Trash in this panel and Volumes in this panel, in the Go menu and the palette, open them in the active panel, and you hear "Trash, 12 items, left panel" or "Volumes, 5 items, left panel". What is said above of a plugin list's keys, of leaving it and of the folder beneath it holds here too, with these differences:
 
 - Its rows are called items, and no plugin's name closes its lines.
-- A file key says "This row is in the trash. Restore it first." A command that works in the folder beneath says "This panel shows a list. Open a folder first."
-- Leaving says "Trash list closed", and then the folder again.
-- Plugin commands are refused while the active panel shows it, and no plugin is told of it.
+- A file key says "This row is in the trash. Restore it first." or "This row is a volume. Enter for actions." A command that works in the folder beneath says "This panel shows a list. Open a folder first."
+- Leaving says "Trash list closed" or "Volumes list closed", and then the folder again.
+- Volumes are not marked, and no letter jumps among them.
+- Plugin commands are refused while the active panel shows one, and no plugin is told of it.
 
-[Volumes and the trash](volumes-trash.md#the-trash-in-a-panel) has its keys and its actions.
+Volumes and the trash has the keys and the actions of both: [the trash in a panel](volumes-trash.md#the-trash-in-a-panel) and [the volumes in a panel](volumes-trash.md#the-volumes-in-a-panel).
 
 ## Tabs
 

@@ -1,6 +1,6 @@
 # Volumes and the trash
 
-This guide covers two lists and the free space diroxide tells you about. The Volumes list shows every drive, mount, connected storage and device, each with its state first, and lets you open, mount, unmount, eject or hide one. The trash browser shows what is in the trash and lets you restore it, delete it for good, or empty the trash. The same list can show inside a panel instead. The last section covers free space: in the plan before a copy, and in Say Status.
+This guide covers two lists and the free space diroxide tells you about. The Volumes list shows every drive, mount, connected storage and device, each with its state first, and lets you open, mount, unmount, eject or hide one. The trash browser shows what is in the trash and lets you restore it, delete it for good, or empty the trash. Each of the two can show inside a panel instead. The last section covers free space: in the plan before a copy, and in Say Status.
 
 What this guide quotes is what the program says. Each sentence is checked in tests against the 40 cells of a Braille line, and each is written so its meaning comes first. None of it has been heard yet on NVDA, JAWS or a Braille display. The two lists have no terminal tests yet: their tests run the program's logic, not the drawn screen. Unmount, Eject and Mount have been tried against stand-ins for the system's tools and never against a real drive. If your experience differs, that is a finding.
 
@@ -134,7 +134,7 @@ The plugin's commands also declare a preview that says what would run and change
 
 ### Hide, and Hidden volumes
 
-Hide leaves a volume out of the Volumes list. You hear which one, and where to undo it:
+Hide leaves a volume out of the Volumes list, in the dialog and in a panel. You hear which one, and where to undo it:
 
 ```text
 Hidden: Backup. Settings, Hidden volumes has it.
@@ -161,6 +161,47 @@ Trash, what is in the trash
 ```
 
 A local volume says its free space there only after the Volumes list has asked for it in this session. The place list reads the volumes once a session, quietly, without asking any drive for its space. A stick plugged in later shows in the list in its older words, such as "Drive E:, removable drive", until you open the Volumes list, which reads them again. Enter on a volume goes to it. Enter on the Trash row opens the trash browser. [The panels](panels.md) describes the rest of the list.
+
+## The volumes in a panel
+
+The same volumes can show as a list inside the panel you are in, over its folder. It is in the Go menu, on the row after Volumes: Volumes in this panel. It is in the command palette (Ctrl+P) under the same name. It has no key and no menu letter of its own; the command is `volumes.browse-here`. The Volumes list, the dialog, stays as it is, and both show the same rows.
+
+You hear "Reading the volumes", and then the list lands in the panel:
+
+```text
+Volumes, 5 items, left panel
+```
+
+With nothing to list it opens empty: "No volumes, left panel". If you leave the panel before the volumes are read, nothing opens, and you hear "Volumes not opened: the panel changed".
+
+### Its keys
+
+The rows are the dialog's rows, the state first, and the panel's own keys work on them:
+
+- Up, Down, Home, End, Page Up and Page Down move. A letter does not jump here, because every row starts with its state. Use the filter.
+- Enter offers the dialog's [actions](#the-actions). Open closes the list and goes to the volume in this panel. The other actions leave the list open.
+- Ctrl+F3 sorts by name, state or free space. Free space puts the most free first, and a volume that has not answered last. The same choice again reverses it.
+- Ctrl+S filters by any words in a row, such as "removable".
+- Ctrl+R reads the volumes again: "Reading the volumes again", then "Volumes, 5 items". Choosing Volumes in this panel again does the same.
+- F1 says these keys.
+
+Free space fills in as it does in the dialog. A row changes where it stands and never moves under your cursor. It is said once, and only when your cursor is on it and nothing is open in front of the panel. Ctrl+R and the sort put the rows in order. A volume that appears without your asking, for example when you come back to the tab, goes last until then.
+
+The list reads the volumes again without a word when you come back to its tab, when you hide a volume, and when an Unmount, Eject or Mount you started ends. It does not notice a stick you plug in until you press Ctrl+R.
+
+### Leaving it
+
+Left, Backspace, Alt+Up, Back or Forward leaves the list. You hear "Volumes list closed", and then the folder again, with its own focus and marks. Escape stops a running job first, then takes a filter off, and then leaves. Opening another place in the panel closes the list too. The list is not saved when you quit.
+
+In a locked tab the list stays: Open shows the volume in a new tab, as every place opened from a locked tab does.
+
+### What it refuses
+
+- Marking: "Volumes are not marked." An action is always for the row you are on.
+- Delete, F8 and Shift+Delete: "A volume is not deleted. Enter for actions."
+- A command for files, such as F3, F5 or F2: "This row is a volume. Enter for actions."
+- A command that works in the folder beneath, such as F7, Paste or Compare folders: "This panel shows a list. Open a folder first." So does a plugin's command. A plugin is never told that the list is there. The Volume actions plugin hears only of the row you act on.
+- From the other panel, F5 and F6 still copy and move to the folder beneath. They always ask, and the question names it: "Copy 3 items to work, under the list". [The panels](panels.md#lists-in-a-panel) has the rest.
 
 ## The trash browser
 

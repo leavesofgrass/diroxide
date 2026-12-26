@@ -48,7 +48,7 @@ Each item below was planned for alpha 4, is known, and was left for a later alph
 - The quick view does not call a plugin's previewer. `diro plugin preview` and `diro plugin convert` run a previewer or a converter on one file.
 - A plugin's command run by a watched folder's task pauses the task: "plugin commands are not available here".
 - A watched folder's script task runs only a script that promises `unattended = "ok"`, and has been built and not run through the real script host. [Watched folders](#watched-folders) says more. Saved tasks other than watched folders are in alpha 6: [Saved tasks](tasks.md).
-- A plugin list opens inside a panel, and so does the trash with Trash in this panel. These lists still open over the panels, as dialogs: the Volumes list, the trash browser, the Jobs list, search results, and the results of a script in `lister` mode.
+- A plugin list opens inside a panel, and so do the trash with Trash in this panel and the volumes with Volumes in this panel. These lists still open over the panels, as dialogs: the Volumes list, the trash browser, the Jobs list, search results, and the results of a script in `lister` mode.
 - A script command that uses `{other}` is given the other panel's folder even while a plugin's list covers it, and nothing says so first. Look at the other panel before you run one.
 - A plugin list is not saved when you quit, and it stays in its panel when its plugin stops or is turned off: leave it with Backspace.
 - A plugin's keys are lines in `keymap.toml` and rows in the Keys list. Enter on a plugin command's row opens Change key, Remove a key and, when your own lines change it, Reset this key. `diro keys check` does not know plugin commands and calls such a line unknown; the program does not. Manage plugins, on a plugin's Commands and keys row, also says what happened to each proposed key.
@@ -247,7 +247,7 @@ This section is for alpha 5. [Flat view, collections and recent files](collectio
 - The delivery table, which says what each terminal does with each key, has most of its rows marked "to probe". `diro keys probe` fills in a terminal's column, but only when someone runs it there and sends the answer back.
 - A command that Change key has no sentence for is described as "runs" and its name.
 - On Windows a text paste arrives as typed keys, so during Change key its first character is taken as the key. The questions that follow start on No. The capture says nothing about the terminal on Windows, because whether Windows reports keys exactly is not probed.
-- The Explorer and Finder preset has no Command+D, because on a Mac Command+D is Say status. In the Worker preset Alt+T sorts in a panel, so the Tools menu is F9, then T.
+- The Explorer and Finder preset has no Command+D, because on a Mac Command+D is Say status. In the Worker preset Alt+T sorts in a panel, so the Tools menu is F9, T, Enter in a terminal, and F9, then T in the window's menu bar.
 - In the Explorer and Finder preset, Control with 1 to 7 sets the favorite labels, and macOS may keep those keys for Mission Control. That has not been checked, because the GUI has not been tried on a Mac. The Labels submenu of the Edit menu is the sure way.
 - A key that a plugin or a script proposes binds only when it is free and has no concern. The Keys list and Manage plugins both say what happened to it.
 
@@ -267,10 +267,11 @@ The trash is the default way to delete, and the places where it cannot be truste
 
 [Volumes and the trash](volumes-trash.md) describes both lists. These are the limits.
 
-- The Volumes list opens over the panels, as a dialog, not inside one. The trash opens either way: the trash browser is a dialog, and Trash in this panel is a list in the panel.
+- The volumes and the trash each open either way: the Volumes list and the trash browser are dialogs, and Volumes in this panel and Trash in this panel are lists in the panel.
+- The volumes in a panel do not notice a drive that comes or goes by itself. Ctrl+R reads them again. The list is not saved when you quit. It has been tried only over made-up volumes, never over a real drive, and nothing of it has been heard on a screen reader or read on a Braille display.
 - The trash in a panel does not notice what another program puts in the trash or takes out. Ctrl+R reads it again. It is not saved when you quit, and on macOS it does not open. It has been tried only over a test's own trash, never over a real one, and nothing of it has been heard on a screen reader or read on a Braille display.
 - With the folder tree focused while a list covers the active panel's folder, the tree's own commands from the palette are refused in the list's words.
-- Neither dialog has terminal tests yet. Their tests run the program's logic over made-up volumes and a test-only trash, and never drew the screen. The trash in a panel is drawn in a terminal test and a window test. No test touches your real trash or your real drives.
+- Neither dialog has terminal tests yet. Their tests run the program's logic over made-up volumes and a test-only trash, and never drew the screen. The trash and the volumes in a panel are each drawn in a terminal test and a window test. No test touches your real trash or your real drives.
 - Unmount, Eject and Mount, done by the Volume actions plugin, were tried only against stand-ins for `udisksctl`, `diskutil` and PowerShell. The words those tools use for a busy volume were written from typical text and not captured, so a real busy volume may say "the system refused" where the plugin means "files are open". Nothing is forced either way.
 - On Windows, Eject was run only as far as PowerShell starting with no console window and saying that it does not list a drive that is not there. Ejecting a real stick, idle and with a file open, has not been tried. The name of the shell's Eject verb has not been tried on Windows in other languages.
 - The Volume actions plugin needs Python 3, and on Windows the `py` launcher. It declares a preview that says what it would run, and the program offers no preview yet.
