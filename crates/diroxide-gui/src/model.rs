@@ -29,7 +29,10 @@ use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
 use diroxide_app::App;
+use diroxide_app::config::TreeRoles;
+use diroxide_app::keymap::Platform;
 use diroxide_app::panel::place_leaf;
+use diroxide_app::tree::TreeItem;
 use diroxide_core::format::count;
 use diroxide_core::names::display_name;
 use diroxide_core::{EntryKind, ListRow, Side};
@@ -200,6 +203,65 @@ pub struct PanelView {
     /// description (said after its name): "Columns: Name, Size, Artist";
     /// empty when the rows say the name only ([`columns_words`]).
     pub columns: String,
+    /// The folder tree's rows as a system's tree ([`tree_view`] with
+    /// `as_tree`): then the box is a tree and these are its items, and
+    /// `rows` is only drawn. `None` for every list.
+    pub items: Option<Vec<ItemView>>,
+}
+
+/// One folder of the tree as a system's tree item (alpha 7, lane TR1).
+/// The level, the open or closed state and the place among the siblings
+/// are the item's own values, said by the screen reader in its own words;
+/// the name says only what no value says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ItemView {
+    /// The item's name: the folder's name, then what no system state says
+    /// ([`item_name`]).
+    pub name: String,
+    /// What the app gives of the row.
+    pub item: TreeItem,
+}
+
+/// A tree item's name: the folder's name alone, "work"; with a state the
+/// system has no value for, the state after it: "work, cannot be read",
+/// "work, link, not followed", "work, reading", "work, no folders inside".
+pub fn item_name(item: &TreeItem) -> String {
+    match item.state.words() {
+        Some(state) => format!("{}, {state}", item.name),
+        None => item.name.clone(),
+    }
+}
+
+/// Said once a run where `tree.roles` asks for the system's tree and the
+/// system's screen readers would not get its levels: 34 cells.
+pub const TREE_IS_A_LIST: &str = "Folder tree: a list on this system";
+
+/// Said when typing narrows a system's tree, whose rows are then a list:
+/// 24 cells.
+pub const TREE_NARROWED_TO_LIST: &str = "Narrowed: read as a list";
+
+/// Said when the narrowing ends and the rows are the system's tree again:
+/// 17 cells.
+pub const TREE_AGAIN: &str = "Folder tree again";
+
+/// Whether the folder tree is given as the system's tree: `tree.roles` is
+/// `tree`, and the system is Windows. On Linux the system's interface
+/// carries no level and no open or closed state for a tree (measured in
+/// Wave 9's spike), and macOS was not measured, so both keep the list.
+pub fn system_tree(roles: TreeRoles, platform: Platform) -> bool {
+    roles == TreeRoles::Tree && platform == Platform::Windows
+}
+
+/// Whether `tree.roles` asks for the system's tree where only the list is
+/// given ([`TREE_IS_A_LIST`] says so).
+pub fn system_tree_refused(roles: TreeRoles, platform: Platform) -> bool {
+    roles == TreeRoles::Tree && !system_tree(roles, platform)
+}
+
+/// How many folders an open folder holds, said after it opens where the
+/// item's own state says only that it is open: "2 folders inside".
+pub fn folders_inside(folders: usize) -> String {
+    format!("{} inside", count(folders as u64, "folder", "folders"))
 }
 
 impl PanelView {
@@ -211,6 +273,12 @@ impl PanelView {
     /// The focused row, when there is one.
     pub fn focused(&self) -> Option<&RowView> {
         self.focus.and_then(|i| self.row(i))
+    }
+
+    /// The focused row as a system's tree item, when the box is a tree.
+    pub fn focused_item(&self) -> Option<&ItemView> {
+        let id = &self.focused()?.id;
+        self.items.as_ref()?.iter().find(|i| i.item.id == *id)
     }
 }
 
@@ -377,6 +445,7 @@ fn preview_view(app: &App, side: Side, top: usize, page: usize) -> Option<PanelV
         active: app.in_preview(),
         empty,
         columns: String::new(),
+        items: None,
     })
 }
 
@@ -430,6 +499,7 @@ pub fn panel_view(app: &App, side: Side, top: usize, page: usize) -> PanelView {
         active: side == app.active_side(),
         empty,
         columns: columns_words(app, side),
+        items: None,
     }
 }
 
@@ -441,7 +511,11 @@ pub fn panel_view(app: &App, side: Side, top: usize, page: usize) -> PanelView {
 /// available in an archive"), as a panel's empty list says it. The level
 /// reaches the drawing only, as indentation; the window computes no
 /// level, count or state of its own. `None` while Folder tree is off.
-pub fn tree_view(app: &App, top: usize, page: usize) -> Option<PanelView> {
+///
+/// With `as_tree` the same rows are drawn, and what a screen reader gets
+/// is a system's tree ([`PanelView::items`]): an item for each row in the
+/// window of rows and for each folder above it that such a row is in.
+pub fn tree_view(app: &App, top: usize, page: usize, as_tree: bool) -> Option<PanelView> {
     let list = app.tree_rows()?;
     let title = app.tree_title();
     let total = list.len();
@@ -463,6 +537,17 @@ pub fn tree_view(app: &App, top: usize, page: usize) -> Option<PanelView> {
     let mut hasher = DefaultHasher::new();
     "folder-tree".hash(&mut hasher);
     title.hash(&mut hasher);
+    // A list and a system's tree are never the same nodes.
+    as_tree.hash(&mut hasher);
+    let items = as_tree.then(|| {
+        app.tree_items(range.clone())
+            .into_iter()
+            .map(|item| ItemView {
+                name: item_name(&item),
+                item,
+            })
+            .collect()
+    });
     Some(PanelView {
         side: app.active_side(),
         name: title.clone(),
@@ -476,6 +561,7 @@ pub fn tree_view(app: &App, top: usize, page: usize) -> Option<PanelView> {
         active: app.in_tree(),
         empty: display_name(list.empty_text()).into_owned(),
         columns: String::new(),
+        items,
     })
 }
 
@@ -495,6 +581,7 @@ pub fn blank_view(side: Side) -> PanelView {
         active: false,
         empty: String::new(),
         columns: String::new(),
+        items: None,
     }
 }
 

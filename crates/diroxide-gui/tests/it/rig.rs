@@ -91,8 +91,18 @@ impl Rig {
     }
 
     fn sized_on(app: App, runtime: Runtime, platform: Platform, size: (u32, u32)) -> Self {
+        Self::over(app, runtime, size, |f| f.with_platform(platform))
+    }
+
+    /// The window at `size`, its driver changed by `with` before it starts.
+    pub fn over(
+        app: App,
+        runtime: Runtime,
+        size: (u32, u32),
+        with: impl FnOnce(Frontend) -> Frontend,
+    ) -> Self {
         step("window: frontend begins");
-        let mut f = Frontend::new(app, runtime, "diroxide").with_platform(platform);
+        let mut f = with(Frontend::new(app, runtime, "diroxide"));
         f.start();
         let root = f.root_widget();
         let h = TestHarness::create_with_size(masonry::theme::default_property_set(), root, size);
@@ -603,6 +613,19 @@ pub fn over_fake_at(
     size: (u32, u32),
     change: impl FnOnce(&mut AppOptions),
 ) -> Result<Rig, String> {
+    over_fake_on(fake, left, right, size, Platform::current(), change)
+}
+
+/// The same, the folder tree given to screen readers as on
+/// `tree_platform`, whatever system the test runs on.
+pub fn over_fake_on(
+    fake: &diroxide_ops::fake::FakeProvider,
+    left: &Place,
+    right: &Place,
+    size: (u32, u32),
+    tree_platform: Platform,
+    change: impl FnOnce(&mut AppOptions),
+) -> Result<Rig, String> {
     for place in [left, right] {
         if !fake.exists(place) {
             return Err(format!("not a place of the fake: {place}"));
@@ -631,7 +654,9 @@ pub fn over_fake_at(
         .with_launcher(std::sync::Arc::new(launcher))
         .with_tool_runner(tools);
     step("over fake: runtime made");
-    Ok(Rig::sized(app, runtime, size))
+    Ok(Rig::over(app, runtime, size, |f| {
+        f.with_tree_platform(tree_platform)
+    }))
 }
 
 /// The tree's window: over [`tree_folders`], `work` on the left and

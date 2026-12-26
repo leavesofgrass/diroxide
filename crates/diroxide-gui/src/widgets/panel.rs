@@ -26,6 +26,14 @@
 //!   A screen reader's Focus, Click or ScrollIntoView on an option moves
 //!   the app's focus to that row.
 //!
+//! The folder tree's box can instead be the system's tree (alpha 7, lane
+//! TR1: `tree.roles = tree`, on Windows), when its view has
+//! [`PanelView::items`]: the drawing is the same, and the nodes are a tree
+//! whose items carry their level, their place among their siblings and
+//! their open or closed state as values, an open folder's items in a
+//! group that carries how many there are. A box never changes between the
+//! two: the driver puts a new one in its place (`Panels::replace_tree`).
+//!
 //! Adapted from textweaver's `crates/textweaver-xilem/src/dialog.rs`,
 //! `ChoiceList` (the owner's own project).
 
@@ -47,7 +55,7 @@ use masonry::layout::{LenReq, Length};
 use masonry::parley::Layout;
 
 use super::paint;
-use crate::model::PanelView;
+use crate::model::{ItemView, PanelView};
 
 /// What a panel tells the driver.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,6 +92,11 @@ pub enum TreeAction {
     FocusRow(String),
     /// A double click on the focused row with this id.
     Open(String),
+    /// A screen reader's Expand on the tree item with this id; the focus
+    /// does not move.
+    Expand(String),
+    /// A screen reader's Collapse on the tree item with this id.
+    Collapse(String),
 }
 
 impl From<PanelAction> for TreeAction {
@@ -106,6 +119,12 @@ pub trait ListKind: 'static {
     type Action: std::fmt::Debug + Send + 'static;
     /// A panel's action as this kind's.
     fn action(action: PanelAction) -> Self::Action;
+    /// A screen reader's Expand (`open`) or Collapse on the row with this
+    /// id; `None` for a list whose rows have neither.
+    fn set_open(id: String, open: bool) -> Option<Self::Action> {
+        let _ = (id, open);
+        None
+    }
 }
 
 /// A panel's list box.
@@ -127,6 +146,13 @@ impl ListKind for TreeKind {
     type Action = TreeAction;
     fn action(action: PanelAction) -> TreeAction {
         TreeAction::from(action)
+    }
+    fn set_open(id: String, open: bool) -> Option<TreeAction> {
+        Some(if open {
+            TreeAction::Expand(id)
+        } else {
+            TreeAction::Collapse(id)
+        })
     }
 }
 
@@ -189,6 +215,9 @@ pub struct PanelBox<K: ListKind = PanelKind> {
     rows: HashMap<usize, (String, PanelRole, bool, Layout<BrushIndex>)>,
     empty: Option<Layout<BrushIndex>>,
     pool: NodePool,
+    /// The nodes of the open folders' groups, by the folders' ids (a
+    /// system's tree only).
+    groups: NodePool,
     /// The empty list's one node.
     empty_id: Option<NodeId>,
     /// The page last told to the driver.
@@ -209,6 +238,7 @@ impl<K: ListKind> PanelBox<K> {
             rows: HashMap::new(),
             empty: None,
             pool: NodePool::default(),
+            groups: NodePool::default(),
             empty_id: None,
             told_page: 0,
         }
@@ -252,8 +282,10 @@ impl<K: ListKind> PanelBox<K> {
         }
         // The list's own name and description (a tab's words, the
         // columns) change no drawing, but the tree must say them.
-        let renamed =
-            this.widget.view.name != view.name || this.widget.view.columns != view.columns;
+        // A tree item's values can change with nothing drawn changed.
+        let renamed = this.widget.view.name != view.name
+            || this.widget.view.columns != view.columns
+            || this.widget.view.items != view.items;
         this.widget.view = view;
         if relayout {
             this.ctx.request_layout();
@@ -262,6 +294,78 @@ impl<K: ListKind> PanelBox<K> {
             this.ctx.request_accessibility_update();
         }
         this.ctx.request_render();
+    }
+
+    /// The row a node stands for.
+    fn row_of(&self, node: NodeId) -> Option<String> {
+        self.pool
+            .ids
+            .iter()
+            .find(|(_, id)| **id == node)
+            .map(|(row, _)| row.clone())
+    }
+
+    /// Where a row's node is, counted from the list's start; a row
+    /// scrolled off has its place above or below the box.
+    fn row_bounds(&self, index: usize) -> NodeRect {
+        let y = HEADER_HEIGHT + (index as f64 - self.view.top as f64) * ROW_HEIGHT;
+        NodeRect::new(0.0, y, self.width, y + ROW_HEIGHT)
+    }
+
+    /// The nodes of a system's tree, pushed into the update: gives the top
+    /// items' ids. `items` are in the tree's order, each after the folder
+    /// it is in ([`diroxide_app::App::tree_items`]).
+    fn item_nodes(&mut self, ctx: &mut AccessCtx<'_>, items: &[ItemView]) -> Vec<NodeId> {
+        let ids: Vec<String> = items.iter().map(|i| i.item.id.clone()).collect();
+        self.pool.keep(self.view.generation, &ids);
+        self.groups.keep(self.view.generation, &ids);
+        let mut top = Vec::new();
+        let mut inside: HashMap<&str, Vec<(NodeId, NodeRect)>> = HashMap::new();
+        for view in items {
+            let node = self.pool.id(&view.item.id);
+            match view.item.parent.as_deref() {
+                Some(parent) => inside
+                    .entry(parent)
+                    .or_default()
+                    .push((node, self.row_bounds(view.item.index))),
+                None => top.push(node),
+            }
+        }
+        for ItemView { name, item } in items {
+            let mut node = Node::new(Role::TreeItem);
+            node.set_label(name.as_str());
+            // AccessKit's level and position are zero-based; the Windows
+            // adapter adds one to both. How many siblings there are is
+            // read from what holds the item: the tree, or a group.
+            node.set_level(item.level.saturating_sub(1));
+            node.set_position_in_set(item.position);
+            node.add_action(Action::Focus);
+            node.add_action(Action::Click);
+            node.add_action(Action::ScrollIntoView);
+            if let Some(expanded) = item.expanded {
+                node.set_expanded(expanded);
+                node.add_action(if expanded {
+                    Action::Collapse
+                } else {
+                    Action::Expand
+                });
+            }
+            node.set_bounds(self.row_bounds(item.index));
+            if let Some(children) = inside.remove(item.id.as_str()) {
+                let mut group = Node::new(Role::Group);
+                group.set_size_of_set(item.folders);
+                if let Some(bounds) = children.iter().map(|(_, b)| *b).reduce(|a, b| a.union(b)) {
+                    group.set_bounds(bounds);
+                }
+                group.set_children(children.iter().map(|(id, _)| *id).collect::<Vec<_>>());
+                let id = self.groups.id(&item.id);
+                ctx.tree_update().nodes.push((id, group));
+                node.set_children(vec![id]);
+            }
+            let id = self.pool.id(&item.id);
+            ctx.tree_update().nodes.push((id, node));
+        }
+        top
     }
 
     fn row_at(&self, y: f64) -> Option<usize> {
@@ -353,6 +457,17 @@ impl<K: ListKind> Widget for PanelBox<K> {
         _props: &mut PropertiesMut<'_>,
         event: &AccessEvent,
     ) {
+        if let Action::Expand | Action::Collapse = event.action {
+            // The focus does not move: no focus is asked for here.
+            let open = event.action == Action::Expand;
+            if let Some(row) = event.node.and_then(|node| self.row_of(node))
+                && let Some(action) = K::set_open(row, open)
+            {
+                ctx.submit_action::<K::Action>(action);
+                ctx.set_handled();
+            }
+            return;
+        }
         if !matches!(
             event.action,
             Action::Focus | Action::Click | Action::ScrollIntoView
@@ -366,13 +481,7 @@ impl<K: ListKind> Widget for PanelBox<K> {
             }
             return;
         };
-        let row = self
-            .pool
-            .ids
-            .iter()
-            .find(|(_, id)| **id == node)
-            .map(|(row, _)| row.clone());
-        if let Some(row) = row {
+        if let Some(row) = self.row_of(node) {
             ctx.request_focus();
             ctx.submit_action::<K::Action>(K::action(PanelAction::FocusRow(self.view.side, row)));
             ctx.set_handled();
@@ -573,7 +682,12 @@ impl<K: ListKind> Widget for PanelBox<K> {
     }
 
     fn accessibility_role(&self) -> Role {
-        Role::ListBox
+        // Fixed for the box's life (the module comment).
+        if self.view.items.is_some() {
+            Role::Tree
+        } else {
+            Role::ListBox
+        }
     }
 
     fn accessibility(
@@ -592,34 +706,40 @@ impl<K: ListKind> Widget for PanelBox<K> {
         // them (textweaver's ADR-0028: options vanish from the tree
         // otherwise).
         node.clear_clips_children();
-        node.set_multiselectable();
-        node.set_size_of_set(self.view.total);
-        let window: Vec<String> = self.view.rows.iter().map(|r| r.id.clone()).collect();
-        self.pool.keep(self.view.generation, &window);
-        let in_name = crate::model::states_in_name();
-        let mut children = Vec::with_capacity(self.view.rows.len().max(1));
-        for (offset, row) in self.view.rows.iter().enumerate() {
-            let index = self.view.first + offset;
-            let id = self.pool.id(&row.id);
-            let mut option = Node::new(Role::ListBoxOption);
-            option.set_label(row.name.as_str());
-            if !in_name {
-                if row.selected {
-                    option.set_selected(true);
+        let mut children;
+        if let Some(items) = self.view.items.take() {
+            children = self.item_nodes(ctx, &items);
+            node.set_size_of_set(children.len());
+            self.view.items = Some(items);
+        } else {
+            node.set_multiselectable();
+            node.set_size_of_set(self.view.total);
+            let window: Vec<String> = self.view.rows.iter().map(|r| r.id.clone()).collect();
+            self.pool.keep(self.view.generation, &window);
+            let in_name = crate::model::states_in_name();
+            children = Vec::with_capacity(self.view.rows.len().max(1));
+            for (offset, row) in self.view.rows.iter().enumerate() {
+                let index = self.view.first + offset;
+                let id = self.pool.id(&row.id);
+                let mut option = Node::new(Role::ListBoxOption);
+                option.set_label(row.name.as_str());
+                if !in_name {
+                    if row.selected {
+                        option.set_selected(true);
+                    }
+                    if !row.enabled {
+                        option.set_disabled();
+                    }
                 }
-                if !row.enabled {
-                    option.set_disabled();
-                }
+                // AccessKit's position is zero-based; the adapters add one.
+                option.set_position_in_set(index);
+                option.add_action(Action::Focus);
+                option.add_action(Action::Click);
+                option.add_action(Action::ScrollIntoView);
+                option.set_bounds(self.row_bounds(index));
+                ctx.tree_update().nodes.push((id, option));
+                children.push(id);
             }
-            // AccessKit's position is zero-based; the adapters add one.
-            option.set_position_in_set(index);
-            option.add_action(Action::Focus);
-            option.add_action(Action::Click);
-            option.add_action(Action::ScrollIntoView);
-            let y = HEADER_HEIGHT + (index as f64 - self.view.top as f64) * ROW_HEIGHT;
-            option.set_bounds(NodeRect::new(0.0, y, self.width, y + ROW_HEIGHT));
-            ctx.tree_update().nodes.push((id, option));
-            children.push(id);
         }
         if self.view.total == 0 {
             // An empty list has one line that says why ("Empty folder",
