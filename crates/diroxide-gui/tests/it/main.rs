@@ -57,6 +57,7 @@ mod quick_view;
 mod rig;
 #[cfg(feature = "gui")]
 mod secret;
+mod trash_panel;
 // Named steps and the watcher that says where a stuck test is (lane HH):
 // the terminal's test program's own file, shared, not copied.
 #[cfg(feature = "gui")]

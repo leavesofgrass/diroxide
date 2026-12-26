@@ -8,7 +8,7 @@
 //!
 //! - Each panel is one list box whose options are the rows of
 //!   [`Panel::shown_list`](diroxide_app::Panel::shown_list): the folder's
-//!   rows, or the plugin list while one is up.
+//!   rows, or those of a list over it, a plugin's or a built-in one.
 //! - An option's name is the row's label and details
 //!   ([`ListRow::name`]): on Windows and Linux "selected" and
 //!   "unavailable" are the option's states, so a screen reader says each
@@ -150,10 +150,10 @@ pub fn themes_map_groups(app: &App) -> bool {
 }
 
 /// What a panel's row is, for its colors: the folder's entry at that
-/// place, a plugin list's rows plain text whatever their names.
+/// place, the rows of a list over it plain text whatever their names.
 pub fn row_role(app: &App, side: Side, index: usize, row: &ListRow) -> PanelRole {
     let panel = app.panel(side);
-    if panel.plugin_list().is_some() {
+    if panel.shows_list() {
         return PanelRole::Text;
     }
     match panel.entries().get(index).filter(|e| e.name == row.id) {
@@ -236,7 +236,7 @@ pub fn tab_after(app: &App, side: Side) -> String {
 /// it has more than one: "Left panel, Documents, tab 2 of 3".
 pub fn panel_name(app: &App, side: Side) -> String {
     let panel = app.panel(side);
-    let shows = match panel.plugin_list() {
+    let shows = match panel.list_over() {
         Some(shown) => display_name(shown.list().title()).into_owned(),
         None => place_leaf(panel.loading_place().unwrap_or(panel.place())),
     };
@@ -245,20 +245,22 @@ pub fn panel_name(app: &App, side: Side) -> String {
 
 /// The other panel's title, from its own place and count (R27's C2: the
 /// app's title line covers only the active panel): "Backup, right panel,
-/// 1 item, in D:\work", with ", loading" while it lists. A plugin list
-/// says its title and its rows: "Changed files, right panel, 2 rows".
+/// 1 item, in D:\work", with ", loading" while it lists. A list over the
+/// folder says its title and its rows: "Changed files, right panel, 2
+/// rows", "Trash, right panel, 12 items".
 /// With more than one tab, the tab follows what it shows, as in the
 /// app's title line: "Backup, tab 2 of 3, right panel, 1 item".
 pub fn inactive_title(app: &App, side: Side) -> String {
     let panel = app.panel(side);
     let words = side.word();
     let tab = tab_after(app, side);
-    if let Some(shown) = panel.plugin_list() {
+    if let Some(shown) = panel.list_over() {
         let list = shown.list();
+        let (one, many) = shown.noun();
         return format!(
             "{}{tab}, {words} panel, {}",
             display_name(list.title()),
-            count(list.len() as u64, "row", "rows")
+            count(list.len() as u64, one, many)
         );
     }
     let place = panel.loading_place().unwrap_or(panel.place());
@@ -292,16 +294,15 @@ pub fn panel_header(app: &App, side: Side) -> String {
 }
 
 /// A number that changes when a panel shows another list: its place, its
-/// tab (two tabs on one folder are two lists, lane TB), or a plugin list
-/// over it.
+/// tab (two tabs on one folder are two lists, lane TB), or a list over
+/// it, a plugin's or a built-in one.
 pub fn generation(app: &App, side: Side) -> u64 {
     let panel = app.panel(side);
     let mut hasher = DefaultHasher::new();
     panel.place().to_string().hash(&mut hasher);
     panel.tab_id().hash(&mut hasher);
-    if let Some(shown) = panel.plugin_list() {
-        shown.plugin_id().hash(&mut hasher);
-        shown.id().hash(&mut hasher);
+    if let Some(shown) = panel.list_over() {
+        shown.key().hash(&mut hasher);
     }
     hasher.finish()
 }
@@ -394,9 +395,9 @@ pub fn panel_view(app: &App, side: Side, top: usize, page: usize) -> PanelView {
     let range = window_range(top, page, total);
     let in_name = states_in_name();
     // A group's color role, asked of the app only when the theme maps
-    // groups and the rows are the folder's (a plugin list's rows are no
+    // groups and the rows are the folder's (the rows of a list over it are no
     // files of a group).
-    let groups = panel.plugin_list().is_none() && themes_map_groups(app);
+    let groups = !panel.shows_list() && themes_map_groups(app);
     let rows = list.rows()[range.clone()]
         .iter()
         .enumerate()
@@ -411,7 +412,7 @@ pub fn panel_view(app: &App, side: Side, top: usize, page: usize) -> PanelView {
                 .with_group(group)
         })
         .collect();
-    let empty = if panel.is_loading() && panel.plugin_list().is_none() {
+    let empty = if panel.is_loading() && !panel.shows_list() {
         "Reading folder".to_owned()
     } else {
         display_name(list.empty_text()).into_owned()
@@ -526,17 +527,16 @@ pub fn tree_column_width(width: f64, cells: u16, single: bool) -> Option<f64> {
 /// The columns a panel's rows say after the name, in their order, as a
 /// header in words (alpha 4's request MA 6: the rows said the cells only):
 /// "Columns: Name, Size, Modified, Artist". A field's column is said by
-/// its label, a column not yet resolved by its key; a plugin list by its
-/// own columns' titles. Empty when the rows say the name alone, so
+/// its label, a column not yet resolved by its key; a list over the folder
+/// by its own columns' titles ("Columns: Name, Deleted, From"). Empty when the rows say the name alone, so
 /// nothing extra is heard.
 pub fn columns_words(app: &App, side: Side) -> String {
     let panel = app.panel(side);
-    let names: Vec<String> = match panel.plugin_list() {
+    let names: Vec<String> = match panel.list_over() {
         Some(shown) => shown
-            .lister()
-            .columns()
+            .headers()
             .iter()
-            .map(|column| display_name(&column.header).into_owned())
+            .map(|header| display_name(header).into_owned())
             .collect(),
         // The GUI reaches the config crate's column type only through the
         // app (`cargo xtask deps`), so by its methods, not its name.
