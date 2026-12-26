@@ -133,12 +133,15 @@ Each item below was planned for alpha 4, is known, and was left for a later alph
 - Content search on Windows is bound by the cost of opening each file: reading every file of a 1 GB tree whole takes about 1.5 seconds on the test machine, and a search needs about 2. Memory maps are off.
 - Search over a network has been tested against a fake place that answers in 5 milliseconds, not against a real share. The thread counts and the rates in [the search guide](search.md) come from that fake place.
 - A search that follows links or looks inside archives always uses the slower walk, one folder at a time through the provider.
-- A search inside archives skips locked archives and archives that need 7-Zip, and says how many. It asks for no password and starts no program. A damaged archive, or one that uses something diroxide does not read, counts as "1 folder unreadable."
+- A search inside archives skips locked archives and archives that need 7-Zip, and says how many. The search itself asks for no password and starts no program. Search locked archives asks for the passwords afterwards, in the program only: `diro search` has no way to give one. A damaged archive, or one that uses something diroxide does not read, counts as "1 folder unreadable."
 - In a search inside archives, a member whose reading fails partway, at a limit or at damaged data, counts as "1 file unreadable." Only a limit found before the reading starts is said as "too large to read".
 - A folder of an archive with more than 500,000 entries is searched up to that number, and the summary does not say so.
-- An archive over 64 MiB that lies inside another archive (the `archives.spool_memory_mib` setting) is unpacked to the spool folder before it is searched. The program does not make that folder yet, so where it is missing the search counts such an archive as "1 folder unreadable." `diro search --archives` makes the folder.
+- An archive over 64 MiB that lies inside another archive (the `archives.spool_memory_mib` setting) is unpacked to the spool folder before it is searched, which takes room on that disk until the archive is done with.
+- Search locked archives uses one password for one archive. An archive inside it with another password stays locked, and is still counted as locked at the end.
+- Search locked archives forgets each archive when it is done with it. A 7z with locked names that is open in a panel at the same time asks for its password again.
+- To tell a wrong password from a right one, Search locked archives first reads up to 16 MiB of one locked member. In a larger member under zip's old encryption, a wrong password can pass this about once in 256 tries. The archive's files are then counted as unreadable.
 - A search inside archives enters an online-only archive, which can make the cloud program download it.
-- Results inside an archive are copied from one archive at a time, and never moved. Enter on one does not open it in another program. F3 views it.
+- Results inside an archive are copied from one archive at a time, and never moved. Enter views one, as F3 does, and does not open it in another program.
 - In a search, `selected` and `bookmarked` are left undecided, because a search has no panel. `empty` on a folder reads that folder when asked.
 - A depth test works in a search and not in a panel, which shows one folder.
 - `type` matches only entries whose type is already known. `group` goes by the type model in a panel, with eight groups and yours, and a file can be in two. In a search, and in Space by kind, it goes by extension, with seven groups.

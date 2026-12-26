@@ -257,7 +257,23 @@ What could not be searched is said at the end, one line for each reason:
 - "1 archive too deep, not entered." It lies inside more archives than `archives.max_nesting` allows, four by default, or more than 256 levels down.
 - "3 files in archives too large to read." A limit of the [archive settings](archives.md) was reached before their contents were read.
 
-Searching locked archives with their passwords, and archives that need 7-Zip, comes later in this alpha.
+Searching archives that need 7-Zip comes later in this alpha.
+
+### Locked archives
+
+After a search that skipped locked archives, Search locked archives, in the Search menu, the palette and the list of actions on the results, asks for their passwords and searches them. It has no key of its own. It looks for the same thing as the search did, and adds what it finds to the end of the same results. Nothing is listed twice.
+
+- It starts with the count: "Searching 2 locked archives". Then it asks for each archive's password in turn: "Password for course.zip (hidden):".
+- After a password that fits, it searches that archive and says what is new: "Opened, 3 more found: course.zip", or "Opened, nothing more found: course.zip".
+- A wrong password is asked again, three tries in all. Then: "Skipped, 3 wrong passwords: course.zip".
+- Escape at the password skips that archive only: "Skipped, no password: course.zip". The next one is asked.
+- Between two passwords, while an archive is searched, Escape in the results stops the whole run and F2 pauses it, as in any search.
+- At the end the summary is said again with the new counts: "Done: 7 found in 5 folders. 1 locked archive skipped." An archive you skipped still counts as locked, and the command can be run again for it.
+- When the last search skipped no locked archive: "No locked archives in this search."
+
+A password is kept only while its archive is searched, and is never written to a file, a log or a saved search. So viewing a result from a locked archive asks for the password again.
+
+`diro search` does not ask for passwords. It skips locked archives and says how many.
 
 ### A result row
 
@@ -267,10 +283,10 @@ A result inside an archive says so right after its name: "notes.txt, in zip cour
 
 The keys in the results:
 
-- Enter opens a file with its program ("Opening report.txt") and a folder in the panel.
+- Enter opens a file with its program ("Opening report.txt") and a folder in the panel. A file inside an archive opens in diroxide's own viewer, as with F3.
 - F3 views the file at the match: "At line 3 of 4". Escape from the viewer: "Back in the results, invoice.txt". F4 edits at the line. The line number goes to vi and its family, nano, Emacs, micro, Kakoune, joe, ne and mcedit.
 - F5 and F6 copy and move the marked results, or the focused one, to the other panel. F8 or Delete moves them to the trash, with the usual question, starting on No. Shift+Delete deletes for good.
-- Results inside an archive: F3 views one, and Backspace opens the archive at its folder. F5 unpacks the members of one archive into the other panel's folder, all in that one folder, and asks about a name already taken. F8 or Delete removes members from one zip, after a question. Enter does not open a member in another program.
+- Results inside an archive: Enter or F3 views one, and Backspace opens the archive at its folder. F5 unpacks the members of one archive into the other panel's folder, all in that one folder, and asks about a name already taken. F8 or Delete removes members from one zip, after a question. A member never opens in another program from here.
 - Three things are refused, and nothing is done. F5 on results from two archives, or on members and other files together: "Copy members of one archive at a time." F6 on a member: "Archives are read only here. Use Pack to make a new one." Delete on members of two archives: "Delete members of one archive at a time.", and on members and other files together: "Cannot delete members and files together."
 - Space marks a result: "Selected notes.txt. 1 selected."
 - Backspace shows the result in its folder, with the entry focused. The Search menu has Show in its folder too.
@@ -322,7 +338,7 @@ Newest files, in the Search menu and the palette, lists the files changed on the
 
 ## The Search menu
 
-F9, then R, opens the Search menu. Its letters: f Find files, r Search results, p Pause search, i Show in its folder, m Remove from results, s Save this search, v Saved searches, c Space list, k Space by kind, a Space by age, l Largest items below here, z Folder sizes, e Size every folder, n Newest files, d Earlier day, and o the Compare submenu ([Compare files](compare.md)). Only Find files has a key of its own, Ctrl+F. The Total Commander preset also has Alt+F7, and the Explorer and Finder preset Ctrl+E ([customizing keys](customizing-keys.md)).
+F9, then R, opens the Search menu. Its letters: f Find files, r Search results, p Pause search, i Show in its folder, m Remove from results, h Search locked archives, s Save this search, v Saved searches, c Space list, k Space by kind, a Space by age, l Largest items below here, z Folder sizes, e Size every folder, n Newest files, d Earlier day, and o the Compare submenu ([Compare files](compare.md)). Only Find files has a key of its own, Ctrl+F. The Total Commander preset also has Alt+F7, and the Explorer and Finder preset Ctrl+E ([customizing keys](customizing-keys.md)).
 
 ## diro search
 
