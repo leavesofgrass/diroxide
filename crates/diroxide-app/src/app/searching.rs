@@ -1431,9 +1431,10 @@ impl App {
         effects
     }
 
-    /// Enter on a result: a file opens with its program, a folder opens in
-    /// the panel; a label's item goes to its folder, focused, as the
-    /// Labels list always did.
+    /// Enter on a result: a file opens with its program, one inside an
+    /// archive in the viewer, as the view key does (the owner's answer
+    /// 195), a folder opens in the panel; a label's item goes to its
+    /// folder, focused, as the Labels list always did.
     pub(super) fn open_result(&mut self) -> Vec<Effect> {
         if self.labeled_label().is_some() {
             return self.show_result_in_folder();
@@ -1452,6 +1453,9 @@ impl App {
             let mut effects = self.close_top();
             effects.extend(self.open(side, place, None));
             return effects;
+        }
+        if hit.place.archive().is_some() {
+            return self.view_result();
         }
         let text = format!("Opening {}", hit.entry.display_name());
         vec![
