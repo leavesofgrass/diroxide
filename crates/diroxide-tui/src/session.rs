@@ -732,8 +732,8 @@ impl<'a, B: Backend> Session<'a, B> {
         self.lines = lines;
         self.cursor = view.cursor;
         let active = self.app.active_panel();
-        // A plugin list over the place names the window (lane L).
-        let shown = match active.plugin_list() {
+        // A list over the place names the window (lane L).
+        let shown = match active.list_over() {
             Some(shown) => shown.list().title().to_owned(),
             None => place_title(active.loading_place().unwrap_or(active.place())),
         };
