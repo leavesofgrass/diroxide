@@ -130,6 +130,7 @@ use crate::state::{self, Visits};
 
 pub use files::Clipboard;
 pub use filtering::FilterContents;
+pub use searching::LockedOutcome;
 
 /// What the app starts with.
 #[derive(Clone, Debug)]
@@ -374,6 +375,23 @@ pub enum AppEvent {
         search: u64,
         /// The summary, or why not.
         result: Result<diroxide_search::SearchSummary, Message>,
+    },
+    /// One locked archive of a search is done with (alpha 7, lane SA2).
+    LockedSearched {
+        /// The search.
+        search: u64,
+        /// The archive.
+        archive: Place,
+        /// How it went.
+        outcome: LockedOutcome,
+    },
+    /// Every locked archive of a search is done with, or it was stopped
+    /// (alpha 7, lane SA2).
+    LockedDone {
+        /// The search.
+        search: u64,
+        /// Whether it was stopped before the end.
+        stopped: bool,
     },
     /// A compare ended (W3a): what it found, or why not.
     Compared {
@@ -2097,6 +2115,12 @@ impl App {
                 self.search_progress(search, &progress)
             }
             AppEvent::SearchDone { search, result } => self.search_done(search, result),
+            AppEvent::LockedSearched {
+                search,
+                archive,
+                outcome,
+            } => self.locked_searched(search, &archive, outcome),
+            AppEvent::LockedDone { search, stopped } => self.locked_done(search, stopped),
             AppEvent::SavedListed { request, found } => self.saved_listed(request, found),
             AppEvent::Compared { request, result } => self.compared(request, result),
             AppEvent::CompareProgress {

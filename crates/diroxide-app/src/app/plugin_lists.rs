@@ -163,6 +163,7 @@ fn passes(id: &CommandId) -> bool {
         ids::SEARCH_RESULTS,
         ids::SEARCH_SAVED,
         ids::SEARCH_PAUSE,
+        ids::SEARCH_LOCKED,
     ]
     .contains(id)
 }
