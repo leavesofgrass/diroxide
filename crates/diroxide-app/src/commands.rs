@@ -549,6 +549,9 @@ pub mod ids {
         /// The trash browser: what is in the system trash, with Restore,
         /// Delete for good and Empty the trash.
         TRASH_BROWSER = "go.trash";
+        /// The trash as a list inside the active panel, over its folder
+        /// (alpha 7, lane LP1).
+        TRASH_BROWSE_HERE = "trash.browse-here";
         /// Empty the trash: every item deleted for good, listed first.
         TRASH_EMPTY = "trash.empty";
         /// The Volumes list: drives, mounts, connected storages and
@@ -995,7 +998,7 @@ const fn command(
 }
 
 /// Every built-in command, in the order the keyboard page lists them.
-pub static CATALOG: [CommandInfo; 354] = [
+pub static CATALOG: [CommandInfo; 355] = [
     command(
         ids::QUIT,
         "Quit",
@@ -1168,6 +1171,14 @@ pub static CATALOG: [CommandInfo; 354] = [
         ids::TRASH_BROWSER,
         "Trash",
         "Lists what is in the trash, newest first: Restore, Delete for good, Empty the trash.",
+        Global,
+        &[],
+        &[],
+    ),
+    command(
+        ids::TRASH_BROWSE_HERE,
+        "Trash in this panel",
+        "Lists what is in the trash inside the active panel, over its folder, which shows again when the list is left.",
         Global,
         &[],
         &[],

@@ -130,7 +130,7 @@ Closing the window runs the same rule as Ctrl+Q: the close button does it, and s
 
 A screen reader meets the window's parts in this order. Each part has a name and a role, so you can tell where you are.
 
-1. The window. Its title is the active panel's place first, then the program: "Documents - diroxide". With a plugin list up it names the list.
+1. The window. Its title is the active panel's place first, then the program: "Documents - diroxide". With a list over the folder, a plugin's or the trash, it names the list.
 2. The title line, a label with the same words as the terminal's: the place first, then the panel, then the parent. "Documents, left panel, in D:\work". A filter, and a sort that is not your default, are added as they are in the terminal.
 3. The left panel's Sort toolbar, named "Sort the left panel". It has three buttons, "Sort by name", "Sort by size" and "Sort by date". Each button's key is its keyboard shortcut, not part of its name: Ctrl+F3, Ctrl+F6 and Ctrl+F5.
 4. The left panel's list, named "Left panel, Documents".
@@ -232,6 +232,8 @@ A plugin's list of rows that are not files, such as the changed files of a git f
 - The list is announced when it opens, with its meaning first and the plugin's name last: "Changed files, 2 rows, left panel (Changed files)".
 - Up, Down, Space, Enter and the other keys work on the list's rows as they do in the terminal.
 - A click on a row of a plugin list moves the focus to that row, and a double click presses Enter on the row you clicked.
+
+The trash as a list in a panel (Trash in this panel, in the Go menu) is drawn the same way. The panel's list is named "Left panel, Trash", its description is "Columns: Name, Deleted, From", and a marked row is a selected option. A double click offers Restore, Delete for good and Empty the trash. [Volumes and the trash](volumes-trash.md#the-trash-in-a-panel) has the rest.
 
 ## The palette
 
@@ -400,7 +402,7 @@ Say status (Ctrl+D) and Say other panel (Alt+O) work as in the terminal.
 
 The mouse has few jobs, because the keys do everything.
 
-- A click on a row focuses the panel and the row. A double click on a focused row opens it, as Enter does. This holds for the folder's rows, for a plugin list's rows and for the quick view's rows.
+- A click on a row focuses the panel and the row. A double click on a focused row opens it, as Enter does. This holds for the folder's rows, for the rows of a list over it (a plugin's or the trash) and for the quick view's rows.
 - The wheel scrolls the rows.
 - A click on a sort button or a key bar button presses it. In a dialog, a click presses a button and a double click chooses a row.
 - A screen reader's Focus, Click or Scroll into view on a row moves the focus to that row, and its Click on a button presses it.

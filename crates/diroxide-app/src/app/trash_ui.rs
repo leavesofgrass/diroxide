@@ -16,16 +16,31 @@
 //!   nothing.
 //! - The listing runs off the input thread with a time limit; the list
 //!   follows each restore or delete, the focus kept by item.
+//!
+//! **Trash in this panel** (lane LP1) shows the same items inside the
+//! active panel, over its folder, as the first of the built-in lists
+//! ([`BuiltInList`]): "Trash, 12 items, left panel". Its moves, marks,
+//! sort, filter and leaving are those of every list in a panel
+//! ([`plugin_lists`](super::plugin_lists)); here are its rows, Enter with
+//! the browser's own actions and questions, and the delete keys, which
+//! delete for good behind the same question. The two doors share one
+//! listing: whatever reads the trash again brings the dialog and every
+//! panel that shows it up to date, the focus and the marks kept by item,
+//! and says nothing by itself.
 
+use diroxide_core::names::display_name;
 use diroxide_core::{
-    Command, Effect, JobKind, JobRequest, Key, Layer, ListModel, ListRow, Message, Redraw,
+    Command, Effect, JobKind, JobRequest, Key, Layer, ListModel, ListRow, Message, Place, Redraw,
+    Side,
 };
+use diroxide_ops::JobReport;
 use diroxide_vfs::TrashedItem;
 
 use super::{App, Purpose, Then};
 use crate::commands::ids;
 use crate::dialog::Dialog;
 use crate::keymap::Lookup;
+use crate::list_over::{BuiltIn, BuiltInList, BuiltInRow, ListOver, SortKey};
 use crate::request::Request;
 
 /// What the app keeps for the trash browser.
@@ -36,6 +51,18 @@ pub(super) struct TrashState {
     /// Whether the browser opens when the listing comes (otherwise an
     /// open browser follows it).
     opening: bool,
+    /// The panel the trash was asked for in, until the listing comes.
+    asked_here: Option<Here>,
+}
+
+/// A panel as it was when the trash was asked for in it: the list opens
+/// only where it was asked for, never over what came since.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Here {
+    side: Side,
+    tab: u64,
+    place: Place,
+    over: Option<(String, String)>,
 }
 
 /// What a dialog of the trash browser is for.
@@ -60,6 +87,13 @@ impl App {
     /// The trash browser's commands; `None` for commands that are not its.
     pub(super) fn trash_dispatch(&mut self, command: &Command) -> Option<Vec<Effect>> {
         let id = &command.id;
+        if *id == ids::TRASH_BROWSE_HERE {
+            return Some(if self.dialogs.is_empty() {
+                self.trash_here()
+            } else {
+                vec![self.say(Message::status("Close this dialog first."))]
+            });
+        }
         if *id != ids::TRASH_BROWSER && *id != ids::TRASH_EMPTY {
             return None;
         }
@@ -110,15 +144,17 @@ impl App {
         list
     }
 
-    /// The trash was listed: the browser opens, or an open one follows,
-    /// the focus and the marks kept by item. A trash that cannot be
-    /// listed says so whole.
+    /// The trash was listed: the browser or the panel's list opens where
+    /// it was asked for, and every open one follows, the focus and the
+    /// marks kept by item. A trash that cannot be listed says so whole,
+    /// and the panel stays as it is.
     pub(super) fn trash_listed(&mut self, result: Result<Vec<TrashedItem>, String>) -> Vec<Effect> {
         let opening = std::mem::take(&mut self.trash.opening);
+        let asked = self.trash.asked_here.take();
         let items = match result {
             Ok(items) => items,
             Err(sentence) => {
-                return if opening {
+                return if opening || asked.is_some() {
                     vec![self.say(Message::info(sentence))]
                 } else {
                     Vec::new()
@@ -126,6 +162,17 @@ impl App {
             }
         };
         self.trash.items = items;
+        let mut effects = self.trash_panels_follow();
+        effects.extend(self.trash_browser_listed(opening));
+        if let Some(asked) = asked {
+            effects.extend(self.trash_opens_here(&asked));
+        }
+        effects
+    }
+
+    /// The browser's part of a new listing: an open one follows it, or it
+    /// opens when it was asked for.
+    fn trash_browser_listed(&mut self, opening: bool) -> Vec<Effect> {
         if let Some(index) = self.trash_list_index() {
             let fresh = self.trash_list();
             if let Some((_, Dialog::Choose { list, .. })) = self.dialogs.get_mut(index) {
@@ -155,6 +202,184 @@ impl App {
             },
             Purpose::Trash(Box::new(Wants::List)),
         )
+    }
+
+    // ---- Trash in this panel (lane LP1) ----
+
+    /// Trash in this panel, and the reload key in that list: the trash is
+    /// read, then shown in the active panel, or brought up to date where
+    /// it is shown already.
+    pub(super) fn trash_here(&mut self) -> Vec<Effect> {
+        if self.viewing.is_some() {
+            return vec![self.say(Message::status("Close the viewer first."))];
+        }
+        if self.in_preview() {
+            let text = self.leave_first();
+            return vec![self.say(Message::info(text))];
+        }
+        self.trash.asked_here = Some(self.here(self.active));
+        self.request(Request::ListTrash);
+        vec![self.say(Message::status("Reading the trash"))]
+    }
+
+    fn here(&self, side: Side) -> Here {
+        let panel = self.panel(side);
+        Here {
+            side,
+            tab: panel.tab_id(),
+            place: panel.loading_place().unwrap_or(panel.place()).clone(),
+            over: panel.list_over().map(|over| {
+                let (owner, id) = over.key();
+                (owner.to_owned(), id.to_owned())
+            }),
+        }
+    }
+
+    /// Whether a panel shows the trash.
+    fn shows_trash(&self, side: Side) -> bool {
+        self.panel(side)
+            .built_in_list()
+            .is_some_and(|shown| shown.kind() == BuiltIn::Trash)
+    }
+
+    /// The items as the panel's rows: the dialog's words, the name apart
+    /// so a letter jumps to it and the lines about one item name it alone.
+    fn trash_rows(&self) -> Vec<BuiltInRow> {
+        self.trash
+            .items
+            .iter()
+            .map(|item| {
+                let name = display_name(&item.name).into_owned();
+                let words = item.words(self.clock.as_ref());
+                let after = words
+                    .strip_prefix(&format!("{name}, "))
+                    .unwrap_or(&words)
+                    .to_owned();
+                let from = item
+                    .original
+                    .parent()
+                    .map_or_else(String::new, |folder| folder.to_string());
+                BuiltInRow {
+                    id: row_id(item),
+                    name,
+                    details: vec![after],
+                    keys: vec![SortKey::Time(item.deleted), SortKey::Text(from)],
+                }
+            })
+            .collect()
+    }
+
+    /// Every panel that shows the trash takes the new listing, saying
+    /// nothing; a panel whose rows did not change is not drawn again.
+    fn trash_panels_follow(&mut self) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        for side in Side::BOTH {
+            if !self.shows_trash(side) {
+                continue;
+            }
+            let rows = self.trash_rows();
+            let changed = self
+                .panel_mut(side)
+                .built_in_list_mut()
+                .is_some_and(|shown| shown.set_rows(rows));
+            if changed && (side == self.active || !self.screen_reader) {
+                effects.push(self.redraw_panel(side));
+            }
+        }
+        effects
+    }
+
+    /// The listing came for the panel that asked: the list opens there
+    /// with its landing line, or says its count when it was there already.
+    /// Nothing opens when the panel was left or shows something else now;
+    /// that is said, but not of a reload whose list was left meanwhile.
+    fn trash_opens_here(&mut self, asked: &Here) -> Vec<Effect> {
+        let side = asked.side;
+        let shown = self.shows_trash(side);
+        let as_asked = self.active == side
+            && self.here(side) == *asked
+            && self.dialogs.is_empty()
+            && self.viewing.is_none()
+            && !self.in_preview();
+        if !as_asked {
+            let reload = asked
+                .over
+                .as_ref()
+                .is_some_and(|(owner, id)| owner.is_empty() && id == BuiltIn::Trash.id());
+            return if shown || reload {
+                Vec::new()
+            } else {
+                vec![self.say(Message::status("Trash not opened: the panel changed"))]
+            };
+        }
+        if shown {
+            let line = self
+                .panel(side)
+                .list_over()
+                .map(ListOver::title_and_count)
+                .unwrap_or_default();
+            return vec![self.say(Message::info(line))];
+        }
+        let page = self.panel(side).list().page_size();
+        let list = BuiltInList::new(BuiltIn::Trash, self.trash_rows(), self.trash_help(), page);
+        let list = ListOver::BuiltIn(Box::new(list));
+        let line = list.landing_line(side);
+        if let Some(old) = self.panel_mut(side).show_list_over(list) {
+            self.tell_closed(&old);
+        }
+        self.quick = None;
+        let mut effects = self.leave_tree(false);
+        effects.push(Effect::Redraw(Redraw::All));
+        effects.push(self.say(Message::info(line)));
+        effects
+    }
+
+    /// What F1 says first in the list, from the live keymap.
+    fn trash_help(&self) -> String {
+        self.help_with_leaving(self.keys_and_words(&[
+            (
+                ids::ENTER,
+                "offers Restore, Delete for good and Empty the trash",
+            ),
+            (ids::SELECT_TOGGLE, "marks"),
+            (ids::TRASH, "deletes for good, asked first"),
+            (ids::SORT_LIST, "sorts the items"),
+            (ids::FILTER, "filters the items"),
+            (ids::RELOAD, "reads the trash again"),
+        ]))
+    }
+
+    /// The items chosen in the panel's list, or what it says when it
+    /// shows none.
+    fn trash_chosen_here(&mut self, side: Side) -> Result<Vec<String>, Vec<Effect>> {
+        let chosen = self
+            .panel(side)
+            .built_in_list()
+            .map(BuiltInList::chosen)
+            .unwrap_or_default();
+        if chosen.is_empty() {
+            let empty = self.panel(side).shown_list().empty_text().to_owned();
+            return Err(vec![self.say(Message::status(empty))]);
+        }
+        Ok(chosen)
+    }
+
+    /// Enter in the panel's list: the browser's actions on the marked
+    /// items, or the focused one.
+    pub(super) fn trash_here_enter(&mut self, side: Side) -> Vec<Effect> {
+        match self.trash_chosen_here(side) {
+            Ok(rows) => self.trash_actions(rows),
+            Err(said) => said,
+        }
+    }
+
+    /// The delete keys in the panel's list: what is in the trash already
+    /// can only go for good, behind the question that starts on No.
+    pub(super) fn trash_here_delete(&mut self, side: Side) -> Vec<Effect> {
+        match self.trash_chosen_here(side) {
+            Ok(rows) => self.plan_trash(JobKind::Purge, &rows),
+            Err(said) => said,
+        }
     }
 
     /// The items the rows name, in the listing's order.
@@ -223,9 +448,10 @@ impl App {
             empty.details.push("The trash is empty.".to_owned());
         }
         let title = if chosen == 1 {
-            self.trash_items(&rows)
-                .first()
-                .map_or_else(|| "Trash".to_owned(), |item| item.name.clone())
+            self.trash_items(&rows).first().map_or_else(
+                || "Trash".to_owned(),
+                |item| display_name(&item.name).into_owned(),
+            )
         } else {
             format!("Trash, {what} marked")
         };
@@ -266,10 +492,25 @@ impl App {
         Vec::new()
     }
 
-    /// A restore or a delete for good ended: an open browser lists the
-    /// trash again.
-    pub(super) fn trash_job_ended(&mut self, kind: JobKind) {
-        if matches!(kind, JobKind::Restore | JobKind::Purge) && self.trash_list_index().is_some() {
+    /// A job ended that may have changed the trash (a restore, a delete
+    /// for good, a move to the trash, an Undo, or any job that put
+    /// something there): it is listed again when a list of it is open.
+    pub(super) fn trash_job_ended(&mut self, report: &JobReport) {
+        let changes = matches!(
+            report.kind,
+            JobKind::Restore | JobKind::Purge | JobKind::Trash | JobKind::Undo
+        ) || !report.undo.trashed.is_empty();
+        let open = self.trash_list_index().is_some()
+            || Side::BOTH.into_iter().any(|side| self.shows_trash(side));
+        if changes && open {
+            self.request(Request::ListTrash);
+        }
+    }
+
+    /// A tab came forward: when it shows the trash, the trash is listed
+    /// again.
+    pub(super) fn trash_tab_came(&mut self, side: Side) {
+        if self.shows_trash(side) {
             self.request(Request::ListTrash);
         }
     }

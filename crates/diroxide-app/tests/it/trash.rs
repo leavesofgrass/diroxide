@@ -21,14 +21,14 @@ use crate::support::{Session, fixture, place, settings, temp};
 /// A trash in a folder of the test's own: each item a file there, put
 /// back with a rename, deleted for good by removing the test's file.
 #[derive(Debug)]
-struct TestBin {
+pub(crate) struct TestBin {
     folder: PathBuf,
     items: Mutex<Vec<(TrashedItem, PathBuf)>>,
     listable: bool,
 }
 
 impl TestBin {
-    fn new(folder: &Path) -> Arc<Self> {
+    pub(crate) fn new(folder: &Path) -> Arc<Self> {
         fs::create_dir_all(folder).unwrap();
         Arc::new(Self {
             folder: folder.to_owned(),
@@ -38,7 +38,7 @@ impl TestBin {
     }
 
     /// A bin of a system whose trash cannot be listed (macOS).
-    fn unlisted(folder: &Path) -> Arc<Self> {
+    pub(crate) fn unlisted(folder: &Path) -> Arc<Self> {
         Arc::new(Self {
             folder: folder.to_owned(),
             items: Mutex::new(Vec::new()),
@@ -48,7 +48,7 @@ impl TestBin {
 
     /// Trashes a file of the test's: it moves into the bin, deleted on
     /// the day given (October 2026).
-    fn trash(&self, file: &Path, day: u8) {
+    pub(crate) fn trash(&self, file: &Path, day: u8) {
         let id = format!("item-{}-{day}", self.items.lock().unwrap().len());
         let stored = self.folder.join(&id);
         fs::rename(file, &stored).unwrap();
@@ -57,7 +57,7 @@ impl TestBin {
         self.items.lock().unwrap().push((item, stored));
     }
 
-    fn count(&self) -> usize {
+    pub(crate) fn count(&self) -> usize {
         self.items.lock().unwrap().len()
     }
 }
@@ -109,7 +109,7 @@ impl TrashBin for TestBin {
 }
 
 /// A session over the work folder with the test's bin, and the bin.
-fn session(
+pub(crate) fn session(
     bin: impl FnOnce(&Path) -> Arc<TestBin>,
 ) -> (tempfile::TempDir, PathBuf, Arc<TestBin>, Session) {
     let dir = temp();
@@ -127,14 +127,14 @@ fn session(
     (dir, work, bin, s)
 }
 
-fn rows(s: &Session) -> Vec<String> {
+pub(crate) fn rows(s: &Session) -> Vec<String> {
     match s.dialog() {
         Some(Dialog::Choose { list, .. }) => list.rows().iter().map(|r| r.spoken()).collect(),
         _ => Vec::new(),
     }
 }
 
-fn question(s: &Session) -> (String, Vec<String>) {
+pub(crate) fn question(s: &Session) -> (String, Vec<String>) {
     match s.dialog() {
         Some(Dialog::Confirm {
             question, listing, ..
@@ -143,7 +143,7 @@ fn question(s: &Session) -> (String, Vec<String>) {
     }
 }
 
-fn focus_row(s: &mut Session, starts: &str) {
+pub(crate) fn focus_row(s: &mut Session, starts: &str) {
     for _ in 0..10 {
         let focused = match s.dialog() {
             Some(Dialog::Choose { list, .. }) => list.focused().map(|r| r.label.clone()),

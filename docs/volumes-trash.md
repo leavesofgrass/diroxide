@@ -1,6 +1,6 @@
 # Volumes and the trash
 
-This guide covers two lists and the free space diroxide tells you about. The Volumes list shows every drive, mount, connected storage and device, each with its state first, and lets you open, mount, unmount, eject or hide one. The trash browser shows what is in the trash and lets you restore it, delete it for good, or empty the trash. The last section covers free space: in the plan before a copy, and in Say Status.
+This guide covers two lists and the free space diroxide tells you about. The Volumes list shows every drive, mount, connected storage and device, each with its state first, and lets you open, mount, unmount, eject or hide one. The trash browser shows what is in the trash and lets you restore it, delete it for good, or empty the trash. The same list can show inside a panel instead. The last section covers free space: in the plan before a copy, and in Say Status.
 
 What this guide quotes is what the program says. Each sentence is checked in tests against the 40 cells of a Braille line, and each is written so its meaning comes first. None of it has been heard yet on NVDA, JAWS or a Braille display. The two lists have no terminal tests yet: their tests run the program's logic, not the drawn screen. Unmount, Eject and Mount have been tried against stand-ins for the system's tools and never against a real drive. If your experience differs, that is a finding.
 
@@ -273,6 +273,47 @@ The trash cannot be listed on this system.
 ```
 
 F8 still moves things to the trash on macOS. Restore them with the Finder's Put Back, as [operations and undo](operations.md) says.
+
+## The trash in a panel
+
+The same items can show as a list inside the panel you are in, so you can stay among them, mark several and act more than once. Open it from the Go menu: Alt+G, then D. It is in the command palette as Trash in this panel. It has no key of its own; the command is `trash.browse-here`. The trash browser stays as it is, and both show the same trash.
+
+You hear "Reading the trash", and then the list lands in the panel, newest first:
+
+```text
+Trash, 12 items, left panel
+```
+
+The list sits over the panel's folder, which stays as it was beneath it. An empty trash opens an empty list: "Trash is empty, left panel". If you leave the panel before the trash is read, nothing opens, and you hear "Trash not opened: the panel changed".
+
+### Its keys
+
+The rows are the browser's rows, and the panel's own keys work on them:
+
+- Up, Down, Home, End, Page Up and Page Down move. A letter jumps to the next name that starts with it.
+- Space marks a row and moves down.
+- Enter offers the browser's [actions](#the-actions), with the same questions, each starting on No.
+- Delete and F8, the keys that move files to the trash, and Shift+Delete all delete for good here, because the item is in the trash already. The question comes first and starts on No.
+- Ctrl+F3 sorts by name, deleted time or original folder. The same choice again reverses it.
+- Ctrl+S filters by any words in a row. A mark on a row the filter hides is dropped, so an action never reaches a row you cannot see.
+- Ctrl+R reads the trash again and says its count, "Trash, 12 items".
+- F1 says these keys.
+
+After an action the list reads the trash again without a word, and keeps your place and your marks. It does the same after any job or Undo of diroxide that changed the trash. It does not notice what another program puts in the trash until you press Ctrl+R.
+
+A restore into the folder hidden under the list says so. The first row above its question is the whole path: "Under the list: D:\work".
+
+### Leaving it
+
+Left, Backspace, Alt+Up, Back or Forward leaves the list. You hear "Trash list closed", and then the folder again, with its own focus and marks. Escape stops a running job first, then takes a filter off, and then leaves. Opening another place in the panel closes the list too. The list is not saved when you quit.
+
+### What it refuses
+
+- A command for files, such as F3, F5 or F2, says "This row is in the trash. Restore it first."
+- A command that works in the folder beneath, such as F7, Paste or Compare folders, says "This panel shows a list. Open a folder first." So does a plugin's command: a plugin is never told what is in your trash, or that the list is there.
+- From the other panel, F5 and F6 still copy and move to the folder beneath. They always ask, and the question names it: "Copy 3 items to work, under the list". [The panels](panels.md#lists-in-a-panel) has the rest.
+
+On macOS the list does not open. You hear the same sentence as in the browser, "The trash cannot be listed on this system.", and the panel stays as it was.
 
 ## Free space
 

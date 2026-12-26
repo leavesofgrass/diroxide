@@ -326,9 +326,9 @@ pub fn panel_grid(panel: &Panel) -> GridModel {
 /// as in the title line: "Documents, tab 2 of 3 - diroxide".
 pub fn window_title(app: &App, program: &str) -> String {
     let panel = app.active_panel();
-    // A plugin list over the place names the window, as in the terminal
+    // A list over the place names the window, as in the terminal
     // (lane L).
-    let shown = match panel.plugin_list() {
+    let shown = match panel.list_over() {
         Some(list) => list.list().title().to_owned(),
         None => diroxide_app::panel::place_leaf(panel.loading_place().unwrap_or(panel.place())),
     };

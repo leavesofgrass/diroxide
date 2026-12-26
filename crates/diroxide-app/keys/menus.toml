@@ -274,7 +274,7 @@ access = "c"
 [[menu.item]]
 command = "clipboard.paste"
 access = "p"
-when = "writable"
+when = "edits"
 
 [[menu.item]]
 command = "file.copy"
@@ -849,6 +849,11 @@ access = "v"
 [[menu.item]]
 command = "go.trash"
 access = "c"
+
+# The same trash as a list inside the panel (alpha 7, lane LP1).
+[[menu.item]]
+command = "trash.browse-here"
+access = "d"
 
 [[menu.item]]
 command = "panel.switch"

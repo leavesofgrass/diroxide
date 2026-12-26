@@ -46,12 +46,22 @@ These are for people who build diroxide; the program itself does not change.
 - Every name that is taken is asked before anything is written: Skip, Replace, Keep both, or one answer for all. Cancel says "Nothing was added to course.zip".
 - The question always comes, and starts on No. When the change could not be undone, its first row says so: "No Undo: sources removed for good", or "No Undo: old copy is not kept".
 - A Move removes its sources only after the new zip is tested and in place, to the trash where there is one. A file that was skipped stays, with the folders above it. Undo brings back the old zip and the sources.
+- The Edit menu shows Paste inside a zip, where Ctrl+V already added files.
 - Copy on search results adds them to a zip in the other panel. A flat view's files all go into the one folder, and the first row says so.
 - A Move out of an archive into a zip is refused: "Move from an archive is refused. Use Copy." A 7z, a tar and an archive read through 7-Zip are still never changed.
 - The plan names every file whose name is taken before anything is written, and takes Replace, Skip or Keep both for each, or one answer for the rest. Folders of the same name merge. A file and a folder of the same name never replace each other: the new one is skipped, and the question says so.
 - An add rewrites the whole zip beside the old one, tests it, and then takes its place; the old copy goes to the trash, so Undo brings it back. A cancel or a failure leaves the zip as it was.
 - When the zip holds a locked file, new files are locked with the zip's password, and every old file stays as it was, locked or plain. Locked files copied out of another archive into a zip with no password are written unlocked, and the question says how many.
 - `diro archive add ARCHIVE ITEM...` does the same from a shell. It says its plan and asks first; `--yes` skips the question, for scripts. `--into` names a folder in the zip, and `--replace`, `--skip` or `--keep-both` answers every taken name: without one, the names are said and nothing is written. `--move` removes the items after the new zip is tested and in place. It keeps no Undo record, so its lines say where the old zip and the moved items went.
+
+### The trash in a panel
+
+- Trash in this panel, a new command in the Go menu and the palette, shows what is in the trash as a list inside the active panel, over its folder: "Trash, 12 items, left panel". The trash browser, the dialog, stays as it was. The command has no key of its own.
+- The panel's keys work on its rows: marks, letters, sort by name, deleted time or original folder, a filter, and Ctrl+R to read the trash again. Enter offers Restore, Delete for good and Empty the trash with the browser's own questions. The delete keys delete for good, and ask first.
+- The list follows every restore, delete, move to the trash and Undo without a word, and keeps the place and the marks. The trash browser now follows those jobs too, when both are open.
+- A restore into the folder hidden under a list says so in the first row of its question: "Under the list: D:\work".
+- A command for files says "This row is in the trash. Restore it first." A command for the folder beneath, and a plugin's command, says "This panel shows a list. Open a folder first." No plugin is told of the list.
+- Leaving says "Trash list closed", and the folder is as it was.
 
 ### A folder hidden under a plugin's list
 

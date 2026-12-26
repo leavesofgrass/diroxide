@@ -82,7 +82,7 @@ Before it writes, the job reads again every place it will write over or remove. 
 
 Replacing a file sends the old one to the trash first. A removal goes to the trash. Where the place has no trash, such as some remote places, the plan says so before the rows: "1 change cannot be undone: no trash there.", and a row reads for example "Replace for good there: notes.txt, newer here, no trash there". The notes count them.
 
-Two places are refused in words before anything is planned. "Cannot compare: a panel shows a list" when a panel shows a plugin's list instead of a folder, and "No writing into an archive: backup.zip" when the mode would write into an archive, at the mode and at a row's direction. The modes stay open.
+Two places are refused in words before anything is planned. "Cannot compare: a panel shows a list" when a panel shows a list, a plugin's or the trash, instead of a folder, and "No writing into an archive: backup.zip" when the mode would write into an archive, at the mode and at a row's direction. The modes stay open.
 
 Nothing here is a hidden step: the plan is what runs, in this order: the copies there, the copies here, each folder before what is inside it, and then the removals.
 

@@ -48,10 +48,9 @@ Each item below was planned for alpha 4, is known, and was left for a later alph
 - The quick view does not call a plugin's previewer. `diro plugin preview` and `diro plugin convert` run a previewer or a converter on one file.
 - A plugin's command run by a watched folder's task pauses the task: "plugin commands are not available here".
 - A watched folder's script task runs only a script that promises `unattended = "ok"`, and has been built and not run through the real script host. [Watched folders](#watched-folders) says more. Saved tasks other than watched folders are in alpha 6: [Saved tasks](tasks.md).
-- A plugin list opens inside a panel. These lists still open over the panels, as dialogs: the Volumes list, the trash browser, the Jobs list, search results, and the results of a script in `lister` mode.
+- A plugin list opens inside a panel, and so does the trash with Trash in this panel. These lists still open over the panels, as dialogs: the Volumes list, the trash browser, the Jobs list, search results, and the results of a script in `lister` mode.
 - A script command that uses `{other}` is given the other panel's folder even while a plugin's list covers it, and nothing says so first. Look at the other panel before you run one.
 - A plugin list is not saved when you quit, and it stays in its panel when its plugin stops or is turned off: leave it with Backspace.
-- The window draws a plugin list in its panel. A click on a row of a plugin list does not move the focus to it yet, and a double click presses Enter on the row that has the focus. Use the keys.
 - A plugin's keys are lines in `keymap.toml` and rows in the Keys list. Enter on a plugin command's row opens Change key, Remove a key and, when your own lines change it, Reset this key. `diro keys check` does not know plugin commands and calls such a line unknown; the program does not. Manage plugins, on a plugin's Commands and keys row, also says what happened to each proposed key.
 - A script's `dry_run` promise is read and checked, and the program offers no preview with it yet.
 - The `terminal`, `terminal-wait` and `output-column` modes of a script command are not shown by the program yet.
@@ -267,8 +266,10 @@ The trash is the default way to delete, and the places where it cannot be truste
 
 [Volumes and the trash](volumes-trash.md) describes both lists. These are the limits.
 
-- Both lists open over the panels, as dialogs, not inside one, unlike a plugin's list.
-- Neither list has terminal tests yet. Their tests run the program's logic over made-up volumes and a test-only trash, and never drew the screen. No test touches your real trash or your real drives.
+- The Volumes list opens over the panels, as a dialog, not inside one. The trash opens either way: the trash browser is a dialog, and Trash in this panel is a list in the panel.
+- The trash in a panel does not notice what another program puts in the trash or takes out. Ctrl+R reads it again. It is not saved when you quit, and on macOS it does not open. It has been tried only over a test's own trash, never over a real one, and nothing of it has been heard on a screen reader or read on a Braille display.
+- With the folder tree focused while a list covers the active panel's folder, the tree's own commands from the palette are refused in the list's words.
+- Neither dialog has terminal tests yet. Their tests run the program's logic over made-up volumes and a test-only trash, and never drew the screen. The trash in a panel is drawn in a terminal test and a window test. No test touches your real trash or your real drives.
 - Unmount, Eject and Mount, done by the Volume actions plugin, were tried only against stand-ins for `udisksctl`, `diskutil` and PowerShell. The words those tools use for a busy volume were written from typical text and not captured, so a real busy volume may say "the system refused" where the plugin means "files are open". Nothing is forced either way.
 - On Windows, Eject was run only as far as PowerShell starting with no console window and saying that it does not list a drive that is not there. Ejecting a real stick, idle and with a file open, has not been tried. The name of the shell's Eject verb has not been tried on Windows in other languages.
 - The Volume actions plugin needs Python 3, and on Windows the `py` launcher. It declares a preview that says what it would run, and the program offers no preview yet.

@@ -1797,11 +1797,11 @@ impl App {
     /// Puts a panel's focus on a row it shows, by the row's id, as
     /// [`Panel::shown_list`] shows it; whether it was found. App-side hook
     /// for the GUI's click and a screen reader's Focus (lane A4): with a
-    /// plugin list up, its row takes the focus and the folder beneath
+    /// list up, its row takes the focus and the folder beneath
     /// keeps its own, and the quick view, which shows files, stays; with
     /// none, it is [`App::focus_name`].
     pub fn focus_shown_row(&mut self, side: Side, id: &str) -> bool {
-        match self.panel_mut(side).plugin_list_mut() {
+        match self.panel_mut(side).list_over_mut() {
             Some(shown) => shown.list_mut().focus_id(id),
             None => self.focus_name(side, id),
         }
@@ -1856,8 +1856,8 @@ impl App {
         if let Some(title) = self.tree_title_line(cells) {
             return title;
         }
-        // A plugin list over the panel's place says its own title (lane L).
-        if let Some(title) = self.plugin_list_title(cells) {
+        // A list over the panel's place says its own title (lane L).
+        if let Some(title) = self.panel_list_title(cells) {
             return title;
         }
         let panel = self.active_panel();
@@ -1954,7 +1954,7 @@ impl App {
             return viewer.status();
         }
         if self.status.is_empty()
-            && let Some(line) = self.plugin_list_status_line()
+            && let Some(line) = self.panel_list_status_line()
         {
             return line;
         }
@@ -2259,9 +2259,9 @@ impl App {
         if let Some(effects) = self.picture_dispatch(command) {
             return effects;
         }
-        // A plugin list in the panel takes its own commands, and refuses
+        // A list in the panel takes its own commands, and refuses
         // the file commands in words (lane L).
-        if let Some(effects) = self.plugin_list_dispatch(command, action) {
+        if let Some(effects) = self.panel_list_dispatch(command, action) {
             return effects;
         }
         // The labels, bookmarks, folder views and History list (W3l).
@@ -2602,8 +2602,8 @@ impl App {
                 },
             };
         }
-        // A plugin list's own keys, and type-ahead over its rows (lane L).
-        if let Some(effects) = self.plugin_list_key(&key) {
+        // A list's own keys, and type-ahead over its rows (lane L).
+        if let Some(effects) = self.panel_list_key(&key) {
             return effects;
         }
         let layers = [

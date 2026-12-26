@@ -459,6 +459,9 @@ impl App {
                 effects.extend(self.open_as(side, wanted, focus, Load::Open));
             }
         }
+        // A tab that shows the trash was not told of what changed it while
+        // another tab was shown (lane LP1).
+        self.trash_tab_came(side);
         effects.push(self.redraw_panel(side));
         effects.push(Effect::Redraw(Redraw::TitleLine));
         effects

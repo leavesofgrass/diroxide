@@ -132,7 +132,7 @@ pub(crate) struct View {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum ScrollKey {
     Panel(Side),
-    PluginList(Side),
+    ListOver(Side),
     Preview,
     /// The folder tree's region (alpha 6, lane TA).
     Tree,
@@ -144,7 +144,7 @@ enum ScrollKey {
 #[derive(Clone, Debug)]
 struct Frozen {
     place: Place,
-    /// The plugin list drawn over the place, by its plugin and id.
+    /// The list drawn over the place, by its key.
     list: Option<(String, String)>,
     complete: bool,
     area: (u16, u16, u16),
@@ -255,8 +255,9 @@ fn row_role(app: &App, side: Side, index: usize, row: &ListRow, focused: bool) -
     if row.selected {
         return PanelRole::MarkedRow;
     }
-    // A plugin list's rows are not files: plain text, whatever their name.
-    if app.panel(side).plugin_list().is_some() {
+    // The rows of a list over the folder are not files: plain text,
+    // whatever their name.
+    if app.panel(side).shows_list() {
         return PanelRole::Text;
     }
     let entry = app
@@ -291,7 +292,7 @@ fn row_runs(
     width: u16,
     text: String,
 ) -> Line {
-    if app.panel(side).plugin_list().is_some() {
+    if app.panel(side).shows_list() {
         return vec![Run::new(x, width, text, role)];
     }
     let entry = app
@@ -371,8 +372,11 @@ fn panel_region(
 ) -> Region {
     let panel = app.panel(side);
     let shown = panel.loading_place().unwrap_or(panel.place()).clone();
-    let plugin_list = panel.plugin_list();
-    let list_key = plugin_list.map(|l| (l.plugin_id().to_owned(), l.id().to_owned()));
+    let over = panel.list_over();
+    let list_key = over.map(|over| {
+        let (owner, id) = over.key();
+        (owner.to_owned(), id.to_owned())
+    });
     let frozen_ok = memory.freeze && !active;
     if frozen_ok
         && let Some(f) = &memory.frozen[side.index()]
@@ -388,8 +392,8 @@ fn panel_region(
     }
     let mut lines: Vec<Line> = Vec::new();
     if header && height > 0 {
-        let text = match plugin_list {
-            Some(shown_list) => clean(shown_list.list().title()),
+        let text = match over {
+            Some(over) => clean(over.list().title()),
             None => {
                 let mut text = clean(&place_title(&shown));
                 if panel.is_loading() {
@@ -410,7 +414,7 @@ fn panel_region(
     let mut focus = None;
     if rows > 0 {
         if list.is_empty() {
-            let text = if panel.is_loading() && plugin_list.is_none() {
+            let text = if panel.is_loading() && over.is_none() {
                 "Reading folder".to_owned()
             } else {
                 clean(list.empty_text())
@@ -421,15 +425,15 @@ fn panel_region(
             lines.push(vec![Run::new(x, width, text, PanelRole::Text)]);
         } else {
             let focused = list.focus_index();
-            let key = if plugin_list.is_some() {
-                ScrollKey::PluginList(side)
+            let key = if over.is_some() {
+                ScrollKey::ListOver(side)
             } else {
                 ScrollKey::Panel(side)
             };
             let start = memory.start(key, Some(panel.place()), focused, rows, list.len());
             // A group's color role, asked of the app only when the theme
             // maps groups and the rows are the folder's files.
-            let groups = plugin_list.is_none() && maps_groups(app);
+            let groups = over.is_none() && maps_groups(app);
             for (i, row) in list.rows().iter().enumerate().skip(start).take(rows) {
                 let is_focus = active && Some(i) == focused;
                 if is_focus {

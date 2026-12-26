@@ -148,6 +148,17 @@ A plugin's list of rows that are not files, such as the changed files of a git f
 - A plugin can open a document of its own from a row, such as a diff. Closing that document with Escape says nothing, and your screen reader reads the row again.
 - Left, Backspace and Alt+Up leave the list: "Plugin list closed (Changed files)", and then the folder's line again, such as "work, 8 items, in D:\". Escape takes the list's filter off first, "Filter off", and leaves the list on the next press.
 
+### The trash in a panel
+
+Trash in this panel, in the Go menu (Alt+G, then D) and the palette, shows the trash as a list inside the active panel. [Volumes and the trash](volumes-trash.md#the-trash-in-a-panel) describes it. None of this has been heard on a screen reader yet. What you should hear:
+
+- "Reading the trash", then the landing line: "Trash, 12 items, left panel", or "Trash is empty, left panel".
+- Each row as the trash browser says it, the name first: "report.pdf, deleted Tuesday, D:\work". The title line is "Trash, left panel, sorted by deleted time".
+- Enter opens the actions, "report.pdf, Restore 1 item, 1 of 3". The delete keys ask "Delete 1 item for good? No is the default. y or n". After an action you hear its result once, and the list follows without a word.
+- F5 and the other file keys say "This row is in the trash. Restore it first." F7 says "This panel shows a list. Open a folder first."
+- From the other panel, Say Other Panel says "Other panel: Trash, 12 items, on report.pdf, deleted Tuesday, D:\work, 1 of 12".
+- Left, Backspace and Alt+Up leave it: "Trash list closed", and then the folder's line.
+
 ## Choosing a layout
 
 Side by side is the default and the first choice of sighted users. For a screen reader, stacked is recommended, because every line is one row at full width and Tab changes only the cursor, a marker and a title. Press Ctrl+P, type "layout" and press Enter to change it; the `layout` setting keeps the choice. The listening check will say which layout to recommend, and this guide will change if it finds that side by side reads well. [The panels guide](panels.md) has the reasons.
