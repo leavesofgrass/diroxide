@@ -89,7 +89,7 @@ Undo checks that an entry is as the job left it. If you changed the entry since,
 
 ## An archive refuses my password
 
-- A zip says "Wrong password for course.zip. Try again? No is the default. y or n". A 7z cannot tell a wrong password from damaged data, so it says "Wrong password or damaged data. Try again? No is the default. y or n". Answer y to get the prompt again. You have three tries. Answer n or press Escape to skip the locked members.
+- A zip says "Wrong password for course.zip. Try again? No is the default. y or n". A 7z cannot tell a wrong password from damaged data, so it says "Wrong password for a.7z, or damaged data. Try again? No is the default. y or n". Answer y to get the prompt again. You have three tries. Answer n or press Escape to skip the locked members.
 - The prompt hides what you type. If you are not sure a key registered, the default shows one asterisk for each key (`secret_echo`). Check Caps Lock and the keyboard layout. Passwords are case sensitive.
 - An archive with a locked header, a 7z with encrypted names, cannot be listed at all without the password: "Could not open a.7z: a password is needed. Enter the password and try again."
 - Test archive says what it could not check: "Not checked: 3 of 4 members."

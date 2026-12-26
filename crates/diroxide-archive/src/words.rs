@@ -78,14 +78,17 @@ pub fn title(place: &Place, sniffed: Option<&Sniffed>) -> String {
 /// The question before the next try of a password (the request's
 /// `attempt` is 2 or more), the fact first: "Wrong password for
 /// course.zip. Try again? y or n". A 7z cannot tell a wrong password from
-/// damaged data, so its question says both: "Wrong password or damaged
-/// data. Try again? y or n". Yes shows the masked prompt again; No skips
+/// damaged data, so its question says both, the archive named first:
+/// "Wrong password for a.7z, or damaged data. Try again? y or n". Yes shows the masked prompt again; No skips
 /// the locked members. The answer starts on No.
 pub fn wrong_password(request: &SecretRequest) -> Message {
     let both = request.subject.to_lowercase().ends_with(".7z")
         || ArchiveFormat::from_name(&request.subject) == Some(ArchiveFormat::SevenZ);
     if both {
-        Message::question("Wrong password or damaged data. Try again")
+        Message::question(&format!(
+            "Wrong password for {}, or damaged data. Try again",
+            request.subject
+        ))
     } else {
         Message::question(&format!(
             "Wrong password for {}. Try again",

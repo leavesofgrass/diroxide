@@ -303,7 +303,10 @@ fn a_wrong_password_is_asked_again_three_times_at_most() {
     // a.7z: one wrong try, then the right one.
     s.type_text("not it");
     let said = s.key("enter");
-    assert!(last(&said).starts_with("Wrong password or damaged data."));
+    assert!(
+        last(&said).starts_with("Wrong password for a.7z, or damaged data. Try again?"),
+        "{said:?}"
+    );
     let said = s.key("y");
     assert_eq!(last(&said), "Password for a.7z (hidden):");
     s.type_text(FIRST);
