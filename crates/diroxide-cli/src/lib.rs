@@ -13,7 +13,7 @@
 //!   printed.
 //! - `diro init SHELL`: the shell function that moves the shell where diro
 //!   left it, through `--cwd-file`.
-//! - `diro archive list|pack|unpack|test`: archives from a shell.
+//! - `diro archive list|pack|add|unpack|test`: archives from a shell.
 //! - `diro diff BEFORE AFTER`: compare two files, the verdict first, then
 //!   one line a change; exit 0 the same, 1 different, 2 trouble.
 //! - `diro split FILE` and `diro join PART`: split a file into numbered
@@ -73,7 +73,7 @@ pub enum Invocation {
     Keys(cmd::keys::KeysArgs),
     /// Print a shell's wrapper for `--cwd-file`.
     Init(cmd::init::InitArgs),
-    /// List, pack, unpack or test an archive.
+    /// List, pack, add to, unpack or test an archive.
     Archive(cmd::archive::ArchiveArgs),
     /// Split a file into numbered parts.
     Split(cmd::split::SplitArgs),
@@ -133,13 +133,17 @@ pub enum CliError {
     /// Something went wrong while running, already in words.
     #[error("{0}")]
     Failed(String),
+    /// The same, a whole line written as it is, even when it starts with
+    /// a file's name: "course.zip cannot be added to itself".
+    #[error("{0}")]
+    Said(String),
 }
 
 impl Explain for CliError {
     fn next_step(&self) -> String {
         match self {
             CliError::NotUnicode(_) => "Rename it, or open its folder and move to it.".to_owned(),
-            CliError::Failed(_) => String::new(),
+            CliError::Failed(_) | CliError::Said(_) => String::new(),
             _ => "Run diro --help for the usage.".to_owned(),
         }
     }
@@ -174,6 +178,7 @@ pub fn help_text() -> String {
         "diro init SHELL           print the shell function that moves the shell where diro left it",
         "diro archive list PLACE   list an archive's members, one a line, the path first",
         "diro archive pack ARCHIVE ITEM...  pack items into a new archive",
+        "diro archive add ARCHIVE ITEM...  add items to a zip; it asks first",
         "diro archive unpack ARCHIVE  unpack into the current folder, or --into FOLDER",
         "diro archive test ARCHIVE  read every member of an archive and check it",
         "diro split FILE --preset NAME  split into numbered parts; or --size N, --parts N",
@@ -428,16 +433,22 @@ pub fn main_with(
     };
     match run(invocation, input, out) {
         Ok(code) => code,
-        Err(CliError::Failed(sentence))
-            if sentence.chars().next().is_some_and(char::is_uppercase) =>
-        {
-            let _ = writeln!(err, "{sentence}");
-            1
-        }
         Err(error) => {
-            let _ = writeln!(err, "{}", Message::from_error("finish", "", &error));
+            let _ = writeln!(err, "{}", failure_line(&error));
             1
         }
+    }
+}
+
+/// What a command that failed says: a sentence as it is, a bare cause as
+/// "Could not finish: CAUSE.".
+fn failure_line(error: &CliError) -> String {
+    match error {
+        CliError::Said(line) => line.clone(),
+        CliError::Failed(sentence) if sentence.chars().next().is_some_and(char::is_uppercase) => {
+            sentence.clone()
+        }
+        _ => Message::from_error("finish", "", error).text,
     }
 }
 
@@ -447,6 +458,16 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<OsString> {
         list.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn a_whole_line_is_written_as_it_is_and_a_cause_is_not() {
+        let own = "course.zip cannot be added to itself";
+        assert_eq!(failure_line(&CliError::Said(own.into())), own);
+        let sentence = "Could not list a.zip: it is damaged.";
+        assert_eq!(failure_line(&CliError::Failed(sentence.into())), sentence);
+        let cause = failure_line(&CliError::Failed("the disk is full".into()));
+        assert!(cause.starts_with("Could not finish"), "{cause}");
     }
 
     fn open(places: &[&str]) -> OpenOptions {
