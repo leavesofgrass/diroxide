@@ -80,7 +80,7 @@ Trash, what is in the trash
 
 - A Site is a saved site or a host from your ssh configuration. After the name come its state word (such as "saved", "connected" or "lost"), its details, and the plugin's name last. Enter on a site connects through the plugin and opens its start folder in the active panel. [Remote places over SFTP](remote-places.md) has the rest.
 - A Volume is a drive, a mount or a storage a plugin reaches. After the name come its state ("mounted" or "connected"), its kind, and its free space when it is known. Enter goes to it. The list reads the volumes once a session, quietly, so a local volume has no free space here until you open the Volumes list.
-- The Trash row opens the trash browser.
+- The Trash row opens the trash browser. Trash in this panel, in the Go menu, shows the same items as a list inside the panel.
 
 [Volumes and the trash](volumes-trash.md) describes the Volumes list and the trash browser.
 
@@ -166,6 +166,17 @@ A plugin can show a list of rows that are not files inside a panel, such as the 
 - The other panel's folder beneath a list is still where F5 and F6 copy and move to, and where Pack, Unpack, Make link, Split, Join and Convert write. The question is then always asked, even when you turned that confirmation off. It says so, "Copy 3 items to backup, under the list, 312 bytes?", and its first row has the whole path: "Under the list: D:\backup".
 - A command that uses the other panel's folder with no such question is refused: "Other panel shows a list. Open a folder there first." These are Compare files and Compare properties with one file here, Select the differences, New task, Run and Dry run of a task whose places are the panels, and a file type's tool action that uses `{other}` or `{dest}`.
 - A command that works in this panel's folder is refused while the list covers it: "This panel shows a list. Open a folder first." These are Shell here, This in other panel, New task, Save as script, and Run and Dry run of a task whose places are the panels.
+
+## Lists in a panel
+
+diroxide has a list of its own that shows inside a panel the same way: the trash. Trash in this panel, in the Go menu and the palette, opens it in the active panel, and you hear "Trash, 12 items, left panel". What is said above of a plugin list's keys, of leaving it and of the folder beneath it holds here too, with these differences:
+
+- Its rows are called items, and no plugin's name closes its lines.
+- A file key says "This row is in the trash. Restore it first." A command that works in the folder beneath says "This panel shows a list. Open a folder first."
+- Leaving says "Trash list closed", and then the folder again.
+- Plugin commands are refused while the active panel shows it, and no plugin is told of it.
+
+[Volumes and the trash](volumes-trash.md#the-trash-in-a-panel) has its keys and its actions.
 
 ## Tabs
 
