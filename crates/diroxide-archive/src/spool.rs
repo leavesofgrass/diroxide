@@ -75,7 +75,9 @@ impl Drop for SpoolFile {
 }
 
 /// A fresh, plain spool name in `dir`, made new so nothing is replaced.
+/// The folder is made first when it is not there: nothing else makes it.
 fn create(dir: &Path) -> Result<(File, PathBuf), VfsError> {
+    fs::create_dir_all(dir).map_err(VfsError::from)?;
     let base = std::process::id();
     let stamp = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -266,6 +268,48 @@ pub fn sweep(dir: &Path) -> io::Result<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A folder for a test that writes, under the build's own target
+    /// folder, never the system's temporary folder.
+    fn scratch() -> tempfile::TempDir {
+        let exe = std::env::current_exe().unwrap();
+        let base = exe
+            .parent()
+            .and_then(Path::parent)
+            .unwrap()
+            .join("archive-unit-tmp");
+        fs::create_dir_all(&base).unwrap();
+        tempfile::tempdir_in(base).unwrap()
+    }
+
+    #[test]
+    fn a_missing_spool_folder_is_made_for_a_large_inner_archive() {
+        let root = scratch();
+        let dir = root.path().join("state").join("spool");
+        let limits = Limits {
+            max_spool_memory_bytes: 4,
+            ..Limits::default()
+        };
+        let budget = SpoolBudget::default();
+        let cancel = CancelToken::new();
+        // Small enough for memory: no folder is made.
+        let small = Box::new(io::Cursor::new(b"1234".to_vec()));
+        spool(small, &limits, Some(&dir), &budget, None, &cancel).unwrap();
+        assert!(!dir.exists());
+        let large = Box::new(io::Cursor::new(b"12345678".to_vec()));
+        let source = spool(large, &limits, Some(&dir), &budget, None, &cancel).unwrap();
+        assert_eq!(source.len(), 8);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        drop(source);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        // The 7z tool's way in makes it too, and an existing one is kept.
+        let other = root.path().join("other");
+        for _ in 0..2 {
+            let whole = Box::new(io::Cursor::new(b"12".to_vec()));
+            let file = spool_to_file(whole, &limits, &other, &budget, None, &cancel).unwrap();
+            assert!(file.path().starts_with(&other));
+        }
+    }
 
     #[test]
     fn spool_names_are_plain_and_known() {
