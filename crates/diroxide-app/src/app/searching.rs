@@ -60,6 +60,9 @@ const STALE_PAUSE_MS: u64 = 300;
 /// Copy on results that are members of two archives, or of one beside
 /// files outside it: an unpack reads one archive.
 const COPY_ONE_ARCHIVE: &str = "Copy members of one archive at a time.";
+/// The row of a copy out of a flat view into a zip: an add cannot keep the
+/// folders the files came from.
+const ALL_INTO_ONE: &str = "All into one folder: folders not kept";
 /// Delete on members of two archives: each archive is a rewrite of its
 /// own, with its own question.
 const DELETE_ONE_ARCHIVE: &str = "Delete members of one archive at a time.";
@@ -1853,18 +1856,20 @@ impl App {
             .current
             .as_ref()
             .is_some_and(|search| search.kind == ListKind::Flat);
+        let destination = self.panel(side.other()).place().clone();
+        // Into an archive: a copy adds the files to the zip, all into the
+        // one folder (lane AR2). A move from results is refused below.
+        if kind == JobKind::Copy && destination.kind() == diroxide_core::PlaceKind::Archive {
+            let note = flat.then(|| ALL_INTO_ONE.to_owned());
+            return self.add_instead(side, false, sources, note, &destination, Then::Report);
+        }
         if kind == JobKind::Copy && !flat && members_of(&sources).is_some() {
-            let destination = self.panel(side.other()).place().clone();
-            if destination.kind() == diroxide_core::PlaceKind::Archive {
-                return vec![self.say(Message::error(super::archive::READ_ONLY))];
-            }
             return self.copy_out(side, sources, None, destination);
         }
         let job = self.next_job_id();
         let mut request = JobRequest::new(job, kind, sources);
         let confirm = match kind {
             JobKind::Copy | JobKind::Move => {
-                let destination = self.panel(side.other()).place().clone();
                 if destination.kind() == diroxide_core::PlaceKind::Archive {
                     return vec![self.say(Message::error(super::archive::READ_ONLY))];
                 }

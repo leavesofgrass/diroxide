@@ -477,6 +477,7 @@ impl JobSink for ForwardSink {
             job: self.job,
             conflict: Box::new(conflict.clone()),
             replace_undoable: self.engine.replace_can_be_undone(conflict),
+            adding: false,
         };
         let cancel = Reply::Conflict(ConflictAnswer::once(ConflictAction::Cancel));
         match self.shared.ask(question, &self.cancel, cancel) {
@@ -1596,6 +1597,21 @@ impl Runtime {
                     archive_jobs::plan_rewrite_job(shared, &archives, &ask, tools);
                 });
             }
+            Request::PlanAdd(ask) => {
+                let Some(archives) = self.archives.clone() else {
+                    self.queue.push_back(AppEvent::ArchivePlanned {
+                        job: ask.job,
+                        result: Err(archive_jobs::no_archives("add to")),
+                    });
+                    return;
+                };
+                let engine = self.engine.clone();
+                let registry = Arc::clone(&self.registry);
+                let map = Arc::clone(&self.archive_secrets);
+                self.worker(move |shared| {
+                    archive_jobs::plan_add_job(shared, &engine, &registry, &archives, &map, *ask);
+                });
+            }
             Request::RunArchive(plan) => {
                 let Some(archives) = self.archives.clone() else {
                     self.queue
@@ -1603,13 +1619,14 @@ impl Runtime {
                     return;
                 };
                 let engine = self.engine.clone();
+                let registry = Arc::clone(&self.registry);
                 let map = Arc::clone(&self.archive_secrets);
                 let job = plan.job();
                 let control = self.register(job);
                 let jobs = Arc::clone(&self.jobs);
                 self.worker(move |shared| {
                     archive_jobs::run_archive_job(
-                        shared, &engine, &archives, &map, &control, &plan,
+                        shared, &engine, &registry, &archives, &map, &control, &plan,
                     );
                     lock(&jobs).remove(&job);
                 });

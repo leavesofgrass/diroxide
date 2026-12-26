@@ -64,6 +64,10 @@ pub enum Question {
         /// bring it back; when false the question adds "Replacing cannot be
         /// undone."
         replace_undoable: bool,
+        /// Whether an add to a zip is being planned: the question then
+        /// offers only what an add can do (no rename, no "only if newer"),
+        /// and nothing has started yet.
+        adding: bool,
     },
     /// An item failed: Retry, Skip, Skip all like this or Cancel.
     Error {
@@ -172,6 +176,48 @@ pub enum ArchivePlan {
         /// The plan.
         plan: Box<diroxide_archive::RewritePlan>,
     },
+    /// Copy, Move or Paste into a zip (alpha 7, lane AR2): the zip written
+    /// again with the new files, the old one to the trash; a Move's
+    /// sources go once the new zip is in place.
+    Add(Box<AddJob>),
+}
+
+/// An add to a zip, planned and waiting to run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AddJob {
+    /// The plan.
+    pub plan: diroxide_archive::AddPlan,
+    /// A Move's sources and whether their places have a trash; `None` for
+    /// a Copy.
+    pub sources: Option<crate::add_sources::SourceTrash>,
+    /// Whether the old zip will be kept in the trash, by its place and by
+    /// the settings.
+    pub old_kept: bool,
+}
+
+impl AddJob {
+    /// The rows that come before every other: that there is no Undo, then
+    /// that the sources go for good.
+    pub fn warnings(&self) -> Vec<String> {
+        crate::add_sources::no_undo_row(self.sources.as_ref(), self.old_kept)
+            .into_iter()
+            .chain(self.sources.as_ref().and_then(|s| s.row()))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// The name, in the folder added to, of the first new entry: with Keep
+    /// both, the numbered one.
+    pub fn first_name(&self) -> Option<String> {
+        let folder = self.plan.folder.as_str();
+        let path = &crate::add_sources::new_items(&self.plan).next()?.name;
+        let inside = if folder.is_empty() {
+            path.as_str()
+        } else {
+            path.strip_prefix(folder)?.strip_prefix('/')?
+        };
+        inside.split('/').next().map(str::to_owned)
+    }
 }
 
 impl ArchivePlan {
@@ -181,6 +227,7 @@ impl ArchivePlan {
             ArchivePlan::Unpack { plan, .. } => plan.job,
             ArchivePlan::Pack { plan, .. } => plan.job,
             ArchivePlan::Rewrite { plan } => plan.pack.job,
+            ArchivePlan::Add(add) => add.plan.pack.job,
         }
     }
 
@@ -192,6 +239,7 @@ impl ArchivePlan {
             ArchivePlan::Unpack { plan, .. } => plan.question(),
             ArchivePlan::Pack { plan, .. } => plan.question(),
             ArchivePlan::Rewrite { plan } => plan.question(),
+            ArchivePlan::Add(add) => add.plan.question(),
         }
     }
 
@@ -207,6 +255,9 @@ impl ArchivePlan {
                 let summary = plan.summary();
                 plan.rows().into_iter().filter(|r| *r != summary).collect()
             }
+            ArchivePlan::Add(add) => {
+                crate::add_sources::plan_rows(&add.plan, add.sources.as_ref(), add.old_kept)
+            }
         }
     }
 
@@ -218,6 +269,11 @@ impl ArchivePlan {
             ArchivePlan::Pack { plan, .. } => plan.job_request(),
             ArchivePlan::Rewrite { plan } => {
                 let mut request = plan.pack.job_request();
+                request.kind = diroxide_core::JobKind::Rewrite;
+                request
+            }
+            ArchivePlan::Add(add) => {
+                let mut request = add.plan.pack.job_request();
                 request.kind = diroxide_core::JobKind::Rewrite;
                 request
             }
@@ -239,6 +295,16 @@ pub struct RewriteAsk {
     pub renames: Vec<(String, String)>,
     /// The folders to make.
     pub folders: Vec<String>,
+}
+
+/// Files to add to a zip (alpha 7, lane AR2), to plan on a worker, every
+/// clash asked while it is planned.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AddAsk {
+    /// The job.
+    pub job: JobId,
+    /// What to add and where, with no answers yet.
+    pub request: diroxide_archive::AddRequest,
 }
 
 /// What the program that runs is.
@@ -505,6 +571,10 @@ pub enum Request {
     /// Plan a rewrite of a zip on a worker (Delete, Rename and Make folder
     /// inside it, lane AW); answered like [`Request::PlanUnpack`].
     PlanRewrite(Box<RewriteAsk>),
+    /// Plan an add to a zip on a worker (Copy, Move and Paste into it,
+    /// lane AR2), each taken name asked as [`Question::Conflict`];
+    /// answered like [`Request::PlanUnpack`].
+    PlanAdd(Box<AddAsk>),
     /// One of the Convert command's asks (alpha 4, lane AW); answered as
     /// [`AppEvent::Convert`](crate::AppEvent::Convert).
     Convert(Box<crate::conversions::ConvertAsk>),

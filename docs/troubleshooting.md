@@ -108,7 +108,7 @@ The archive holds a member whose name would write outside the folder you chose, 
 
 ## "Archives are read only here."
 
-You tried to change something inside an archive that diroxide does not edit: copy or move a file into any archive, or rename, delete or make a folder in a 7z, a tar or an archive read through 7-Zip. That is on purpose. Only a zip can be edited, with Delete, Rename and Make folder, which rewrite it ([Archives](archives.md#editing-inside-a-zip) says how). For anything else, use Pack to make a new archive, or unpack the archive, change the files, and pack again.
+You tried a change that diroxide does not make in an archive: any change to a 7z, a tar or an archive read through 7-Zip, or Cut, Duplicate or a Move out of any archive. That is on purpose. Only a zip can be changed: Delete, Rename and Make folder work [inside it](archives.md#editing-inside-a-zip), and Copy, Move and Paste [add files to it](archives.md#adding-files-to-a-zip). For anything else, use Pack to make a new archive, or unpack the archive, change the files, and pack again.
 
 ## An archive will not open
 

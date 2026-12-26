@@ -99,6 +99,11 @@ mod volumes;
 mod watching;
 // The Watched folders list (alpha 4, lane AW).
 mod watched_folders;
+// Copy, Move and Paste into a zip (alpha 7, lane AR2).
+mod add_into_zip;
+// What a Move into a zip does to its sources, on the fake disk (alpha 7,
+// lane AR2).
+mod add_sources;
 // Delete, Rename and Make folder inside a zip (alpha 4, lane AW).
 mod zip_edits;
 // The File menu inside a zip (alpha 4, lane AE, AW's request 1).

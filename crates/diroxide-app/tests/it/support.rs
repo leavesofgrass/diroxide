@@ -62,6 +62,8 @@ pub struct TestTrash {
     bin: PathBuf,
     held: Mutex<HashMap<String, Vec<PathBuf>>>,
     counter: Mutex<u32>,
+    /// A folder on a pretended drive with no trash (lane AR2).
+    no_trash_in: Mutex<Option<Place>>,
 }
 
 impl TestTrash {
@@ -73,7 +75,18 @@ impl TestTrash {
             bin,
             held: Mutex::new(HashMap::new()),
             counter: Mutex::new(0),
+            no_trash_in: Mutex::new(None),
         }
+    }
+
+    /// From now on nothing at or inside this folder has a trash.
+    pub fn none_in(&self, folder: &Path) {
+        *self.no_trash_in.lock().unwrap() = Some(place(folder));
+    }
+
+    fn has_trash(&self, at: &Place) -> bool {
+        let none = self.no_trash_in.lock().unwrap();
+        !none.as_ref().is_some_and(|folder| at.is_within(folder))
     }
 
     /// How many items the test trash holds.
@@ -88,7 +101,7 @@ impl Provider for TestTrash {
     }
     fn capabilities(&self, place: &Place) -> Capabilities {
         let mut caps = self.local.capabilities(place);
-        caps.trash = true;
+        caps.trash = self.has_trash(place);
         caps.restore = true;
         caps.watch = false;
         caps
@@ -130,10 +143,15 @@ impl Provider for TestTrash {
     fn remove(&self, place: &Place, ctx: &OpContext) -> Result<(), VfsError> {
         self.local.remove(place, ctx)
     }
-    fn trash_gate(&self, _place: &Place, _ctx: &OpContext) -> Result<TrashGate, VfsError> {
-        Ok(TrashGate::Allowed)
+    fn trash_gate(&self, place: &Place, _ctx: &OpContext) -> Result<TrashGate, VfsError> {
+        if self.has_trash(place) {
+            Ok(TrashGate::Allowed)
+        } else {
+            Ok(TrashGate::Network)
+        }
     }
     fn trash(&self, place: &Place, _ctx: &OpContext) -> Result<TrashCheck, VfsError> {
+        assert!(self.has_trash(place), "no trash here: {place}");
         let from = PathBuf::from(place.local_path().ok_or(VfsError::NotFound)?);
         let n = {
             let mut counter = self.counter.lock().unwrap();

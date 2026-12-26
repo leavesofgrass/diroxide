@@ -1,6 +1,6 @@
 # Archives
 
-This guide covers archives: opening one like a folder, copying files out of it, unpacking, packing a selection into a new archive, testing, passwords, split archives, the RAR and other formats that 7-Zip reads, deleting, renaming and making folders inside a zip, the limits that protect you, and the `diro archive` command.
+This guide covers archives: opening one like a folder, copying files out of it, unpacking, packing a selection into a new archive, testing, passwords, split archives, the RAR and other formats that 7-Zip reads, deleting, renaming and making folders inside a zip, adding files to a zip, the limits that protect you, and the `diro archive` command.
 
 What this guide says about the dialogs and the spoken lines comes from their design and from the tests that check each sentence. Nothing in alpha 1 had been heard on a screen reader when this guide was written, because the listening tests come after the build, so every "you should hear" line is what diroxide is built to say. If your experience differs, that is a finding.
 
@@ -42,9 +42,9 @@ Junk that archive tools add, such as `__MACOSX` folders and `._` files, is marke
 
 ## Changing an archive
 
-A zip can be edited in three ways: Delete, Rename and Make folder inside an open zip rewrite it. [Editing inside a zip](#editing-inside-a-zip) below says how. Everything else is read only here. Copying or moving a file into an archive, and any change to a 7z, a tar or an archive that 7-Zip reads, all give the same answer: "Archives are read only here. Use Pack to make a new one."
+A zip can be changed in two ways. Delete, Rename and Make folder work inside it: see [Editing inside a zip](#editing-inside-a-zip). Copy, Move and Paste add files to it: see [Adding files to a zip](#adding-files-to-a-zip). Every other change is refused: any change to a 7z, a tar or an archive that 7-Zip reads, and Cut and Duplicate inside any archive. The answer is "Archives are read only here. Use Pack to make a new one."
 
-To add files to an archive, or to change a 7z or a tar, pack a new one. Adding a file to an existing archive is not built yet.
+To change a 7z or a tar, pack a new one.
 
 ## Copy a file out
 
@@ -150,7 +150,7 @@ A 7-Zip that hangs is stopped by a time limit, and the words say so: "7-Zip took
 
 Delete, Rename and Make folder work inside an open zip. A zip cannot be changed in place, so each one rewrites the whole archive: it writes a new zip beside the old one, tests it, and only then sends the old one to the trash and gives the new one the old name. If anything fails or you cancel, the old archive is untouched.
 
-Open the zip, focus a member, and use the usual keys: Delete for Delete, F2 for Rename, F7 for Make folder. The File menu lists them too, inside a zip: Make folder (M), Rename (R), Move to trash (T) and Delete for good (G), each with its key beside it. Duplicate stays hidden there, and so do Cut, Paste and Move in the Edit menu, because a rewrite of a zip does not do them. A zip opened by its bytes with Open as archive, such as a `.docx`, is not a zip by its name, so its menus stay hidden there while the keys still work. A 7z, a tar and an archive read through 7-Zip hide every change and keep the read-only sentence. [Settings](settings.md#menus-and-banks) says how the menus decide what to show.
+Open the zip, focus a member, and use the usual keys: Delete for Delete, F2 for Rename, F7 for Make folder. The File menu lists them too, inside a zip: Make folder (M), Rename (R), Move to trash (T) and Delete for good (G), each with its key beside it. Duplicate stays hidden there, and so do Cut, Paste and Move in the Edit menu. Paste still works there with its key, Ctrl+V. A zip opened by its bytes with Open as archive, such as a `.docx`, is not a zip by its name, so its menus stay hidden there while the keys still work. A 7z, a tar and an archive read through 7-Zip hide every change and keep the read-only sentence. [Settings](settings.md#menus-and-banks) says how the menus decide what to show.
 
 ### The question and its rows
 
@@ -164,7 +164,7 @@ Each one asks first, and the question starts on No: "Remove notes.txt from cours
 - What is dropped because it could not be kept safe: "Older copies of 1 name are dropped", "1 file under a folder's name dropped", "2 special entries dropped", "3 unsafe names dropped".
 - Where the old copy goes: "Old copy: to the trash, Undo restores", or "Old copy: not kept, no trash here".
 
-A locked zip asks for its password once, in the masked prompt: "Password for locked.zip (hidden):". The same password reads the old members and locks the new ones, and it is forgotten when the job ends.
+A locked zip asks for its password once, in the masked prompt: "Password for locked.zip (hidden):". The password reads the locked members, and it is forgotten when the job ends. Each file stays as it was: a locked one is locked again with the same password, and a plain one stays plain. A link that was locked is written unlocked, and a row says so: "Locked links are written unlocked".
 
 ### What you hear after
 
@@ -189,6 +189,62 @@ Each refusal is said whole, before anything is written:
 - "Needs 1.2 GB, only 300 MB free on D:."
 
 If the rewrite fails while it runs, the old zip stays as it was, and the line says why: "Could not replace course.zip: another program has it open", "Could not change course.zip: it changed since it was listed", "course.zip is unchanged", or after Escape, "Cancelled: course.zip is unchanged".
+
+## Adding files to a zip
+
+Copy, Move and Paste add files and folders to a zip that is already there. The zip is written again in full, tested, and only then put in place of the old one, as for [editing inside a zip](#editing-inside-a-zip).
+
+1. Open the zip in one panel, and go to the folder in it where the files should go.
+2. In the other panel, mark the files, or put the cursor on one.
+3. Press F5 to copy or F6 to move. Copy to and Move to work as well, with a place inside a zip typed as the destination. So does Paste, Ctrl+V, in the panel that shows the zip, after Copy or Cut in another folder.
+4. Answer the questions about names that are taken, if there are any.
+5. Read the rows, then answer the last question.
+
+Files from another archive can be copied into a zip, but not moved. From search results only Copy works. The files of a flat view all go into the one folder, and the first row says so: "All into one folder: folders not kept".
+
+### When a name is taken
+
+Each taken name is asked before anything is written. The choices are Skip this one, Skip all that exist, Replace this one, Replace all that exist, Keep both, Keep both for all, and Cancel the job. Keep both shows the numbered name it will use, such as "Keep both: notes (2).txt". Escape skips the one asked. Cancel the job stops everything: "Nothing was added to course.zip".
+
+### The question before it starts
+
+It is always asked, whatever your settings say about confirming a copy, and it starts on No: "Copy new.txt into course.zip? No is the default. y or n". The rows under it say:
+
+- The cost: "Rewrites all of course.zip: 1.2 GB".
+- What goes in, and where: "Adds 3 files, 24 KB", "Into folder week1", "Replaces 1 file in the zip", "Skips 2 files: name taken".
+- For a Move: "Sources removed after the zip is tested".
+- Where the old zip goes: "Old copy: to the trash, Undo restores", or that it is not kept.
+
+When the change could not be undone, the first row says so. "No Undo: sources removed for good" means that a file you are moving is in a place with no trash, such as a network folder. A second row then says "Sources: removed for good, no trash". "No Undo: old copy is not kept" means that the old zip will not be in the trash, because its place has none or because your settings keep no replaced files.
+
+When the zip holds a locked file, its password is asked once and the new files are locked with it. A row says so: "New files locked with the zip's password".
+
+### What a Move removes, and when
+
+Nothing is removed until the new zip is written, tested and in place. Then the files that went in go to the trash, or for good where there is no trash. A folder goes only when it is empty by then. So these stay where they are:
+
+- a file you skipped, with every folder above it;
+- anything the rows said would be left out;
+- a file whose size changed while the job ran;
+- a file that appeared in the folder after the job began.
+
+A link is removed, and what it points to is never touched. A file that could not be removed is named: "Not removed: notes.txt". After twenty names, the rest are counted: "Not removed too: 5 more".
+
+### What you hear after
+
+- "Copied new.txt into course.zip", or "Moved 3 items into course.zip".
+- The check of the new zip, and "Old copy of course.zip is in the trash".
+- The cursor in the zip's panel goes to the first new name.
+
+Ctrl+Z undoes it: "Undid zip change: the old copy is back". After a Move, the files and folders come back from the trash too. When the first row said "No Undo", this change is not in the Undo list, so Ctrl+Z would undo the change before it.
+
+### What stays refused
+
+- A Move from inside an archive into a zip: "Move from an archive is refused. Use Copy." Neither archive changes.
+- A Move from inside an archive to an ordinary folder, Cut and Duplicate inside an archive, and every change to a 7z, a tar or an archive read through 7-Zip: "Archives are read only here. Use Pack to make a new one."
+- A Move of a folder that leads to the zip itself by another path, such as a link or a mapped drive: "Source reaches course.zip: not moved".
+- A Move of a whole drive, or of a protected folder such as your home folder: "Not moved, protected: " and the name.
+- A zip inside another archive, and a split archive.
 
 ## Archives inside archives
 
@@ -248,7 +304,7 @@ The Archives and split group of [the settings reference](settings-reference.md) 
 
 ## Known gaps
 
-[Known limits](known-limits.md) lists everything diroxide does not do yet with archives. The ones you are most likely to meet: no adding files to an existing archive, no editing of a 7z, a tar or a RAR, a zip rewrite that loses zip comments and extra fields, no progress line while a big tar.xz is listed, zip times read as UTC, and the names of older zips in Shift-JIS and other legacy encodings are not chosen yet.
+[Known limits](known-limits.md) lists everything diroxide does not do yet with archives. The ones you are most likely to meet: no editing of a 7z, a tar or a RAR and no adding files to one, a zip rewrite that loses zip comments and extra fields, no progress line while a big tar.xz is listed, zip times read as UTC, and the names of older zips in Shift-JIS and other legacy encodings are not chosen yet.
 
 ## See also
 
