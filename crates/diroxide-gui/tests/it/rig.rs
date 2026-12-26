@@ -626,6 +626,30 @@ pub fn over_fake_on(
     tree_platform: Platform,
     change: impl FnOnce(&mut AppOptions),
 ) -> Result<Rig, String> {
+    over_fake_with(fake, left, right, size, tree_platform, Vec::new(), change)
+}
+
+/// The same as [`over_fake`], with these places of the fake as the
+/// computer's volumes.
+pub fn over_fake_volumes(
+    fake: &diroxide_ops::fake::FakeProvider,
+    left: &Place,
+    right: &Place,
+    volumes: Vec<Place>,
+) -> Result<Rig, String> {
+    let platform = Platform::current();
+    over_fake_with(fake, left, right, SIZE, platform, volumes, |_| {})
+}
+
+fn over_fake_with(
+    fake: &diroxide_ops::fake::FakeProvider,
+    left: &Place,
+    right: &Place,
+    size: (u32, u32),
+    tree_platform: Platform,
+    volumes: Vec<Place>,
+    change: impl FnOnce(&mut AppOptions),
+) -> Result<Rig, String> {
     for place in [left, right] {
         if !fake.exists(place) {
             return Err(format!("not a place of the fake: {place}"));
@@ -651,6 +675,7 @@ pub fn over_fake_on(
     app.set_tool_runner(tools.clone());
     let runtime = diroxide_app::test_doors::runtime(std::sync::Arc::new(registry))
         .with_trash_bin(std::sync::Arc::new(fake.trash_list()))
+        .with_local_volumes(diroxide_app::test_doors::mounts(volumes))
         .with_launcher(std::sync::Arc::new(launcher))
         .with_tool_runner(tools);
     step("over fake: runtime made");

@@ -96,7 +96,7 @@ impl Provider for Volumes {
 
 /// A session with two local volumes in the test's folder, `stick` and
 /// `slow`, and the fake plugin's toy storage connected at `memfs://box/`.
-fn session() -> (crate::plugins::World, Session) {
+pub(crate) fn session() -> (crate::plugins::World, Session) {
     let manifest = format!(
         "{MANIFEST}\n[[provider]]\nscheme = \"memfs\"\nname = \"Memory files\"\nwritable = true\nmethods = [\"connect\", \"list\", \"stat\", \"read\", \"volumes\", \"places\"]\n"
     );
@@ -136,14 +136,14 @@ fn session() -> (crate::plugins::World, Session) {
     (w, s)
 }
 
-fn rows(s: &Session) -> Vec<String> {
+pub(crate) fn rows(s: &Session) -> Vec<String> {
     match s.dialog() {
         Some(Dialog::Choose { list, .. }) => list.rows().iter().map(|r| r.spoken()).collect(),
         _ => Vec::new(),
     }
 }
 
-fn focus_row(s: &mut Session, starts: &str) {
+pub(crate) fn focus_row(s: &mut Session, starts: &str) {
     for _ in 0..10 {
         let focused = match s.dialog() {
             Some(Dialog::Choose { list, .. }) => list.focused().map(|r| r.label.clone()),
@@ -332,8 +332,10 @@ description = "Mounts the device on this row."
 selection = "one"
 "#;
 
-#[test]
-fn eject_runs_the_plugins_command_with_the_row_and_the_list_follows() {
+/// A session with the made-up Volume actions plugin, whose Eject says the
+/// row it was given, and one local volume, `stick`, in the test's folder.
+/// Nothing is ejected and no program is started.
+pub(crate) fn with_actions() -> (crate::plugins::World, Session) {
     use crate::plugins::{Act, TestLauncher};
     use diroxide_plugins::manifest::Manifest;
     use diroxide_plugins::script::consent::{ConsentStore, Kind, plugin_fingerprint};
@@ -375,6 +377,12 @@ fn eject_runs_the_plugins_command_with_the_row_and_the_list_follows() {
     );
     let runtime = std::mem::replace(&mut s.runtime, crate::support::quiet_local());
     s.runtime = runtime.with_local_volumes(vec![stick]);
+    (w, s)
+}
+
+#[test]
+fn eject_runs_the_plugins_command_with_the_row_and_the_list_follows() {
+    let (_w, mut s) = with_actions();
     // List devices ran first, quietly: nothing of it is said.
     let said = s.command(ids::VOLUMES);
     assert!(!said.iter().any(|l| l.contains("List devices")), "{said:?}");

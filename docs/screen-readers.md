@@ -159,6 +159,18 @@ Trash in this panel, in the Go menu (Alt+G, then D) and the palette, shows the t
 - From the other panel, Say Other Panel says "Other panel: Trash, 12 items, on report.pdf, deleted Tuesday, D:\work, 1 of 12".
 - Left, Backspace and Alt+Up leave it: "Trash list closed", and then the folder's line.
 
+### The volumes in a panel
+
+Volumes in this panel, in the Go menu after Volumes and in the palette, shows the volumes as a list inside the active panel. [Volumes and the trash](volumes-trash.md#the-volumes-in-a-panel) describes it. None of this has been heard on a screen reader yet. What you should hear:
+
+- "Reading the volumes", then the landing line: "Volumes, 5 items, left panel", or "No volumes, left panel".
+- Each row as the Volumes list says it, the state first: "Mounted: Backup, removable, 412 GB free". The title line is "Volumes, left panel, sorted by name".
+- When the free space of the row you are on arrives, that row once. Nothing is said for another row, nor while a dialog or the other panel has your cursor.
+- Enter opens the actions: "Backup, Open, 1 of 3" on Windows. Open says the folder it lands in, and not that the list closed.
+- Space says "Volumes are not marked." F5 and the other file keys say "This row is a volume. Enter for actions." Delete says "A volume is not deleted. Enter for actions."
+- From the other panel, Say Other Panel starts "Other panel: Volumes, 5 items, on Mounted: Backup".
+- Left, Backspace and Alt+Up leave it: "Volumes list closed", and then the folder's line.
+
 ## Choosing a layout
 
 Side by side is the default and the first choice of sighted users. For a screen reader, stacked is recommended, because every line is one row at full width and Tab changes only the cursor, a marker and a title. Press Ctrl+P, type "layout" and press Enter to change it; the `layout` setting keeps the choice. The listening check will say which layout to recommend, and this guide will change if it finds that side by side reads well. [The panels guide](panels.md) has the reasons.

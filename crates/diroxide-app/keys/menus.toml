@@ -846,6 +846,11 @@ access = "s"
 command = "go.volumes"
 access = "v"
 
+# The same volumes as a list inside the panel (alpha 7, lane LP2). It has
+# no access letter: the menu has none left that fits.
+[[menu.item]]
+command = "volumes.browse-here"
+
 [[menu.item]]
 command = "go.trash"
 access = "c"

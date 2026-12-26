@@ -30,17 +30,17 @@
 
 use diroxide_core::names::display_name;
 use diroxide_core::{
-    Command, Effect, JobKind, JobRequest, Key, Layer, ListModel, ListRow, Message, Place, Redraw,
-    Side,
+    Command, Effect, JobKind, JobRequest, Key, Layer, ListModel, ListRow, Message, Redraw, Side,
 };
 use diroxide_ops::JobReport;
 use diroxide_vfs::TrashedItem;
 
+use super::plugin_lists::Here;
 use super::{App, Purpose, Then};
 use crate::commands::ids;
 use crate::dialog::Dialog;
 use crate::keymap::Lookup;
-use crate::list_over::{BuiltIn, BuiltInList, BuiltInRow, ListOver, SortKey};
+use crate::list_over::{BuiltIn, BuiltInList, BuiltInRow, SortKey};
 use crate::request::Request;
 
 /// What the app keeps for the trash browser.
@@ -53,16 +53,6 @@ pub(super) struct TrashState {
     opening: bool,
     /// The panel the trash was asked for in, until the listing comes.
     asked_here: Option<Here>,
-}
-
-/// A panel as it was when the trash was asked for in it: the list opens
-/// only where it was asked for, never over what came since.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Here {
-    side: Side,
-    tab: u64,
-    place: Place,
-    over: Option<(String, String)>,
 }
 
 /// What a dialog of the trash browser is for.
@@ -210,36 +200,17 @@ impl App {
     /// read, then shown in the active panel, or brought up to date where
     /// it is shown already.
     pub(super) fn trash_here(&mut self) -> Vec<Effect> {
-        if self.viewing.is_some() {
-            return vec![self.say(Message::status("Close the viewer first."))];
-        }
-        if self.in_preview() {
-            let text = self.leave_first();
-            return vec![self.say(Message::info(text))];
+        if let Some(said) = self.built_in_in_the_way() {
+            return said;
         }
         self.trash.asked_here = Some(self.here(self.active));
         self.request(Request::ListTrash);
         vec![self.say(Message::status("Reading the trash"))]
     }
 
-    fn here(&self, side: Side) -> Here {
-        let panel = self.panel(side);
-        Here {
-            side,
-            tab: panel.tab_id(),
-            place: panel.loading_place().unwrap_or(panel.place()).clone(),
-            over: panel.list_over().map(|over| {
-                let (owner, id) = over.key();
-                (owner.to_owned(), id.to_owned())
-            }),
-        }
-    }
-
     /// Whether a panel shows the trash.
     fn shows_trash(&self, side: Side) -> bool {
-        self.panel(side)
-            .built_in_list()
-            .is_some_and(|shown| shown.kind() == BuiltIn::Trash)
+        self.shows_built_in(side, BuiltIn::Trash)
     }
 
     /// The items as the panel's rows: the dialog's words, the name apart
@@ -262,6 +233,7 @@ impl App {
                 BuiltInRow {
                     id: row_id(item),
                     name,
+                    sort_name: None,
                     details: vec![after],
                     keys: vec![SortKey::Time(item.deleted), SortKey::Text(from)],
                 }
@@ -296,42 +268,19 @@ impl App {
     fn trash_opens_here(&mut self, asked: &Here) -> Vec<Effect> {
         let side = asked.side;
         let shown = self.shows_trash(side);
-        let as_asked = self.active == side
-            && self.here(side) == *asked
-            && self.dialogs.is_empty()
-            && self.viewing.is_none()
-            && !self.in_preview();
-        if !as_asked {
-            let reload = asked
-                .over
-                .as_ref()
-                .is_some_and(|(owner, id)| owner.is_empty() && id == BuiltIn::Trash.id());
-            return if shown || reload {
+        if !self.as_asked(asked) {
+            return if shown || asked.showed(BuiltIn::Trash) {
                 Vec::new()
             } else {
                 vec![self.say(Message::status("Trash not opened: the panel changed"))]
             };
         }
         if shown {
-            let line = self
-                .panel(side)
-                .list_over()
-                .map(ListOver::title_and_count)
-                .unwrap_or_default();
-            return vec![self.say(Message::info(line))];
+            return self.built_in_count_said(side);
         }
         let page = self.panel(side).list().page_size();
         let list = BuiltInList::new(BuiltIn::Trash, self.trash_rows(), self.trash_help(), page);
-        let list = ListOver::BuiltIn(Box::new(list));
-        let line = list.landing_line(side);
-        if let Some(old) = self.panel_mut(side).show_list_over(list) {
-            self.tell_closed(&old);
-        }
-        self.quick = None;
-        let mut effects = self.leave_tree(false);
-        effects.push(Effect::Redraw(Redraw::All));
-        effects.push(self.say(Message::info(line)));
-        effects
+        self.built_in_opens(side, list)
     }
 
     /// What F1 says first in the list, from the live keymap.

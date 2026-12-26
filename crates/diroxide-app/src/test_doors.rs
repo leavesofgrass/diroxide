@@ -34,10 +34,22 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use diroxide_core::{Place, Timestamp};
-use diroxide_vfs::{OpContext, PurgeCheck, Registry, TrashBin, TrashId, TrashedItem, VfsError};
+use diroxide_vfs::{
+    LocalPlace, OpContext, PlaceRole, PurgeCheck, Registry, TrashBin, TrashId, TrashedItem,
+    VfsError, VolumeKind,
+};
 
 use crate::runtime::{Launcher, OpenWithPrograms, Opener, Program, Runtime, SecurityDialog};
 use crate::typing::OpenWithRows;
+
+/// These places as removable volumes, for `with_local_volumes` before the
+/// first volumes command: a test never lists the computer's own drives.
+pub fn mounts(places: impl IntoIterator<Item = Place>) -> Vec<LocalPlace> {
+    places
+        .into_iter()
+        .map(|place| LocalPlace::new(place, PlaceRole::Mount, VolumeKind::Removable))
+        .collect()
+}
 
 /// A runtime over `registry` with its four doors to the system closed:
 /// the test's own form of [`Runtime::new`].

@@ -37,7 +37,7 @@ If you are new, begin with the [quick start](quickstart.md).
 - [Tabs](tabs.md): several folders in one panel, each kept as you left it, said in words ("Documents, tab 2 of 3"), the lock and the pin, Undo close tab, the tab list, tab sets saved by name, and what is restored at the next start.
 - [Columns, notes and fields](columns.md): a song's artist or a document's pages said in the row, your own notes and fields, a pattern over the name, a plugin's column, the three loading modes, sorting by a column, and Fill columns.
 - [Operations and undo](operations.md): copy, move, rename, make folder, duplicate, the trash, deleting for good, the file clipboard, prompts with completion, jobs, progress and undo. [The transfer queue](transfer-queue.md) goes further into jobs.
-- [Volumes and the trash](volumes-trash.md): the Volumes list with its state-first rows, free space, Open, Mount, Unmount, Eject and Hide, the Volume actions plugin, the trash browser with Restore, Delete for good and Empty the trash, the trash as a list in a panel, and free space in the copy plan and in Say Status.
+- [Volumes and the trash](volumes-trash.md): the Volumes list with its state-first rows, free space, Open, Mount, Unmount, Eject and Hide, the Volume actions plugin, the trash browser with Restore, Delete for good and Empty the trash, the volumes and the trash as lists in a panel, and free space in the copy plan and in Say Status.
 
 ### Remote places and the queue
 

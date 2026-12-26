@@ -88,6 +88,8 @@ mod trash;
 // The trash as a list in a panel (alpha 7, lane LP1).
 mod panel_list_plugins;
 mod panel_list_trash;
+// The volumes as a list in a panel (alpha 7, lane LP2).
+mod panel_list_volumes;
 // Streamed listings reach the panel (lane A2).
 mod streaming;
 // File types in the app: the background check, typed actions, groups,

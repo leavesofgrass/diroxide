@@ -66,6 +66,18 @@ These are for people who build diroxide; the program itself does not change.
 - Leaving says "Trash list closed", and the folder is as it was.
 - `diro serve` tells the program connected to it no cursor and no marks while the trash covers a panel, in `panel/get` and in `panel/changed`. Before, it told those of the folder hidden beneath, so a program could act on files the owner did not see.
 
+### The volumes in a panel
+
+- Volumes in this panel, a new command in the Go menu and the palette, shows the drives, mounts, connected storages and devices as a list inside the active panel, over its folder: "Volumes, 5 items, left panel". The Volumes list, the dialog, stays as it was. The command has no key of its own.
+- Each row says its state first, as in the dialog. The list sorts by name, state or free space, filters by any words, and Ctrl+R reads the volumes again.
+- Free space fills in where the row stands. The row under the cursor is said once when it changes, and no row moves until you sort or press Ctrl+R.
+- Enter offers the dialog's actions. Open closes the list and goes to the volume; from a locked tab it opens a new tab, and the list stays.
+- Volumes are not marked, and nothing there is deleted. A command for files says "This row is a volume. Enter for actions." A command for the folder beneath, and a plugin's command, says "This panel shows a list. Open a folder first." No plugin is told of the list.
+- In the window the list does not tell a screen reader that several rows can be selected, since none can be marked.
+- After Hide, in the dialog too, the volumes are read again. Before, free space that arrived after a volume was hidden could land on another volume's row.
+- The devices are asked for in a folder you can see. Before, the Volume actions plugin could be started in a folder hidden under a list.
+- The guides give the keys that open the Tools menu in the Worker preset: F9, T, Enter in a terminal, and F9, then T in the window's menu bar.
+
 ### The folder tree as the system's tree, on Windows
 
 - The window now reads the setting "Folder tree read as" (`tree.roles`). With `tree`, on Windows, a screen reader gets the system's tree and tree items: the item's name is the folder's name, and its level, its place among its siblings and whether it is open are values the screen reader says in its own way. The default stays `list`, and the list is as it was. A change in the Settings list takes effect at once. No screen reader has been run on the tree yet.

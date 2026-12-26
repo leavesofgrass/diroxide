@@ -235,6 +235,8 @@ A plugin's list of rows that are not files, such as the changed files of a git f
 
 The trash as a list in a panel (Trash in this panel, in the Go menu) is drawn the same way. The panel's list is named "Left panel, Trash", its description is "Columns: Name, Deleted, From", and a marked row is a selected option. A double click offers Restore, Delete for good and Empty the trash. [Volumes and the trash](volumes-trash.md#the-trash-in-a-panel) has the rest.
 
+The volumes as a list in a panel (Volumes in this panel, in the Go menu) are drawn the same way. The panel's list is named "Left panel, Volumes", and its description is "Columns: State, Name, Kind, Free", the order each row says them in. No row there can be marked, so the list does not tell a screen reader that several rows can be selected. A double click offers the volume's actions. [The volumes in a panel](volumes-trash.md#the-volumes-in-a-panel) has the rest.
+
 ## The palette
 
 Ctrl+Shift+P or Ctrl+P opens the command palette. It is a dialog named "Command palette" whose field is an editable combo box. Type a few words and the candidates appear in a list under it, each starting with the command's name. Enter runs the chosen command. Escape closes it, and the focus returns to the row you were on.

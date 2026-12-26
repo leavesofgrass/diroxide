@@ -6,7 +6,8 @@
 //! in the session or the history.
 //!
 //! A built-in list (lane LP1; the trash is the first, see
-//! [`trash_ui`](super::trash_ui)) is served here too: the moves, the
+//! [`trash_ui`](super::trash_ui), and the volumes the second, see
+//! [`volumes_ui`](super::volumes_ui)) is served here too: the moves, the
 //! marks, the sort, the filter, the refusals, the title and the leaving
 //! are one mechanism ([`ListOver`]). The functions named `panel_list_*`
 //! and `list_*` serve either kind; those that name a lister, a plugin or
@@ -49,7 +50,7 @@ use crate::commands::ids;
 use crate::dialog::Dialog;
 use crate::entry::{CompletionSource, EntryField};
 use crate::keymap::Lookup;
-use crate::list_over::{BuiltIn, ListOver};
+use crate::list_over::{BuiltIn, BuiltInList, ListOver};
 use crate::panel::place_leaf;
 use crate::plugins::lister::{Lister, PanelList};
 use crate::plugins::{PluginRequest, registry};
@@ -62,6 +63,27 @@ pub(super) const OTHER_SHOWS_LIST: &str = "Other panel shows a list. Open a fold
 /// Said when a command would work in this panel's folder, hidden under a
 /// list.
 pub(super) const THIS_SHOWS_LIST: &str = "This panel shows a list. Open a folder first.";
+
+/// A panel as it was when a built-in list was asked for in it: the list
+/// opens only where it was asked for, never over what came since.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Here {
+    /// The panel.
+    pub(super) side: Side,
+    tab: u64,
+    place: Place,
+    over: Option<(String, String)>,
+}
+
+impl Here {
+    /// Whether the panel showed this list already: the asking was a
+    /// reload.
+    pub(super) fn showed(&self, kind: BuiltIn) -> bool {
+        self.over
+            .as_ref()
+            .is_some_and(|(owner, id)| owner.is_empty() && id == kind.id())
+    }
+}
 
 /// The first row under a question whose job goes into a folder hidden
 /// under a list: the whole path.
@@ -190,6 +212,7 @@ fn passes(id: &CommandId) -> bool {
         ids::UNDO,
         ids::TRASH_BROWSER,
         ids::VOLUMES,
+        ids::VOLUMES_BROWSE_HERE,
         ids::BOOKMARKS,
         ids::HISTORY_LIST,
         ids::LABELS,
@@ -236,6 +259,20 @@ impl App {
         let Some(action) = action else {
             return (!passes(&command.id)).then(|| self.list_refuses(side, on_rows));
         };
+        // A list whose rows are not marked says so to every key that
+        // marks (lane LP2).
+        if matches!(
+            action,
+            Action::ToggleSelect
+                | Action::SelectAll
+                | Action::SelectNone
+                | Action::SelectInvert
+                | Action::SelectNext
+                | Action::SelectPrevious
+        ) && let Some(why) = built_in.and_then(BuiltIn::no_marks)
+        {
+            return Some(vec![self.say(Message::info(why))]);
+        }
         Some(match action {
             Action::Focus(movement) => self.list_focus(side, movement),
             Action::ToggleSelect => self.list_mark(side),
@@ -246,15 +283,20 @@ impl App {
             Action::SelectPrevious => self.list_next_marked(side, false),
             Action::Enter => match built_in {
                 Some(BuiltIn::Trash) => self.trash_here_enter(side),
+                Some(BuiltIn::Volumes) => self.volumes_here_enter(side),
                 None => self.list_activate(side),
             },
             Action::Trash | Action::DeletePermanently if built_in == Some(BuiltIn::Trash) => {
                 self.trash_here_delete(side)
             }
+            Action::Trash | Action::DeletePermanently if built_in == Some(BuiltIn::Volumes) => {
+                self.volumes_here_delete(side)
+            }
             Action::Into => self.list_into(side),
             Action::Up | Action::Back | Action::Forward => self.leave_panel_list(side),
             Action::Reload => match built_in {
                 Some(BuiltIn::Trash) => self.trash_here(),
+                Some(BuiltIn::Volumes) => self.volumes_here(),
                 None => self.list_reload(side),
             },
             Action::Sort | Action::SortList => self.list_sort_choices(side),
@@ -412,8 +454,22 @@ impl App {
         }
     }
 
-    /// A letter in a list: the next row that starts with it.
+    /// A letter in a list: the next row that starts with it. A list whose
+    /// rows start with their state says what finds a row instead.
     fn list_row_letter(&mut self, side: Side, letter: char) -> Vec<Effect> {
+        let jumps = self
+            .panel(side)
+            .built_in_list()
+            .is_none_or(|shown| shown.kind().jumps_by_letter());
+        if !jumps {
+            let filter = self.keymap.key_text(&ids::FILTER);
+            let text = if filter.is_empty() {
+                "No jump by letter here.".to_owned()
+            } else {
+                format!("No jump by letter here. {filter} filters.")
+            };
+            return vec![self.say(Message::status(text))];
+        }
         let Some(shown) = self.panel_mut(side).list_over_mut() else {
             return Vec::new();
         };
@@ -473,7 +529,7 @@ impl App {
         let what = shown.title_and_count();
         let mut text = if selected > 0 {
             format!("{selected} selected. {what}")
-        } else if shown.built_in().is_some_and(|shown| shown.has_nothing()) {
+        } else if !shown.has_marks() || shown.built_in().is_some_and(BuiltInList::has_nothing) {
             what
         } else {
             format!("{what}, no selection")
@@ -642,6 +698,78 @@ impl App {
     pub(super) fn panel_list_words(&self, side: Side) -> Option<String> {
         let shown = self.panel(side).list_over()?;
         Some(shown.with_source(shown.title_and_count()))
+    }
+
+    // ---- A built-in list in a panel: asked for, then opened ----
+
+    /// A panel as it is now, to know it again when the rows come.
+    pub(super) fn here(&self, side: Side) -> Here {
+        let panel = self.panel(side);
+        Here {
+            side,
+            tab: panel.tab_id(),
+            place: panel.loading_place().unwrap_or(panel.place()).clone(),
+            over: panel.list_over().map(|over| {
+                let (owner, id) = over.key();
+                (owner.to_owned(), id.to_owned())
+            }),
+        }
+    }
+
+    /// Whether the panel that asked is as it was, active, and with nothing
+    /// over it.
+    pub(super) fn as_asked(&self, asked: &Here) -> bool {
+        self.active == asked.side
+            && self.here(asked.side) == *asked
+            && self.dialogs.is_empty()
+            && self.viewing.is_none()
+            && !self.in_preview()
+    }
+
+    /// Whether a panel shows this built-in list.
+    pub(super) fn shows_built_in(&self, side: Side, kind: BuiltIn) -> bool {
+        self.panel(side)
+            .built_in_list()
+            .is_some_and(|shown| shown.kind() == kind)
+    }
+
+    /// Why a built-in list cannot open now: the viewer or the preview is
+    /// in the way.
+    pub(super) fn built_in_in_the_way(&mut self) -> Option<Vec<Effect>> {
+        let message = if self.viewing.is_some() {
+            Message::status("Close the viewer first.")
+        } else if self.in_preview() {
+            Message::info(self.leave_first())
+        } else {
+            return None;
+        };
+        Some(vec![self.say(message)])
+    }
+
+    /// Shows a built-in list over a panel's place, in the place of any
+    /// other list, and says its landing line.
+    pub(super) fn built_in_opens(&mut self, side: Side, list: BuiltInList) -> Vec<Effect> {
+        let list = ListOver::BuiltIn(Box::new(list));
+        let line = list.landing_line(side);
+        if let Some(old) = self.panel_mut(side).show_list_over(list) {
+            self.tell_closed(&old);
+        }
+        self.quick = None;
+        let mut effects = self.leave_tree(false);
+        effects.push(Effect::Redraw(Redraw::All));
+        effects.push(self.say(Message::info(line)));
+        effects
+    }
+
+    /// Says a panel's list with its count, as a reload ends: "Trash, 12
+    /// items".
+    pub(super) fn built_in_count_said(&mut self, side: Side) -> Vec<Effect> {
+        let line = self
+            .panel(side)
+            .list_over()
+            .map(ListOver::title_and_count)
+            .unwrap_or_default();
+        vec![self.say(Message::info(line))]
     }
 
     // ---- Opening, finding and leaving ----
@@ -1062,6 +1190,7 @@ mod tests {
         assert!(passes(&ids::MENU_FILE));
         assert!(passes(&ids::JOBS_LIST));
         assert!(passes(&ids::TRASH_BROWSE_HERE));
+        assert!(passes(&ids::VOLUMES_BROWSE_HERE));
         assert!(passes(&ids::TRASH_EMPTY));
         assert!(passes(&ids::FIND));
         assert!(!passes(&ids::LABEL_SET));
