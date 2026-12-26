@@ -3,6 +3,10 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod add_locked;
+mod add_plan;
+mod add_rig;
+mod add_run;
 mod build;
 mod cross_check;
 mod cross_suite;

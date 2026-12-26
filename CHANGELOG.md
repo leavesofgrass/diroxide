@@ -37,6 +37,13 @@ These are for people who build diroxide; the program itself does not change.
 
 - Delete, Rename and Make folder inside a zip keep each file as it was, locked or plain. Before, one locked file in the zip meant that every plain file came out locked with its password too. A link that was stored locked keeps its target, which was lost before; it is written unlocked, and the question says so: "Locked links are written unlocked".
 
+### Adding files to a zip: the part underneath
+
+- The archive code can now plan and run an add of files and folders to a zip. No key and no command leads to it yet; Copy and Move to a zip are still refused until a later change connects them.
+- The plan names every file whose name is taken before anything is written, and takes Replace, Skip or Keep both for each, or one answer for the rest. Folders of the same name merge. A file and a folder of the same name never replace each other: the new one is skipped, and the question says so.
+- An add rewrites the whole zip beside the old one, tests it, and then takes its place; the old copy goes to the trash, so Undo brings it back. A cancel or a failure leaves the zip as it was.
+- When the zip holds a locked file, new files are locked with the zip's password, and every old file stays as it was, locked or plain. Locked files copied out of another archive into a zip with no password are written unlocked, and the question says how many.
+
 ### A folder hidden under a plugin's list
 
 - A job into a folder that a plugin's list covers always asks first, even with its confirmation turned off, and names the folder: "Copy 3 items to backup, under the list, 312 bytes?", with the whole path in the first row, "Under the list: D:\backup". This holds for Copy, Move, Pack, Unpack, Make link, Split, Join and Convert. Before, a copy with the confirmation off went there with no word.

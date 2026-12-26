@@ -11,6 +11,7 @@
 //! Progress counts the bytes read from the sources, in the engine's
 //! words: "Packing 30 percent, 2 minutes left".
 
+use std::collections::HashMap;
 use std::io::{self, Read, SeekFrom, Write};
 use std::sync::Mutex;
 
@@ -21,7 +22,7 @@ use diroxide_vfs::{OpContext, Provider, ReadSeek, Registry, TrashCheck, VfsError
 use crate::format::ArchiveFormat;
 use crate::guard::Allowances;
 use crate::job::{JobEnv, Landing, Progress, Settler};
-use crate::pack::{PACK_TEMP_PREFIX, PACK_TEMP_SUFFIX, PackPlan};
+use crate::pack::{PACK_TEMP_PREFIX, PACK_TEMP_SUFFIX, PackItem, PackPlan};
 use crate::rewrite::IndexContents;
 use crate::secrets::JobSecrets;
 use crate::test_archive::{Written, check_written};
@@ -39,6 +40,46 @@ pub struct PackOutcome {
     pub lines: Vec<String>,
     /// Where the new archive landed, when it did.
     pub archive: Option<Place>,
+}
+
+/// The contexts an add reads its sources with, never the one that holds
+/// the zip's own password: one for each source archive, with that
+/// archive's password once it was asked, and one for every other place.
+pub(crate) struct SourceContexts {
+    /// By the source archive's place.
+    pub(crate) archives: HashMap<Place, OpContext>,
+    /// For places outside any archive.
+    pub(crate) plain: OpContext,
+}
+
+impl SourceContexts {
+    fn of(&self, place: &Place) -> &OpContext {
+        place
+            .archive()
+            .and_then(|(archive, _)| self.archives.get(archive))
+            .unwrap_or(&self.plain)
+    }
+}
+
+/// An add's members: the old archive's by record, then the new files from
+/// their places, from number `first_new` on.
+struct OldThenNew<'a> {
+    old: IndexContents<'a>,
+    registry: &'a Registry,
+    items: &'a [PackItem],
+    first_new: usize,
+    sources: &'a SourceContexts,
+}
+
+impl Contents for OldThenNew<'_> {
+    fn open(&self, n: usize) -> Result<Box<dyn Read + Send + '_>, VfsError> {
+        if n < self.first_new {
+            return self.old.open(n);
+        }
+        let place = &self.items.get(n).ok_or(VfsError::NotFound)?.source;
+        let provider = self.registry.resolve(place)?;
+        provider.read(place, self.sources.of(place))
+    }
 }
 
 /// The sources' bytes, read through their providers.
@@ -143,6 +184,16 @@ fn free_temp(provider: &dyn Provider, plan: &PackPlan, ctx: &OpContext) -> Resul
 /// typed (twice) in the pack dialog for zip or 7z; it is used for the
 /// writing and the test and dropped with the job.
 pub fn run_pack(plan: &PackPlan, password: Option<&Secret>, env: &JobEnv<'_>) -> PackOutcome {
+    run_pack_with(plan, password, None, env)
+}
+
+/// [`run_pack`], with the contexts an add's sources are read with.
+pub(crate) fn run_pack_with(
+    plan: &PackPlan,
+    password: Option<&Secret>,
+    sources: Option<&SourceContexts>,
+    env: &JobEnv<'_>,
+) -> PackOutcome {
     let mut report = JobReport::new(env.job, JobKind::Pack);
     for (place, reason) in &plan.left_out {
         report.skipped.push((place.clone(), reason.clone()));
@@ -194,8 +245,10 @@ pub fn run_pack(plan: &PackPlan, password: Option<&Secret>, env: &JobEnv<'_>) ->
     };
     let from_providers;
     let from_index;
+    let from_both;
     let filled;
     let mut plan = plan;
+    let first_new = plan.rewrite.as_ref().and_then(|source| source.first_new);
     let contents: &dyn Contents = match &plan.rewrite {
         // A rewrite reads the old archive's members by record, and stops
         // before it writes when the archive changed since the plan.
@@ -214,8 +267,22 @@ pub fn run_pack(plan: &PackPlan, password: Option<&Secret>, env: &JobEnv<'_>) ->
                         }
                     }
                 }
-                from_index = opened;
-                &from_index
+                match (first_new, sources) {
+                    (Some(first_new), Some(sources)) => {
+                        from_both = OldThenNew {
+                            old: opened,
+                            registry: env.engine.registry(),
+                            items: &plan.items,
+                            first_new,
+                            sources,
+                        };
+                        &from_both
+                    }
+                    _ => {
+                        from_index = opened;
+                        &from_index
+                    }
+                }
             }
             Err(error) => {
                 failed(&mut report, &plan.destination, error);
@@ -279,7 +346,8 @@ pub fn run_pack(plan: &PackPlan, password: Option<&Secret>, env: &JobEnv<'_>) ->
     meter.with(|progress| progress.finish());
     match landed {
         Some(place) => {
-            for item in &plan.items {
+            // An add's results are its new members, not the old ones.
+            for item in plan.items.iter().skip(first_new.unwrap_or(0)) {
                 report.done.push(item.source.clone());
             }
             report.undo.created.push(place.clone());
