@@ -16,8 +16,8 @@ use masonry::accesskit::{Action, Role};
 
 use crate::rig::{Rig, made_up, over_fake, over_fake_at, tree_folders, tree_window};
 
-/// Folder tree on: "Folder tree on, shared by both panels" (37).
-const ON: &str = "Folder tree on, shared by both panels";
+/// Folder tree on: "Folder tree on, shared by both panels." (38).
+const ON: &str = "Folder tree on, shared by both panels.";
 /// The panel's folder's row.
 const WORK: &str = "work, level 4, expanded, 2 folders";
 
@@ -122,7 +122,7 @@ fn folder_tree_on_tab_and_off_in_each_layout() {
         let before = rig.spoken().len();
         rig.press("ctrl+shift+e");
         assert_eq!(heard(&rig, before), [ON], "{what}");
-        assert_eq!(ON.chars().count(), 37);
+        assert_eq!(ON.chars().count(), 38);
         let column = layout != Layout::Single && size == crate::rig::SIZE;
         // With a column, the tree is drawn and its node comes first.
         assert_eq!(

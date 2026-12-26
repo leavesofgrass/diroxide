@@ -69,8 +69,9 @@ These are for people who build diroxide; the program itself does not change.
 - What the system has no value for stays in words after the name: "work, cannot be read", "work, link, not followed", "work, reading", "work, no folders inside".
 - A row that opens or closes is not said again by the live region. After a folder opens it says how many are inside: "2 folders inside".
 - A screen reader's expand and collapse commands open and close a folder and leave the focus where it is. One that fails is said wherever the focus is.
-- While typing narrows the tree it is a list again: "Narrowed: read as a list", and then "Folder tree again".
-- On Linux and macOS the list stays, and one line says so once: "Folder tree: a list on this system".
+- While typing narrows the tree it is a list again: "Narrowed: read as a list.", and then "Folder tree again."
+- On Linux and macOS the list stays, and one line says so once: "Folder tree: a list on this system."
+- The line that turns the tree on ends with a period, "Folder tree on, shared by both panels.", so speech pauses before a line that follows it.
 
 ### A folder hidden under a plugin's list
 

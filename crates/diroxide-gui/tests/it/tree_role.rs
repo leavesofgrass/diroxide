@@ -26,7 +26,7 @@ use masonry::accesskit::{Action, ActionRequest, NodeId, Role, TreeId};
 
 use crate::rig::{HostOf, Rig, SIZE, made_up, name_of, over_fake_on, tree_folders};
 
-const ON: &str = "Folder tree on, shared by both panels";
+const ON: &str = "Folder tree on, shared by both panels.";
 const WORK: &str = "work, level 4, expanded, 2 folders";
 
 /// A window over `fake` at `work`, on `platform`, with `tree.roles`.
@@ -517,10 +517,7 @@ fn narrowing_gives_the_list_with_a_line_and_the_tree_again_with_one() {
         let tree = container(&rig).unwrap().0;
         let row = node(&rig);
         // The role's line, then the count; the row by the focus alone.
-        assert_eq!(
-            heard(&mut rig, "h"),
-            [format!("{TREE_NARROWED_TO_LIST} 1 match")]
-        );
+        assert_eq!(heard(&mut rig, "h"), ["Narrowed: read as a list. 1 match"]);
         let (list, role, _) = container(&rig).unwrap();
         assert_eq!(role, Role::ListBox);
         assert_ne!(list, tree, "no node changes its role in place");
@@ -538,7 +535,7 @@ fn narrowing_gives_the_list_with_a_line_and_the_tree_again_with_one() {
         // Escape: the tree again.
         assert_eq!(
             heard(&mut rig, "escape"),
-            [format!("{TREE_AGAIN} All folders shown.")]
+            ["Folder tree again. All folders shown."]
         );
         let (again, role, _) = container(&rig).unwrap();
         assert_eq!(role, Role::Tree);
@@ -622,7 +619,7 @@ fn elsewhere_the_list_stays_and_one_line_says_so_once() {
         assert!(!rig.spoken().iter().any(|l| l.contains(TREE_IS_A_LIST)));
         assert_eq!(
             heard(&mut rig, "ctrl+shift+e"),
-            [format!("{ON} {TREE_IS_A_LIST}")],
+            ["Folder tree on, shared by both panels. Folder tree: a list on this system."],
             "after the app's own line"
         );
         rig.press("tab");
@@ -668,9 +665,9 @@ fn a_click_on_an_item_goes_into_the_tree() {
 #[test]
 fn every_name_and_line_has_its_meaning_in_the_first_forty_cells() {
     for (line, cells) in [
-        (TREE_IS_A_LIST.to_owned(), 34),
-        (TREE_NARROWED_TO_LIST.to_owned(), 24),
-        (TREE_AGAIN.to_owned(), 17),
+        (TREE_IS_A_LIST.to_owned(), 35),
+        (TREE_NARROWED_TO_LIST.to_owned(), 25),
+        (TREE_AGAIN.to_owned(), 18),
         (folders_inside(1), 15),
         (folders_inside(12_345), 20),
     ] {
