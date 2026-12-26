@@ -434,6 +434,31 @@ fn pack_names_the_folder_under_the_list() {
 }
 
 #[test]
+fn an_add_to_a_zip_names_the_folder_under_the_list() {
+    let mut b = bench_with(no_confirm);
+    with_zip(&mut b);
+    let zip = b.work.join("packed.zip");
+    let inside = place(&zip).into_archive();
+    let effects = b.app.open(Side::Right, inside.clone(), None);
+    b.settle(effects);
+    b.list_over(Side::Right);
+    b.focus("b.txt");
+    let heard = b.run(ids::COPY);
+    let (question, listing) = b.asked();
+    assert_eq!(
+        question,
+        "Copy b.txt into packed.zip, under the list? No is the default. y or n"
+    );
+    assert!(heard.contains(&question), "{heard:?}");
+    let row = listing
+        .iter()
+        .position(|r| r.starts_with("Under the list: "));
+    // Before every row but the one that says there is no Undo.
+    let undo = usize::from(listing[0].starts_with("No Undo: "));
+    assert_eq!(row, Some(undo), "{listing:?}");
+}
+
+#[test]
 fn unpack_and_a_copy_out_of_an_archive_name_the_folder_under_the_list() {
     let mut b = bench_with(no_confirm);
     with_zip(&mut b);

@@ -5,14 +5,14 @@
 //! plan asked first, once per kind; the run, its progress and its result
 //! in the runner's own lines.
 
-use diroxide_archive::{FolderRule, UnpackRequest};
+use diroxide_archive::{AddAnswers, AddRequest, FolderRule, UnpackRequest};
 use diroxide_core::{Command, Effect, JobKind, Message, Place, Redraw, Side};
 
 use super::plugin_lists::{under_list_row, under_list_words};
 use super::{App, Flow, Purpose, Then};
 use crate::commands::ids;
 use crate::dialog::{Dialog, with_default_no};
-use crate::request::{ArchivePlan, Request};
+use crate::request::{AddAsk, ArchivePlan, Request};
 
 /// The line said when an archive job starts, the verb first: "Unpack
 /// started: 4 members into out".
@@ -43,9 +43,21 @@ pub(super) fn members_of(places: &[Place]) -> Option<(Place, Vec<String>)> {
 
 /// A member path in the folder `place` names inside its archive: "" at
 /// the root, "week1" in that folder.
-fn folder_member(place: &Place) -> Option<(Place, String)> {
+pub(super) fn folder_member(place: &Place) -> Option<(Place, String)> {
     let (container, member) = place.archive()?;
     Some((container.clone(), member.trim_matches('/').to_owned()))
+}
+
+/// The folder an add goes into, as a place: the zip's top, or a folder in
+/// it.
+fn add_folder(plan: &diroxide_archive::AddPlan) -> Option<Place> {
+    plan.folder
+        .split('/')
+        .filter(|name| !name.is_empty())
+        .try_fold(plan.archive.clone().into_archive(), |at, name| {
+            at.join(name)
+        })
+        .ok()
 }
 
 /// Joins a member folder and a name: "week1/notes.txt", or the name at
@@ -122,6 +134,52 @@ impl App {
             folders,
         })));
         Some(Vec::new())
+    }
+
+    /// Copy, Move or Paste into a folder inside an archive (alpha 7, lane
+    /// AR2; the owner's answers 194, 195 and 197): the files are added to
+    /// the zip, planned on a worker, every taken name asked first, then
+    /// always asked with its rows, starting on No, whatever the settings
+    /// say about confirming a copy. A Move out of an archive is refused
+    /// before anything is planned. An archive that is not a zip is refused
+    /// by the plan, in the words of any change inside it.
+    pub(super) fn add_instead(
+        &mut self,
+        side: Side,
+        moving: bool,
+        sources: Vec<Place>,
+        note: Option<String>,
+        destination: &Place,
+        then: Then,
+    ) -> Vec<Effect> {
+        let Some((archive, folder)) = folder_member(destination) else {
+            return Vec::new();
+        };
+        if moving && let Some(refusal) = crate::add_sources::from_archive(&sources) {
+            return vec![self.say(Message::error(refusal))];
+        }
+        let job = self.next_job_id();
+        self.flows.insert(
+            job,
+            Flow {
+                side,
+                note,
+                then,
+                confirm: true,
+                kind: JobKind::Rewrite,
+            },
+        );
+        self.request(Request::PlanAdd(Box::new(AddAsk {
+            job,
+            request: AddRequest {
+                sources,
+                archive,
+                folder,
+                moving,
+                answers: AddAnswers::default(),
+            },
+        })));
+        Vec::new()
     }
 
     /// A copy whose sources are inside an archive: an unpack of those
@@ -260,6 +318,7 @@ impl App {
             ArchivePlan::Unpack { plan, .. } => Some(plan.chosen.clone()),
             ArchivePlan::Pack { plan, .. } => plan.destination.parent(),
             ArchivePlan::Rewrite { .. } => None,
+            ArchivePlan::Add(add) => add_folder(&add.plan),
         }
         .filter(|to| self.goes_under_list(to));
         if !confirm && under.is_none() {
@@ -270,12 +329,19 @@ impl App {
             // An unpack that makes no folder of its own names this one.
             let before = match plan.as_ref() {
                 ArchivePlan::Unpack { plan, .. } if plan.made_folder.is_none() => Some("into"),
+                // The question names the zip, which is the folder at its top.
+                ArchivePlan::Add(add) if add.plan.folder.is_empty() => Some("into"),
                 _ => None,
             };
             question.text = under_list_words(&question.text, to, before);
         }
         let question = with_default_no(question);
-        let mut listing: Vec<String> = under.iter().map(under_list_row).collect();
+        // That there is no Undo comes before every other row.
+        let mut listing = match plan.as_ref() {
+            ArchivePlan::Add(add) => add.warnings(),
+            _ => Vec::new(),
+        };
+        listing.extend(under.iter().map(under_list_row));
         if let Some(note) = self.flows.get(&job).and_then(|f| f.note.clone()) {
             listing.push(note);
         }
@@ -287,7 +353,7 @@ impl App {
                     .map(|flow| self.panel(flow.side.other()).place().clone());
                 pack.destination.parent() == other
             }
-            ArchivePlan::Unpack { .. } | ArchivePlan::Rewrite { .. } => true,
+            ArchivePlan::Unpack { .. } | ArchivePlan::Rewrite { .. } | ArchivePlan::Add(_) => true,
         };
         listing.extend(plan.rows(other_panel));
         self.open_dialog(
@@ -314,10 +380,20 @@ impl App {
         }
         // A rewrite writes its new copy beside the archive too, so the
         // sweep at start finds what an interrupted one left.
-        if let ArchivePlan::Rewrite { plan: rewrite } = &plan
-            && let Some(folder) = rewrite.archive.parent()
-        {
+        let rewritten = match &plan {
+            ArchivePlan::Rewrite { plan } => Some(&plan.archive),
+            ArchivePlan::Add(add) => Some(&add.plan.archive),
+            _ => None,
+        };
+        if let Some(folder) = rewritten.and_then(Place::parent) {
             self.remember_pack_folder(&folder);
+        }
+        // Where the cursor goes when it ends.
+        if let ArchivePlan::Add(add) = &plan
+            && let Some(name) = add.first_name()
+        {
+            let folder = (add.plan.archive.clone(), add.plan.folder.clone());
+            self.adding.insert(job, (folder, name));
         }
         self.request(Request::RunArchive(Box::new(plan)));
         vec![

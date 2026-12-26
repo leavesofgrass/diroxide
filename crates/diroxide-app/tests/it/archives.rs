@@ -191,7 +191,7 @@ fn a_copy_out_of_an_archive_is_one_unpack_and_undo_trashes_it() {
 }
 
 #[test]
-fn a_copy_into_an_archive_says_it_is_read_only() {
+fn a_copy_into_a_zip_asks_and_a_cut_inside_one_says_it_is_read_only() {
     let dir = temp();
     let demo = demo(dir.path());
     fs::write(demo.join("out").join("new.txt"), "new").unwrap();
@@ -202,10 +202,18 @@ fn a_copy_into_an_archive_says_it_is_read_only() {
         Setup::default(),
     );
     s.focus("new.txt");
+    // Into a zip the files are added, after a question (lane AR2).
     assert_eq!(
-        s.key("f5"),
-        ["Archives are read only here. Use Pack to make a new one."]
+        s.key("f5").last().map(String::as_str),
+        Some("Copy new.txt into course.zip? No is the default. y or n")
     );
+    s.key("n");
+    // Cut and Duplicate inside an archive stay refused.
+    s.key("tab");
+    s.focus("notes.txt");
+    let line = "Archives are read only here. Use Pack to make a new one.";
+    assert_eq!(s.key("ctrl+x"), [line]);
+    assert_eq!(s.command(ids::DUPLICATE), [line]);
 }
 
 #[test]

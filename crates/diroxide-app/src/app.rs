@@ -927,7 +927,8 @@ impl Purpose {
             // The question before a zip is rewritten (Delete, Rename or
             // Make folder inside it, lane AW) is its own purpose.
             Self::RunArchive(plan) => match **plan {
-                crate::request::ArchivePlan::Rewrite { .. } => "RewriteArchive",
+                crate::request::ArchivePlan::Rewrite { .. }
+                | crate::request::ArchivePlan::Add(_) => "RewriteArchive",
                 _ => "RunArchive",
             },
             Self::PlanQuestion { .. } => "PlanQuestion",
@@ -1103,6 +1104,9 @@ pub struct App {
     /// The runner's lines of the archive job ending now, which its result
     /// says instead of the report's summary.
     finish_lines: Option<Vec<String>>,
+    /// The adds to a zip that run now: the zip and the folder in it, and
+    /// the first new name, where the cursor goes at the end (lane AR2).
+    adding: HashMap<JobId, ((Place, String), String)>,
     /// The open viewer.
     viewing: Option<viewing::Viewing>,
     /// The viewer source being read, and what for.
@@ -1497,6 +1501,7 @@ impl App {
             pending_archive: Vec::new(),
             archive_entered: [false, false],
             finish_lines: None,
+            adding: HashMap::new(),
             viewing: None,
             viewer_wait: None,
             highlighter: None,
@@ -2411,11 +2416,9 @@ impl App {
         // A change inside an archive is refused in words (W2a, P2b): an
         // archive is read only here, and Pack makes a new one. Make
         // folder, Delete and Rename go on to their flows, which rewrite a
-        // zip and refuse the rest (lane AW).
-        let changes_here = matches!(
-            action,
-            Action::Duplicate | Action::Paste | Action::Move | Action::MoveTo | Action::ClipCut
-        );
+        // zip and refuse the rest (lane AW); so do Paste, Move and Move
+        // to, which add to a zip or say why not (lane AR2).
+        let changes_here = matches!(action, Action::Duplicate | Action::ClipCut);
         if changes_here && let Some(refused) = self.read_only_refusal(side) {
             return refused;
         }

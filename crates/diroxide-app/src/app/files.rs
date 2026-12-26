@@ -15,8 +15,8 @@ use std::sync::Arc;
 
 use diroxide_core::format::count;
 use diroxide_core::{
-    Command, Effect, JobId, JobKind, JobOrigin, JobRequest, ListModel, ListRow, Message, Place,
-    Redraw, Side, catalog,
+    Command, ConflictAction, Effect, JobId, JobKind, JobOrigin, JobRequest, ListModel, ListRow,
+    Message, Place, Redraw, Side, catalog,
 };
 use diroxide_ops::{JobProgress, JobReport, OpsError, Plan, Preflight};
 
@@ -260,17 +260,17 @@ impl App {
         note: Option<String>,
         destination: Place,
     ) -> Vec<Effect> {
-        // Nothing is written into an archive here (copying in is alpha.8):
-        // say so, and name Pack (plan commit 60).
-        if destination.kind() == diroxide_core::PlaceKind::Archive {
-            return vec![self.say(Message::error(super::archive::READ_ONLY))];
-        }
+        let archive = diroxide_core::PlaceKind::Archive;
+        let from_archive = self.panel(side).place().kind() == archive;
+        let into_archive = destination.kind() == archive;
         // Out of an archive, a copy is an unpack of those members: one pass
-        // over a sequential archive, whatever the count.
-        if kind == JobKind::Copy
-            && self.panel(side).place().kind() == diroxide_core::PlaceKind::Archive
-        {
-            return self.copy_out(side, sources, note, destination);
+        // over a sequential archive, whatever the count. A move out of one
+        // is refused: an archive is read only here.
+        if from_archive && !into_archive {
+            if kind == JobKind::Copy {
+                return self.copy_out(side, sources, note, destination);
+            }
+            return vec![self.say(Message::error(super::archive::READ_ONLY))];
         }
         // The same folder twice, or once here and once under a list.
         let leaf = place_leaf(&destination);
@@ -284,8 +284,17 @@ impl App {
             return vec![self.say(Message::info(text))];
         }
         if destination == *self.panel(side).place() {
-            let text = format!("Copy needs another folder: {shown}. Duplicate makes copies here.");
+            let mut text = format!("Copy needs another folder: {shown}.");
+            // Duplicate is refused inside an archive, so it is not named.
+            if !into_archive {
+                text.push_str(" Duplicate makes copies here.");
+            }
             return vec![self.say(Message::info(text))];
+        }
+        // Into an archive: the files are added to the zip (lane AR2).
+        if into_archive {
+            let moving = kind == JobKind::Move;
+            return self.add_instead(side, moving, sources, note, &destination, Then::Report);
         }
         let job = self.next_job_id();
         let request = JobRequest::new(job, kind, sources).to(destination);
@@ -689,10 +698,9 @@ impl App {
         };
         let side = self.active;
         let destination = self.panel(side).place().clone();
-        if destination.kind() == diroxide_core::PlaceKind::Archive {
-            return vec![self.say(Message::error(super::archive::READ_ONLY))];
-        }
-        if !clipboard.cut
+        let into_archive = destination.kind() == diroxide_core::PlaceKind::Archive;
+        if !into_archive
+            && !clipboard.cut
             && let Some(first) = clipboard.places.first()
             && let Some((container, _)) = first.archive()
         {
@@ -713,10 +721,23 @@ impl App {
         {
             let text = if clipboard.cut {
                 "Nothing to paste: these items are already here."
+            } else if into_archive {
+                // Duplicate is refused inside an archive, so it is not named.
+                "These items are already here."
             } else {
                 "These items are already here. Duplicate makes copies here."
             };
             return vec![self.say(Message::info(text))];
+        }
+        let then = if clipboard.cut {
+            Then::ClearClipboard
+        } else {
+            Then::Report
+        };
+        // Into an archive: the files are added to the zip (lane AR2).
+        if into_archive {
+            let (cut, places) = (clipboard.cut, clipboard.places);
+            return self.add_instead(side, cut, places, None, &destination, then);
         }
         let kind = if clipboard.cut {
             JobKind::Move
@@ -729,11 +750,6 @@ impl App {
             self.settings.confirm.move_items
         } else {
             self.settings.confirm.copy
-        };
-        let then = if clipboard.cut {
-            Then::ClearClipboard
-        } else {
-            Then::Report
         };
         self.plan_job(side, request, None, then, confirm)
     }
@@ -1223,6 +1239,11 @@ impl App {
         let done = report.done.len() as u64;
         let then = flow.as_ref().map_or(Then::Report, |f| f.then.clone());
         let mut focus: Option<String> = None;
+        // An add to a zip: the folder it went into, and its first new name.
+        let added = self
+            .adding
+            .remove(&report.job)
+            .filter(|_| !report.done.is_empty());
         let text = match &then {
             Then::MadeFolder(name) if clean && done > 0 => {
                 focus = Some(name.clone());
@@ -1339,7 +1360,17 @@ impl App {
         for each in Side::BOTH {
             let panel = self.panel(each);
             let place = panel.place().clone();
+            // Every panel that shows the folder added to goes to the first
+            // new name, but not in a tab the job did not begin in.
+            let new_name = added
+                .as_ref()
+                .filter(|_| each != side || !elsewhere)
+                .filter(|(folder, _)| {
+                    super::archive_jobs::folder_member(&place).as_ref() == Some(folder)
+                })
+                .map(|(_, name)| name.clone());
             let keep = if each == side { focus.clone() } else { None }
+                .or(new_name)
                 .or_else(|| panel.list().focused().map(|r| r.id.clone()));
             effects.extend(self.open_as(each, place, keep, Load::AfterJob));
         }
@@ -1370,9 +1401,19 @@ impl App {
             Question::Conflict {
                 conflict,
                 replace_undoable,
+                adding,
                 ..
             } => {
-                let choices = conflict.choices();
+                let mut choices = conflict.choices();
+                if adding {
+                    // What an add to a zip can do; Cancel ends its plan.
+                    let numbered = !conflict.keep_both_name.is_empty();
+                    choices.retain(|choice| match choice.answer.action {
+                        ConflictAction::ReplaceIfNewer | ConflictAction::Rename(_) => false,
+                        ConflictAction::KeepBoth => numbered,
+                        _ => true,
+                    });
+                }
                 if choices.is_empty() {
                     self.request(Request::Answer {
                         ask,
