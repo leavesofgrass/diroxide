@@ -23,6 +23,9 @@
 
 // The access rows, Change time and Change owner (alpha 4, lane AP).
 pub mod access;
+// What a Move into a zip does to its sources, for the program and the
+// command line (alpha 7, lane AR2).
+pub mod add_sources;
 pub mod app;
 pub mod archives;
 pub mod bookmarks;
