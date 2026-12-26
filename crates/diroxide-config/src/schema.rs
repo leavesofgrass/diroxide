@@ -1640,7 +1640,7 @@ pub const SCHEMA: [SettingInfo; 127] = [
         group: G::Panels,
         kind: SettingKind::Choice(TREE_ROLES),
         default: "\"list\"",
-        help: "How the window gives the folder tree to a screen reader: a list whose rows say their level, or the system's tree.",
+        help: "How the window gives the folder tree to a screen reader: a list whose rows say their level, or the system's tree. The tree is given on Windows only: on Linux a screen reader would get no level and no open or closed state from it, and macOS was not measured.",
         arrives: None,
     },
     SettingInfo {

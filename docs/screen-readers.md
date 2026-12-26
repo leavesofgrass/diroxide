@@ -447,6 +447,12 @@ Then the rest of the walk:
 
 Questions to answer: Did the menu bar show and read? Was every row read once, name first? Did Tab speak once? Was "selected" heard once? Was a dialog's name said once, and was the focused button read after it? Were the buttons easy to find with Tab? Was "Job progress" spoken, and was that right? Was the silence at the edge of a list a problem? Did the viewer read one line at a time? Was a theme's verdict clear in the first 40 cells? Did anything speak when the bars faded? Were "Full screen on." and "Focus mode on: the bars fade after three seconds." each said once, and clear in the first 40 cells? Did a pane with no name show in the window list?
 
+### The folder tree as the system's tree
+
+On Windows the window can give the folder tree as the system's tree in place of a list: set "Folder tree read as" (`tree.roles`) to `tree`. The list is the default. No screen reader has been run on the system's tree yet, so what NVDA, JAWS and Narrator say of it is not known. [The system's tree](folder-tree.md#the-systems-tree) lists what the window offers.
+
+To compare the two, press Ctrl+Shift+E and Tab, then Down and Up, Right on a closed folder and Right again, Left twice, and a letter and Escape. Questions to answer: Was the level said, and in a place you like? Was each open or close said once? Did "2 folders inside" help, or was it one line too many? Was the change to the list while typing clear?
+
 ### A check with the demo set
 
 The demo set is made by a command. `cargo xtask demo-tools FOLDER` writes it into a new or empty folder on drive D:, such as `D:\dirocheck6`, with plain names and the same bytes and times on every run: pictures and a broken one, a JPEG named `liar.png`, Polish text in Windows-1250, a song of silence, a PDF, a download with its checksum list, two git repositories when git is there, two disk images, a watched folder with its task, and a steps file. Alpha 6 adds a folder tree to walk, a rename task, one extended attribute and four pictures that each carry their own date taken. The command writes two steps files: `check-steps.txt` is alpha 6's and `check-steps-alpha5.txt` is alpha 5's. The command lists each fixture with its size, one line each, the name first, and ends with the `diro` line that starts the check.
