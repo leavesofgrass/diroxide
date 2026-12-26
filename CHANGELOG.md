@@ -62,6 +62,7 @@ These are for people who build diroxide; the program itself does not change.
 - A restore into the folder hidden under a list says so in the first row of its question: "Under the list: D:\work".
 - A command for files says "This row is in the trash. Restore it first." A command for the folder beneath, and a plugin's command, says "This panel shows a list. Open a folder first." No plugin is told of the list.
 - Leaving says "Trash list closed", and the folder is as it was.
+- `diro serve` tells the program connected to it no cursor and no marks while the trash covers a panel, in `panel/get` and in `panel/changed`. Before, it told those of the folder hidden beneath, so a program could act on files the owner did not see.
 
 ### The folder tree as the system's tree, on Windows
 
