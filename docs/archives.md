@@ -235,6 +235,7 @@ A link is removed, and what it points to is never touched. A file that could not
 - "Copied new.txt into course.zip", or "Moved 3 items into course.zip".
 - The check of the new zip, and "Old copy of course.zip is in the trash".
 - The cursor in the zip's panel goes to the first new name.
+- When a file you are adding is held open by another program, nothing is added: "Could not read notes.txt: another program has it open", then "course.zip is unchanged". When it is the zip that is held open, the line names the zip: "Could not replace course.zip: another program has it open".
 
 Ctrl+Z undoes it: "Undid zip change: the old copy is back". After a Move, the files and folders come back from the trash too. When the first row said "No Undo", this change is not in the Undo list, so Ctrl+Z would undo the change before it.
 

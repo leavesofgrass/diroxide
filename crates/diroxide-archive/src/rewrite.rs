@@ -924,9 +924,10 @@ pub struct RewriteOutcome {
     /// The result first, then the check and the trash: "Removed 2
     /// members from course.zip", "Checked 998 of 998 entries, all
     /// good.", "Old copy of course.zip is in the trash". On a failure,
-    /// "Could not replace course.zip: another program has it open" or
-    /// "Could not change course.zip: CAUSE", then "course.zip is
-    /// unchanged".
+    /// "Could not replace course.zip: another program has it open",
+    /// "Could not read notes.txt: another program has it open" when it is
+    /// a file being added, or "Could not change course.zip: CAUSE", then
+    /// "course.zip is unchanged".
     pub lines: Vec<String>,
     /// Whether the new archive took the old one's place.
     pub changed: bool,
@@ -970,7 +971,7 @@ pub(crate) fn not_started(
     } else {
         report.failed.push((archive.clone(), error.to_string()));
     }
-    let lines = failure_lines(spoken, &report);
+    let lines = failure_lines(archive, spoken, &report);
     RewriteOutcome {
         report,
         lines,
@@ -1012,7 +1013,7 @@ pub(crate) fn finished(
         });
         lines
     } else {
-        failure_lines(spoken, &outcome.report)
+        failure_lines(archive, spoken, &outcome.report)
     };
     RewriteOutcome {
         report: outcome.report,
@@ -1022,17 +1023,38 @@ pub(crate) fn finished(
     }
 }
 
+/// The file on the disk that holds a place: the outermost archive around
+/// a member, else the place itself.
+fn file_of(place: &Place) -> &Place {
+    let mut file = place;
+    while let Some((container, _)) = file.archive() {
+        file = container;
+    }
+    file
+}
+
 /// The lines of a rewrite that changed nothing, the cause first: a lock
-/// by another program in its own words, a cancel, or the first failure.
-pub(crate) fn failure_lines(spoken: &str, report: &JobReport) -> Vec<String> {
+/// by another program in its own words, a cancel, or the first failure. A
+/// lock names the file that is held: the zip itself, whether it or one of
+/// its members could not be reached, or the source that could not be read.
+pub(crate) fn failure_lines(archive: &Place, spoken: &str, report: &JobReport) -> Vec<String> {
     let unchanged = format!("{spoken} is unchanged");
     if report.cancelled {
         return vec![format!("Cancelled: {unchanged}")];
     }
     let in_use = VfsError::InUse.to_string();
     let first = match report.failed.first() {
-        Some((_, cause)) if *cause == in_use => {
-            format!("Could not replace {spoken}: another program has it open")
+        Some((place, cause)) if *cause == in_use => {
+            let held = file_of(place);
+            if held == file_of(archive) {
+                format!("Could not replace {spoken}: another program has it open")
+            } else {
+                let name = held.name().map_or_else(|| held.to_string(), str::to_owned);
+                format!(
+                    "Could not read {}: another program has it open",
+                    spell_out(&name)
+                )
+            }
         }
         Some((_, cause)) => format!("Could not change {spoken}: {cause}"),
         None => match report.skipped.first() {
@@ -1103,6 +1125,44 @@ mod tests {
             assert!(line.chars().count() <= 40, "{line}");
         }
         assert_eq!(ZIP_ONLY.chars().count(), 38);
+    }
+
+    #[test]
+    fn a_held_file_is_named_the_zip_or_the_source() {
+        // Names only: nothing is read or written there.
+        let work = if cfg!(windows) { "D:/work" } else { "/work" };
+        let place = |name: &str| Place::parse(&format!("{work}/{name}")).unwrap();
+        let zip = place("course.zip");
+        let lines = |failed: &str| {
+            let mut report = JobReport::new(JobId::new(1), JobKind::Pack);
+            let cause = VfsError::InUse.to_string();
+            report.failed.push((place(failed), cause));
+            failure_lines(&zip, "course.zip", &report)
+        };
+        let the_zip = "Could not replace course.zip: another program has it open";
+        for (failed, first) in [
+            ("course.zip", the_zip),
+            ("course.zip!week1/readme.txt", the_zip),
+            (
+                "notes.txt",
+                "Could not read notes.txt: another program has it open",
+            ),
+            // A member of another archive: that archive is the file held.
+            (
+                "other.zip!box/a.txt",
+                "Could not read other.zip: another program has it open",
+            ),
+            (
+                "other.zip!inner.zip!a.txt",
+                "Could not read other.zip: another program has it open",
+            ),
+        ] {
+            assert_eq!(
+                lines(failed),
+                [first, "course.zip is unchanged"],
+                "{failed}"
+            );
+        }
     }
 
     #[test]

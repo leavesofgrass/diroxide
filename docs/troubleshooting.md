@@ -122,6 +122,8 @@ The archive is one that 7-Zip reads, and the 7-Zip on this computer is older tha
 
 You deleted, renamed or made a folder inside a zip, and the zip is held open by another program, so diroxide could not give the new zip its name. Nothing was changed: the old zip is as it was, and the line says "course.zip is unchanged". Close the other program and try again.
 
+When you were adding files, "Could not read notes.txt: another program has it open" means that it is the file you are adding that is held open, not the zip. Nothing was added. Close the program that holds that file and add it again.
+
 ## "Part 004 is missing. Nothing was joined."
 
 Join found the part numbers, and one is not there. Nothing was written. Put the part in the same folder, or check that its name is the same as the others up to the number, and join again. "Part 007 is 18 KB, expected 20 MB." means a part is the wrong size, often a copy that did not finish. The question that follows starts on No, and No cancels the join. [Split and join](split-join.md) has the other messages.
