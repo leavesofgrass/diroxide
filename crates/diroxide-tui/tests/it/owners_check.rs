@@ -599,7 +599,8 @@ fn the_owners_check_of_alpha_2_runs_with_its_words() {
     c.focus("demo.zip");
     let said = c.command(ids::TEST_ARCHIVE);
     assert!(any_starts(&said, "Archive is sound: 2 members"), "{said:?}");
-    // 13. The right panel inside course.zip; F5 into it is refused.
+    // 13. The right panel inside course.zip; F5 into it asks about the
+    // taken name, and Cancel the job adds nothing.
     c.key("left");
     c.focus("course.zip");
     c.key("enter");
@@ -607,9 +608,13 @@ fn the_owners_check_of_alpha_2_runs_with_its_words() {
     c.focus("notes.txt");
     c.key("space");
     let said = c.key("f5");
-    assert_eq!(
-        said,
-        ["Archives are read only here. Use Pack to make a new one."]
+    assert_eq!(said, ["Name taken: notes.txt"]);
+    // The last choice: Cancel the job.
+    c.key("end");
+    let said = c.key("enter");
+    assert!(
+        any_starts(&said, "Nothing was added to course.zip"),
+        "{said:?}"
     );
     c.unmark(&["notes.txt"]);
 
