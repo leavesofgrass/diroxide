@@ -126,10 +126,11 @@ impl Skips {
     }
 
     /// Counts a file whose contents could not be read: `archive` is the
-    /// archive it is in, when it is a member of one.
+    /// archive it is in, when it is a member of one. A password that does
+    /// not fit leaves an archive as locked as none does.
     pub(crate) fn unread_file(&mut self, archive: Option<&Place>, error: &VfsError) {
         match (archive, error) {
-            (Some(archive), VfsError::PasswordRequired) => {
+            (Some(archive), VfsError::PasswordRequired | VfsError::WrongPassword) => {
                 note(&mut self.locked_archives, archive);
             }
             (Some(archive), VfsError::NeedsHelper { .. }) => {
@@ -144,7 +145,9 @@ impl Skips {
     /// the summary says on its own; `false` for any other reason.
     pub(crate) fn unlisted_archive(&mut self, archive: &Place, error: &VfsError) -> bool {
         match error {
-            VfsError::PasswordRequired => note(&mut self.locked_archives, archive),
+            VfsError::PasswordRequired | VfsError::WrongPassword => {
+                note(&mut self.locked_archives, archive);
+            }
             VfsError::NeedsHelper { .. } => note(&mut self.seven_zip_archives, archive),
             VfsError::LimitReached { what, .. } if what == "nesting" => {
                 self.archives_too_deep += 1;
@@ -404,6 +407,53 @@ impl SearchSummary {
             || self.still_reading > 0
     }
 
+    /// Takes in the search of one locked `archive`, made again with its
+    /// password ([`crate::SearchControl::with_only_in`]), which found
+    /// `found` hits this summary has not counted, `shown` of them listed.
+    ///
+    /// The archive leaves the locked ones, unless the search says part of
+    /// it is still locked, and the locked archives found inside it join
+    /// them. The folders and skips inside it are added only when
+    /// `names_were_locked`: then the first search saw nothing of it. When
+    /// only its members were locked, the first search has counted them. A
+    /// search that was stopped adds its hits and nothing else.
+    pub fn take_in(
+        &mut self,
+        archive: &Place,
+        again: &SearchSummary,
+        names_were_locked: bool,
+        found: u64,
+        shown: u64,
+    ) {
+        self.hits += found;
+        self.shown += shown;
+        if again.cancelled {
+            return;
+        }
+        self.skipped.locked_archives.retain(|p| p != archive);
+        if names_were_locked {
+            self.folders += again.folders;
+            self.entries += again.entries;
+            self.unreadable += again.unreadable;
+            self.files_read += again.files_read;
+            self.bytes_read += again.bytes_read;
+            for (why, n) in &again.unknown {
+                self.add_unknown(*why, *n);
+            }
+            self.skipped.add(&again.skipped);
+        } else {
+            merge(
+                &mut self.skipped.locked_archives,
+                &again.skipped.locked_archives,
+            );
+            merge(
+                &mut self.skipped.seven_zip_archives,
+                &again.skipped.seven_zip_archives,
+            );
+        }
+        self.skipped.sort();
+    }
+
     /// Counts an undecided entry.
     pub(crate) fn add_unknown(&mut self, why: Unknown, n: u64) {
         match self.unknown.iter_mut().find(|(w, _)| *w == why) {
@@ -514,6 +564,68 @@ mod tests {
         assert_eq!(first.unreadable_files, 1);
         assert!(!first.unlisted_archive(&one[1], &VfsError::PermissionDenied));
         assert_eq!(first.locked_archives.len(), 3);
+    }
+
+    /// Alpha 7, lane SA2: a locked archive searched again leaves the
+    /// locked count; what the first search counted is not counted twice.
+    #[test]
+    fn a_locked_archive_searched_again_joins_the_first_summary() {
+        let all = archives(3);
+        let first = SearchSummary {
+            hits: 5,
+            shown: 5,
+            folders: 4,
+            skipped: Skips {
+                binary: 1,
+                locked_archives: all[..2].to_vec(),
+                ..Skips::default()
+            },
+            ..SearchSummary::default()
+        };
+        let again = SearchSummary {
+            hits: 3,
+            shown: 3,
+            folders: 2,
+            skipped: Skips {
+                binary: 2,
+                locked_archives: vec![all[2].clone()],
+                ..Skips::default()
+            },
+            ..SearchSummary::default()
+        };
+        // Its names were open: only the hits and the lists are new.
+        let mut summary = first.clone();
+        summary.take_in(&all[0], &again, false, 1, 1);
+        assert_eq!((summary.hits, summary.shown, summary.folders), (6, 6, 4));
+        assert_eq!(summary.skipped.binary, 1);
+        assert_eq!(summary.skipped.locked_archives, all[1..]);
+        // Its names were locked: all of it is new.
+        let mut summary = first.clone();
+        summary.take_in(&all[0], &again, true, 3, 3);
+        assert_eq!((summary.hits, summary.shown, summary.folders), (8, 8, 6));
+        assert_eq!(summary.skipped.binary, 3);
+        assert_eq!(summary.skipped.locked_archives, all[1..]);
+        // Part of it is still locked, or it was stopped: it stays.
+        for cancelled in [false, true] {
+            let mut again = again.clone();
+            again.cancelled = cancelled;
+            again.skipped.locked_archives = vec![all[0].clone()];
+            let mut summary = first.clone();
+            summary.take_in(&all[0], &again, false, 1, 0);
+            assert_eq!((summary.hits, summary.shown), (6, 5));
+            assert_eq!(summary.skipped.locked_archives, all[..2]);
+            assert!(!summary.cancelled);
+        }
+    }
+
+    #[test]
+    fn a_wrong_password_leaves_an_archive_locked() {
+        let one = archives(2);
+        let mut skips = Skips::default();
+        skips.unread_file(Some(&one[0]), &VfsError::WrongPassword);
+        assert!(skips.unlisted_archive(&one[1], &VfsError::WrongPassword));
+        assert_eq!(skips.locked_archives, one);
+        assert_eq!(skips.unreadable_files, 0);
     }
 
     #[test]
