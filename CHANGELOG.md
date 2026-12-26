@@ -12,8 +12,9 @@ Alpha 7 follows alpha 6 and is in the making, on the branch `alpha7`. This secti
 - A search inside archives says what it could not search, and why: "2 locked archives skipped.", "1 archive needs 7-Zip, skipped.", "1 archive too deep, not entered.", "3 files in archives too large to read." Before, these were counted as unreadable folders or files, or not said. A locked archive never interrupts a search, and its members that are not locked are still searched.
 - Copy on results inside one archive unpacks them into the other panel's folder. Copy from two archives, or of members and other files together, is refused: "Copy members of one archive at a time." Move of a member is refused, and so is Delete across two archives or of members and other files together. Each says why, and nothing is done.
 - Enter on a result that is a file inside an archive opens it in the viewer, as F3 does. Before, it was refused, since only files on this computer open in other programs.
-- Search locked archives, a new command in the Search menu, asks for the password of each locked archive the last search skipped, and adds what it finds there to the same results: "Opened, 3 more found: course.zip". A wrong password can be tried three times, and Escape skips one archive. The passwords are forgotten when the search is done with each archive. `diro search` still asks for none.
+- Search locked archives, a new command in the Search menu, asks for the password of each locked archive the last search skipped, and adds what it finds there to the same results: "Opened, 3 more found: course.zip". A wrong password can be tried three times, and Escape skips one archive. For a 7z the question now names the archive, here and everywhere else it is asked: "Wrong password for a.7z, or damaged data. Try again?" The passwords are forgotten when the search is done with each archive. `diro search` still asks for none.
 - An archive over 64 MiB inside another archive is searched and opened even when the program's spool folder was never made. Before, it was counted as unreadable.
+- The guides give the keys that open the Search menu: F9, S, Enter in a terminal, and F9, then R in the window's menu bar. Before, they gave F9, then R for both, which does not open it in a terminal.
 - An archive labeled Skip in searches is not entered.
 - `diro search --archives` reads the `[archives]` table of the settings, and unpacks archives inside archives in the program's own spool folder.
 - Search inside archives now has tests with real zip, 7z and tar.gz files. The option stays off until you turn it on.
@@ -51,6 +52,7 @@ These are for people who build diroxide; the program itself does not change.
 - A Move out of an archive into a zip is refused: "Move from an archive is refused. Use Copy." A 7z, a tar and an archive read through 7-Zip are still never changed.
 - The plan names every file whose name is taken before anything is written, and takes Replace, Skip or Keep both for each, or one answer for the rest. Folders of the same name merge. A file and a folder of the same name never replace each other: the new one is skipped, and the question says so.
 - An add rewrites the whole zip beside the old one, tests it, and then takes its place; the old copy goes to the trash, so Undo brings it back. A cancel or a failure leaves the zip as it was.
+- When another program holds a file you are adding open, the line names that file: "Could not read notes.txt: another program has it open". Before, it named the zip.
 - When the zip holds a locked file, new files are locked with the zip's password, and every old file stays as it was, locked or plain. Locked files copied out of another archive into a zip with no password are written unlocked, and the question says how many.
 - `diro archive add ARCHIVE ITEM...` does the same from a shell. It says its plan and asks first; `--yes` skips the question, for scripts. `--into` names a folder in the zip, and `--replace`, `--skip` or `--keep-both` answers every taken name: without one, the names are said and nothing is written. `--move` removes the items after the new zip is tested and in place. It keeps no Undo record, so its lines say where the old zip and the moved items went.
 
@@ -62,6 +64,7 @@ These are for people who build diroxide; the program itself does not change.
 - A restore into the folder hidden under a list says so in the first row of its question: "Under the list: D:\work".
 - A command for files says "This row is in the trash. Restore it first." A command for the folder beneath, and a plugin's command, says "This panel shows a list. Open a folder first." No plugin is told of the list.
 - Leaving says "Trash list closed", and the folder is as it was.
+- `diro serve` tells the program connected to it no cursor and no marks while the trash covers a panel, in `panel/get` and in `panel/changed`. Before, it told those of the folder hidden beneath, so a program could act on files the owner did not see.
 
 ### The folder tree as the system's tree, on Windows
 
@@ -69,8 +72,9 @@ These are for people who build diroxide; the program itself does not change.
 - What the system has no value for stays in words after the name: "work, cannot be read", "work, link, not followed", "work, reading", "work, no folders inside".
 - A row that opens or closes is not said again by the live region. After a folder opens it says how many are inside: "2 folders inside".
 - A screen reader's expand and collapse commands open and close a folder and leave the focus where it is. One that fails is said wherever the focus is.
-- While typing narrows the tree it is a list again: "Narrowed: read as a list", and then "Folder tree again".
-- On Linux and macOS the list stays, and one line says so once: "Folder tree: a list on this system".
+- While typing narrows the tree it is a list again: "Narrowed: read as a list.", and then "Folder tree again."
+- On Linux and macOS the list stays, and one line says so once: "Folder tree: a list on this system."
+- The line that turns the tree on ends with a period, "Folder tree on, shared by both panels.", so speech pauses before a line that follows it.
 
 ### A folder hidden under a plugin's list
 

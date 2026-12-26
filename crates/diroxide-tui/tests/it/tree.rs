@@ -72,7 +72,7 @@ fn answer(app: &mut App, read: u64, path: &str, names: &[&str]) -> Vec<String> {
 /// Folder tree on, its first read answered down to `work`.
 fn tree_on(app: &mut App) {
     let lines = said(app.dispatch(&Command::new(ids::VIEW_TREE)));
-    assert_eq!(lines, ["Folder tree on, shared by both panels"]);
+    assert_eq!(lines, ["Folder tree on, shared by both panels."]);
     answer(app, 1, "/", &["set"]);
     answer(app, 1, "/set", &["sync", "tree"]);
     answer(app, 1, "/set/tree", &["work"]);

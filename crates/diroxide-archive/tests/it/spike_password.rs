@@ -12,6 +12,7 @@ use diroxide_archive::{
     Allowances, ArchiveError, JobSecrets, PackRequest, UnpackRequest, guard, member_row,
     wrong_password,
 };
+use diroxide_core::format::within_cells;
 use diroxide_core::{Place, Secret, SecretKind, SecretRequest};
 use diroxide_vfs::{CancelToken, OpContext, VfsError};
 
@@ -151,7 +152,7 @@ fn a_wrong_password_then_the_right_one() {
     assert_eq!(opened.index().summary().members, 2);
     assert_eq!(
         wrong_password(&prompt.asked()[1]).text,
-        "Wrong password or damaged data. Try again? y or n"
+        "Wrong password for a.7z, or damaged data. Try again? y or n"
     );
 }
 
@@ -327,8 +328,10 @@ fn the_7z_wrong_password_says_both_causes() {
             .starts_with("Could not open a.7z: the password is wrong, or the data is damaged")
     );
     let request = SecretRequest::new(SecretKind::ArchivePassword, "a.7z").next_attempt();
+    let asked = wrong_password(&request).text;
     assert_eq!(
-        wrong_password(&request).text,
-        "Wrong password or damaged data. Try again? y or n"
+        asked,
+        "Wrong password for a.7z, or damaged data. Try again? y or n"
     );
+    assert!(within_cells(&asked, "Wrong password for a.7z"));
 }

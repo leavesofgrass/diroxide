@@ -121,7 +121,7 @@ Pack runs the same test on its own result, which is where "Checked 2 of 2 entrie
 
 - When the prompt comes depends on the archive. A zip lists without asking, because zip does not hide names. The prompt comes when you press F3 or F5 on a locked member. A 7z with encrypted names cannot be listed at all without the password, so it asks when you open it: "Could not open a.7z: a password is needed. Enter the password and try again."
 - The prompt names its purpose and hides what you type: "Password for course.zip (hidden):". It never reads your typing back. By default it shows an asterisk for each key, which proves a key registered; the `secret_echo` setting can make it silent, and `secret_show_toggle` starts the field with the text shown, which anyone near can read.
-- A wrong password gets up to three tries. Each retry is a question starting on No: "Wrong password for course.zip. Try again? No is the default. y or n". For a 7z: "Wrong password or damaged data. Try again? No is the default. y or n". Escape or no skips the locked members and says so: "No password given. Skipped 10 members of course.zip." After three wrong tries: "Gave up on course.zip after 3 wrong passwords. Skipped."
+- A wrong password gets up to three tries. Each retry is a question starting on No: "Wrong password for course.zip. Try again? No is the default. y or n". For a 7z: "Wrong password for a.7z, or damaged data. Try again? No is the default. y or n". Escape or no skips the locked members and says so: "No password given. Skipped 10 members of course.zip." After three wrong tries: "Gave up on course.zip after 3 wrong passwords. Skipped."
 - An archive with ZipCrypto, the old zip password, is read, with a warning: "Weak encryption in a.zip (ZipCrypto)." diroxide never writes it.
 - One password serves a whole job, and diroxide forgets it when the job ends. Leaving a locked 7z makes diroxide forget its password, and entering it again asks again. A password is never written to the log, the jobs list, a script or the undo record, and it is never taken on a command line. [Privacy](privacy.md) has more.
 
@@ -235,6 +235,7 @@ A link is removed, and what it points to is never touched. A file that could not
 - "Copied new.txt into course.zip", or "Moved 3 items into course.zip".
 - The check of the new zip, and "Old copy of course.zip is in the trash".
 - The cursor in the zip's panel goes to the first new name.
+- When a file you are adding is held open by another program, nothing is added: "Could not read notes.txt: another program has it open", then "course.zip is unchanged". When it is the zip that is held open, the line names the zip: "Could not replace course.zip: another program has it open".
 
 Ctrl+Z undoes it: "Undid zip change: the old copy is back". After a Move, the files and folders come back from the trash too. When the first row said "No Undo", this change is not in the Undo list, so Ctrl+Z would undo the change before it.
 

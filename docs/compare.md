@@ -10,7 +10,7 @@ A comparison that is drawn as two columns side by side is hard to hear. This one
 
 ## Which two files
 
-Compare files is in the Search menu's Compare submenu (F9, then R, then O, then F) and in the palette. It has no key of its own. The submenu's letters are f Compare files, p Compare properties, d Select the differences, n Next change and r Previous change. The Total Commander preset puts Select the differences on Shift+F2 ([customizing keys](customizing-keys.md)).
+Compare files is in the Search menu's Compare submenu (F9, S, Enter, then O, then F in a terminal; F9, then R, O, F in the window's menu bar) and in the palette. It has no key of its own. The submenu's letters are f Compare files, p Compare properties, d Select the differences, n Next change and r Previous change. The Total Commander preset puts Select the differences on Shift+F2 ([customizing keys](customizing-keys.md)).
 
 - If exactly two files are marked in the active panel, those are compared, the first in list order as "before".
 - Otherwise the focused file here is compared with the file of the same name in the other panel.
@@ -143,7 +143,7 @@ Escape cancels a running compare, which says "Not compared". A long compare says
 
 ## Compare properties and Select the differences
 
-Compare properties is in the Compare submenu (F9, then R, then O, then P) and the palette. It lists what differs between the two files among size, times, type, permissions and owner, one fact a line, and what is the same: "Properties of report.txt and old.txt: 2 properties differ. Size: 1.2 KB here, 1.1 KB there. Same: type, permissions". It reads the two files from the panels' listings, so both must be listed.
+Compare properties is in the Compare submenu (F9, S, Enter, then O, then P in a terminal; F9, then R, O, P in the window's menu bar) and the palette. It lists what differs between the two files among size, times, type, permissions and owner, one fact a line, and what is the same: "Properties of report.txt and old.txt: 2 properties differ. Size: 1.2 KB here, 1.1 KB there. Same: type, permissions". It reads the two files from the panels' listings, so both must be listed.
 
 Select the differences (Compare submenu, D; Shift+F2 in the Total Commander preset) looks at the two folders in the panels and marks, in both, the entries only here, the entries only there, and those that differ in size or are newer: "Marked 9: 4 only here, 2 only there, 3 different". When there is nothing to mark: "No differences: both panels hold the same names, sizes and times". It does not look inside subfolders.
 

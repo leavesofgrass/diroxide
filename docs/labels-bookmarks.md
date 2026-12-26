@@ -140,7 +140,7 @@ A saved view's filter is read in the filter language. A filter that reads file c
 
 ## Saved searches
 
-A saved search is a different kind of memory: a filter and a scope, run again when you open it. Save this search and Saved searches are in the Search menu (F9, then R, then S and V). [Search and the filter language](search.md) describes them. A saved search is a file in the `saved` folder of the state folder, in the plain shape that collections will use in a later alpha. It can be run and deleted, not renamed or edited.
+A saved search is a different kind of memory: a filter and a scope, run again when you open it. Save this search and Saved searches are in the Search menu (F9, S, Enter, then S or V in a terminal; F9, then R, then S or V in the window's menu bar). [Search and the filter language](search.md) describes them. A saved search is a file in the `saved` folder of the state folder, in the plain shape that collections will use in a later alpha. It can be run and deleted, not renamed or edited.
 
 ## Settings and files
 

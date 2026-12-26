@@ -15,8 +15,8 @@
 //!
 //! What is said, one line a change:
 //!
-//! - "Folder tree on, shared by both panels" (37) or "Folder tree on, one
-//!   for each panel" (34); "Folder tree off." (16).
+//! - "Folder tree on, shared by both panels." (38) or "Folder tree on, one
+//!   for each panel." (35); "Folder tree off." (16).
 //! - Going in with Tab, the focused row: "work, level 4, expanded, 2
 //!   folders" (34). Leaving, the panel's line, as the quick view's.
 //! - Right on a closed folder reads it, and its row is said once, when the
@@ -50,11 +50,11 @@ use crate::tree::{
     TreeItem, TreeNote, TreeRowFacts,
 };
 
-/// "Folder tree on, shared by both panels" (37).
-pub(crate) const TREE_ON_SHARED: &str = "Folder tree on, shared by both panels";
+/// "Folder tree on, shared by both panels." (38).
+pub(crate) const TREE_ON_SHARED: &str = "Folder tree on, shared by both panels.";
 
-/// "Folder tree on, one for each panel" (34).
-pub(crate) const TREE_ON_PER_PANEL: &str = "Folder tree on, one for each panel";
+/// "Folder tree on, one for each panel." (35).
+pub(crate) const TREE_ON_PER_PANEL: &str = "Folder tree on, one for each panel.";
 
 /// "Folder tree off." (16).
 pub(crate) const TREE_OFF: &str = "Folder tree off.";

@@ -15,11 +15,11 @@ The sections below describe the rows and the keys for both, and say where the tw
 
 ## Turning it on
 
-The command is Folder tree. It is in the View menu (Alt+V) and the palette (Ctrl+P). In the window its key is Ctrl+Shift+E. It has no key in a terminal. You can give it one: [Customizing keys](customizing-keys.md) says how. It says one line: "Folder tree on, shared by both panels", or "Folder tree off." when it hides.
+The command is Folder tree. It is in the View menu (Alt+V) and the palette (Ctrl+P). In the window its key is Ctrl+Shift+E. It has no key in a terminal. You can give it one: [Customizing keys](customizing-keys.md) says how. It says one line: "Folder tree on, shared by both panels.", or "Folder tree off." when it hides.
 
 - Go to the folder tree is in the palette. It turns the tree on if it was off, and moves the focus into it.
 - The setting "Folder tree at start" (`tree.show`) turns the tree on when diroxide starts. It is off by default.
-- The setting "Folder tree for" (`tree.mode`) says whether one tree follows the active panel, which is the default, or each panel has its own: "Folder tree on, one for each panel". It is read each time the tree is turned on.
+- The setting "Folder tree for" (`tree.mode`) says whether one tree follows the active panel, which is the default, or each panel has its own: "Folder tree on, one for each panel." It is read each time the tree is turned on.
 - The setting "Folder tree width" (`tree.width`) is the column's width, 30 by default, 16 to 80. In a terminal it counts cells. In the window it counts cells of the row font.
 - The setting "Folder tree read as" (`tree.roles`) is `list` by default, a list whose rows say their level, or `tree`, the system's tree, on Windows only. A change in the Settings list takes effect at once. [The system's tree](#the-systems-tree) has the details.
 
@@ -91,11 +91,11 @@ With `tree.roles` at `tree`, on Windows, the window gives a screen reader the sy
 - Opening and closing a folder in place changes the item's state, and the live region does not say the row again. After a folder opens it says only how many folders came: "2 folders inside". When a folder has none, or cannot be read, it says that in full.
 - Every other line is said as in the list: Say status, "Top of the tree:", "All folders shown." and the rest.
 - A screen reader's own expand and collapse commands open and close a folder, and the focus stays where it was. When the focus is inside a folder that closes, it moves to that folder. When a folder opened this way cannot be read, a line says so wherever the focus is.
-- While typing narrows the tree, the rows are matches from anywhere in it, so the window gives the list again, whose rows say their level. It says "Narrowed: read as a list", then how many match. When the narrowing ends it says "Folder tree again".
+- While typing narrows the tree, the rows are matches from anywhere in it, so the window gives the list again, whose rows say their level. It says "Narrowed: read as a list.", then how many match. When the narrowing ends it says "Folder tree again."
 
 ### On Linux and macOS
 
-On Linux, through AT-SPI, the system's tree gives a screen reader the roles and the counts, "1 of 3", but no level and no open or closed state, and no way to expand. On macOS it was not measured. On both the window keeps the list, with the level in words, whatever `tree.roles` says. With the setting at `tree`, it says so once, the first time the tree is shown: "Folder tree: a list on this system".
+On Linux, through AT-SPI, the system's tree gives a screen reader the roles and the counts, "1 of 3", but no level and no open or closed state, and no way to expand. On macOS it was not measured. On both the window keeps the list, with the level in words, whatever `tree.roles` says. With the setting at `tree`, it says so once, the first time the tree is shown: "Folder tree: a list on this system."
 
 Orca was never run on any of this. No screen reader of any system has been run on the window's tree, list or tree: the tests read what the window offers, not what a screen reader says.
 

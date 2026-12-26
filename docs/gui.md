@@ -212,7 +212,7 @@ On Windows the menus are the system's menu bar, which is the default (the `menus
 
 The menu keys enter the bar only when no dialog is open and the key test is not running. Then the keys belong to the dialog or the test. A key that you bound to something else stays that command's.
 
-On Linux, on macOS, and on any system when `menus` is `list`, the menus are lists in the window, as in the terminal. F9 opens "Menu bar", a list with File first, and Alt with a menu's letter opens that menu. macOS has no native bar yet, so its menus are the list.
+On Linux, on macOS, and on any system when `menus` is `list`, the menus are lists in the window, as in the terminal. F9 opens "Menu bar", a list with File first, and Alt with a menu's letter opens that menu. Search has no Alt letter there: F9, S, Enter opens it. macOS has no native bar yet, so its menus are the list.
 
 ## The layouts
 

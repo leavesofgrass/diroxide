@@ -23,6 +23,8 @@ mod steps;
 mod steps_tests;
 // The saved queue's interrupted jobs (lane Q2).
 mod saved_queue;
+// The Search menu by the keys the guides give (lane R1).
+mod search_menu;
 // A plugin's dialogs (W4d).
 mod plugins;
 mod trash_panel;

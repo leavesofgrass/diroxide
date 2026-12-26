@@ -4,6 +4,7 @@
 
 use diroxide_archive::rewrite::{COMMENTS_LOST, COMPRESSION_REDONE, OLD_NOT_KEPT, OLD_TO_TRASH};
 use diroxide_archive::{AddRequest, run_add};
+use diroxide_core::format::within_cells;
 use diroxide_core::{ConflictAction, JobId, Timestamp};
 use diroxide_ops::{FakeProvider, FakeSwitches, JobControl, UndoLog};
 
@@ -288,6 +289,30 @@ fn a_source_gone_since_the_plan_changes_nothing() {
     assert_eq!(outcome.lines[1], "course.zip is unchanged");
     assert!(outcome.written.is_empty());
     assert_eq!(world.fake.contents(&archive).unwrap(), old);
+}
+
+#[test]
+fn another_program_holding_a_source_is_said_of_the_source() {
+    let world = World::plain();
+    let old = course();
+    let archive = world.put("course.zip", &old);
+    let free = source(&world, "free.txt", b"free");
+    let held = source(&world, "notes.txt", b"open elsewhere");
+    let plan = ready(&world, &copy(&archive, &[&free, &held]));
+    world.fake.switches_mut().locked.push(held.clone());
+    let outcome = go(&world, &plan, None);
+    assert_eq!(
+        outcome.lines,
+        [
+            "Could not read notes.txt: another program has it open",
+            "course.zip is unchanged",
+        ]
+    );
+    assert!(within_cells(&outcome.lines[0], "Could not read notes.txt"));
+    assert_eq!(outcome.report.failed[0].0, held);
+    assert!(outcome.written.is_empty());
+    assert_eq!(world.fake.contents(&archive).unwrap(), old);
+    assert_eq!(world.fake.trashed(), 0);
 }
 
 #[test]

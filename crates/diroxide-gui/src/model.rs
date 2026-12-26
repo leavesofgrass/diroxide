@@ -233,16 +233,17 @@ pub fn item_name(item: &TreeItem) -> String {
 }
 
 /// Said once a run where `tree.roles` asks for the system's tree and the
-/// system's screen readers would not get its levels: 34 cells.
-pub const TREE_IS_A_LIST: &str = "Folder tree: a list on this system";
+/// system's screen readers would not get its levels: 35 cells. The live region joins the lines of one
+/// step with a space, so this one and the two below end with a period.
+pub const TREE_IS_A_LIST: &str = "Folder tree: a list on this system.";
 
 /// Said when typing narrows a system's tree, whose rows are then a list:
-/// 24 cells.
-pub const TREE_NARROWED_TO_LIST: &str = "Narrowed: read as a list";
+/// 25 cells.
+pub const TREE_NARROWED_TO_LIST: &str = "Narrowed: read as a list.";
 
 /// Said when the narrowing ends and the rows are the system's tree again:
-/// 17 cells.
-pub const TREE_AGAIN: &str = "Folder tree again";
+/// 18 cells.
+pub const TREE_AGAIN: &str = "Folder tree again.";
 
 /// Whether the folder tree is given as the system's tree: `tree.roles` is
 /// `tree`, and the system is Windows. On Linux the system's interface

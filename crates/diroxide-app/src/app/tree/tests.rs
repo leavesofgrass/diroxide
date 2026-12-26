@@ -121,7 +121,7 @@ fn folder_tree_on_and_off_says_one_line_each() {
     assert!(!app.tree_shown());
     let lines = run(&mut app, &mut runtime, ids::VIEW_TREE);
     assert_eq!(lines, [TREE_ON_SHARED]);
-    fits(TREE_ON_SHARED, 37);
+    fits(TREE_ON_SHARED, 38);
     assert!(app.tree_shown());
     assert!(!app.in_tree());
     // Opened down to the panel's folder, the focus on it.
@@ -333,7 +333,7 @@ fn one_tree_per_panel_follows_each_panel() {
     let (mut app, mut runtime) = started_with(&fake, true);
     let lines = run(&mut app, &mut runtime, ids::VIEW_TREE);
     assert_eq!(lines, [TREE_ON_PER_PANEL]);
-    fits(TREE_ON_PER_PANEL, 34);
+    fits(TREE_ON_PER_PANEL, 35);
     assert_eq!(app.tree_title(), "Folder tree, left panel");
     assert_eq!(focused_row(&app), "work, level 4, expanded, 2 folders");
     // To the right panel: its own tree, at its own folder.

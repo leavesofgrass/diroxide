@@ -106,7 +106,7 @@ Press F3 on a file to read it in the viewer. Up and Down move a line, Ctrl+D say
 ## Find any command
 
 - Ctrl+P opens the command palette. Type part of a command's name and press Enter. Each entry says its name first and its key after it.
-- F9 opens the menu bar. Alt plus a menu's first letter opens it directly: File, Edit, View, Go, Select, Tools, Plugins and Help. The Search menu has no Alt letter, because Alt+S is Select; open it with F9, then R. Every menu item shows its live key. The Go menu has Volumes (Alt+G, then V) and Trash (Alt+G, then C). The Plugins menu has Manage plugins and Get example plugins, then the commands of each plugin you turned on.
+- F9 opens the menu bar. Alt plus a menu's first letter opens it directly: File, Edit, View, Go, Select, Tools, Plugins and Help. The Search menu has no Alt letter, because Alt+S is Select. In a terminal open it with F9, S, Enter; in the window's menu bar, with F9, then R. Every menu item shows its live key. The Go menu has Volumes (Alt+G, then V) and Trash (Alt+G, then C). The Plugins menu has Manage plugins and Get example plugins, then the commands of each plugin you turned on.
 - Shift+F1 or the question mark opens help: a list of commands with their keys.
 
 ## Quit

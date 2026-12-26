@@ -35,16 +35,21 @@
 //!   list changed, with `changes` naming which (`folder`, `focus`,
 //!   `selection`, `list`), then its place, its cursor, its selection and
 //!   its list: null, or the plugin list shown over the place (lane L). The
-//!   place, the cursor and the selection stay the folder's beneath a list;
-//!   the list's own rows are heard through the announcements.
+//!   place, the cursor and the selection stay the folder's beneath a
+//!   plugin's list; the list's own rows are heard through the
+//!   announcements. Beneath a built-in list, such as the trash in a panel,
+//!   the cursor is null and the selection empty, here and in `panel/get`:
+//!   `list` is null there, so a client could take the hidden files for the
+//!   ones on the screen (alpha 7, lane R1).
 
 use std::io::{BufRead, Write};
 
 use diroxide_app::commands::parse_command_text;
-use diroxide_app::{App, AppEvent, Runtime};
+use diroxide_app::{App, AppEvent, Panel, Runtime};
 use diroxide_config::Paths;
 use diroxide_core::{
-    ArgValue, Command, CommandId, Effect, Importance, Key, Message, MessageKind, Place, Side,
+    ArgValue, Command, CommandId, Effect, Importance, Key, ListRow, Message, MessageKind, Place,
+    Side,
 };
 use diroxide_plugins::protocol::{
     self, ErrorKind, Id, Incoming, Notification, Request, Response, RpcError, methods,
@@ -108,13 +113,23 @@ struct PanelState {
     list: Option<WireList>,
 }
 
+/// The cursor's row and the marked rows a client may hear of: the
+/// folder's, and none of them while a built-in list hides the folder, as
+/// the app tells a plugin.
+fn cursor_and_marks(panel: &Panel) -> (Option<&ListRow>, Vec<&str>) {
+    if panel.built_in_list().is_some() {
+        return (None, Vec::new());
+    }
+    (panel.list().focused(), panel.list().selected_ids())
+}
+
 fn panel_state(app: &App, side: Side) -> PanelState {
     let panel = app.panel(side);
-    let list = panel.list();
+    let (cursor, marks) = cursor_and_marks(panel);
     PanelState {
         place: panel.place().to_string(),
-        cursor: list.focused().map(|r| r.id.clone()),
-        selection: list.selected_ids().into_iter().map(str::to_owned).collect(),
+        cursor: cursor.map(|r| r.id.clone()),
+        selection: marks.into_iter().map(str::to_owned).collect(),
         active: app.active_side() == side,
         list: panel.plugin_list().map(|shown| shown.wire()),
     }
@@ -359,14 +374,15 @@ impl Server<'_> {
         };
         let panel = app.panel(side);
         let list = panel.list();
+        let (cursor, marks) = cursor_and_marks(panel);
         Ok(json!({
             "panel": side.word(),
             "active": side == app.active_side(),
             "place": panel.place().to_string(),
             "title": list.title(),
             "count": list.len(),
-            "cursor": list.focused().map(|r| json!({ "name": r.id, "row": r.spoken(), "position": list.position_text() })),
-            "selection": list.selected_ids(),
+            "cursor": cursor.map(|r| json!({ "name": r.id, "row": r.spoken(), "position": list.position_text() })),
+            "selection": marks,
             "sort": panel.sort().describe(),
             "filter": panel.filter().map(|f| f.text().to_owned()),
             "list": panel.plugin_list().map(|shown| shown.wire()),
@@ -570,6 +586,9 @@ pub fn run_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use diroxide_app::plugins::{Call, CallId, ListerSpec, PluginEvent, PluginLister, PluginPanel};
+    use diroxide_app::test_doors::HeldTrash;
+    use diroxide_core::Timestamp;
     use diroxide_plugins::testing::json_matches;
     use std::path::PathBuf;
 
@@ -771,6 +790,139 @@ mod tests {
             count += 1;
         }
         assert!(count >= 5, "{count} dialogues");
+    }
+
+    /// Runs `check` on a served session over a folder with a.txt and
+    /// b.txt, a.txt marked and the cursor on it, the trash one held in
+    /// memory: the computer's own trash is never read. The `out` the
+    /// events went to comes back.
+    fn over_a_held_trash(check: impl FnOnce(&mut Server<'_>)) -> Vec<Value> {
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().join("work");
+        std::fs::create_dir(&work).unwrap();
+        for name in ["a.txt", "b.txt"] {
+            std::fs::write(work.join(name), name).unwrap();
+        }
+        let paths = Paths::new(dir.path().join("config"), dir.path().join("state"));
+        let here = Place::parse(work.to_str().unwrap()).unwrap();
+        let mut out = Vec::new();
+        let mut server = Server {
+            out: &mut out,
+            paths: Some(&paths),
+            here: &here,
+            app: None,
+            life: Lifecycle::new(),
+            client: "the client".to_owned(),
+            shut_down: false,
+        };
+        server.initialize(&params(json!({"protocol": 1}))).unwrap();
+        let (app, runtime) = server.app.take().unwrap();
+        let trash = HeldTrash::holding([(
+            here.join("old.txt").unwrap(),
+            Timestamp::from_unix(1_760_000_000, 0),
+        )]);
+        server.app = Some((app, runtime.with_trash_bin(trash)));
+        server
+            .panel_set(&params(json!({"cursor": "a.txt", "select": ["a.txt"]})))
+            .unwrap();
+        check(&mut server);
+        String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    fn params(value: Value) -> Map<String, Value> {
+        value.as_object().cloned().unwrap()
+    }
+
+    #[test]
+    fn beneath_a_built_in_list_no_cursor_and_no_marks_are_told() {
+        let events = over_a_held_trash(|server| {
+            let get = |server: &Server<'_>| server.panel_get(&Map::new()).unwrap();
+            let before = get(server);
+            assert_eq!(before["cursor"]["name"], "a.txt");
+            assert_eq!(before["selection"], json!(["a.txt"]));
+            let trash = params(json!({"command": "trash.browse-here"}));
+            let said = server.command(&trash).unwrap();
+            assert_eq!(
+                said["said"],
+                json!(["Reading the trash", "Trash, 1 item, left panel"])
+            );
+            let over = get(server);
+            assert_eq!(over["cursor"], Value::Null);
+            assert_eq!(over["selection"], json!([]));
+            // The rest is as it was, and no field is new.
+            for same in [
+                "panel", "active", "place", "title", "count", "sort", "filter", "list",
+            ] {
+                assert_eq!(over[same], before[same], "{same}");
+            }
+            let names = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+            assert_eq!(names(&over), names(&before));
+            // Leaving the list gives the folder's own back.
+            server
+                .event(AppEvent::Key(Key::parse("backspace").unwrap()))
+                .unwrap();
+            assert_eq!(get(server), before);
+        });
+        let changed: Vec<&Value> = events
+            .iter()
+            .filter(|m| m["method"] == PANEL_CHANGED)
+            .map(|m| &m["params"])
+            .collect();
+        let [.., opened, left] = changed.as_slice() else {
+            panic!("{events:#?}");
+        };
+        assert_eq!(opened["changes"], json!(["focus", "selection"]));
+        assert_eq!(opened["cursor"], Value::Null);
+        assert_eq!(opened["selection"], json!([]));
+        assert_eq!(left["cursor"], "a.txt");
+        assert_eq!(left["selection"], json!(["a.txt"]));
+    }
+
+    /// The list comes as the app's own event, so no plugin's process runs.
+    #[test]
+    fn beneath_a_plugins_list_the_folders_cursor_and_marks_stay() {
+        let events = over_a_held_trash(|server| {
+            let before = server.panel_get(&Map::new()).unwrap();
+            let view = PluginLister {
+                plugin_id: "changed-files".into(),
+                plugin: "Changed files".into(),
+                spec: ListerSpec {
+                    id: "changes".into(),
+                    name: "Changes".into(),
+                    columns: Vec::new(),
+                    activate: None,
+                    actions: Vec::new(),
+                },
+                title: "Changed files (Changed files)".into(),
+                rows: Vec::new(),
+                panel: PluginPanel::Active,
+                total: Some(0),
+                truncated: false,
+            };
+            server
+                .event(AppEvent::Plugin(Box::new(PluginEvent::Call {
+                    call: CallId::new(9),
+                    plugin: "changed-files".into(),
+                    request: Call::OpenLister(Box::new(view)),
+                })))
+                .unwrap();
+            let over = server.panel_get(&Map::new()).unwrap();
+            assert_eq!(over["list"]["id"], "changes");
+            assert_eq!(over["cursor"], before["cursor"]);
+            assert_eq!(over["cursor"]["name"], "a.txt");
+            assert_eq!(over["selection"], json!(["a.txt"]));
+        });
+        let last = events
+            .iter()
+            .rfind(|m| m["method"] == PANEL_CHANGED)
+            .unwrap();
+        assert_eq!(last["params"]["changes"], json!(["list"]));
+        assert_eq!(last["params"]["cursor"], "a.txt");
+        assert_eq!(last["params"]["selection"], json!(["a.txt"]));
     }
 
     #[test]

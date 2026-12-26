@@ -89,7 +89,7 @@ Undo checks that an entry is as the job left it. If you changed the entry since,
 
 ## An archive refuses my password
 
-- A zip says "Wrong password for course.zip. Try again? No is the default. y or n". A 7z cannot tell a wrong password from damaged data, so it says "Wrong password or damaged data. Try again? No is the default. y or n". Answer y to get the prompt again. You have three tries. Answer n or press Escape to skip the locked members.
+- A zip says "Wrong password for course.zip. Try again? No is the default. y or n". A 7z cannot tell a wrong password from damaged data, so it says "Wrong password for a.7z, or damaged data. Try again? No is the default. y or n". Answer y to get the prompt again. You have three tries. Answer n or press Escape to skip the locked members.
 - The prompt hides what you type. If you are not sure a key registered, the default shows one asterisk for each key (`secret_echo`). Check Caps Lock and the keyboard layout. Passwords are case sensitive.
 - An archive with a locked header, a 7z with encrypted names, cannot be listed at all without the password: "Could not open a.7z: a password is needed. Enter the password and try again."
 - Test archive says what it could not check: "Not checked: 3 of 4 members."
@@ -121,6 +121,8 @@ The archive is one that 7-Zip reads, and the 7-Zip on this computer is older tha
 ## "Could not replace course.zip: another program has it open"
 
 You deleted, renamed or made a folder inside a zip, and the zip is held open by another program, so diroxide could not give the new zip its name. Nothing was changed: the old zip is as it was, and the line says "course.zip is unchanged". Close the other program and try again.
+
+When you were adding files, "Could not read notes.txt: another program has it open" means that it is the file you are adding that is held open, not the zip. Nothing was added. Close the program that holds that file and add it again.
 
 ## "Part 004 is missing. Nothing was joined."
 
