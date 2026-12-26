@@ -557,6 +557,9 @@ pub mod ids {
         /// The Volumes list: drives, mounts, connected storages and
         /// devices, each its state first, with their actions.
         VOLUMES = "go.volumes";
+        /// The volumes as a list inside the active panel, over its folder
+        /// (alpha 7, lane LP2).
+        VOLUMES_BROWSE_HERE = "volumes.browse-here";
     }
 
     // The arrival tracker's command (W3t, plan commit 34).
@@ -998,7 +1001,7 @@ const fn command(
 }
 
 /// Every built-in command, in the order the keyboard page lists them.
-pub static CATALOG: [CommandInfo; 355] = [
+pub static CATALOG: [CommandInfo; 356] = [
     command(
         ids::QUIT,
         "Quit",
@@ -1163,6 +1166,14 @@ pub static CATALOG: [CommandInfo; 355] = [
         ids::VOLUMES,
         "Volumes",
         "Lists the drives, mounts, connected storages and devices, each its state first: Open, Mount, Unmount, Eject, Hide.",
+        Global,
+        &[],
+        &[],
+    ),
+    command(
+        ids::VOLUMES_BROWSE_HERE,
+        "Volumes in this panel",
+        "Lists the drives, mounts, connected storages and devices inside the active panel, over its folder, which shows again when the list is left.",
         Global,
         &[],
         &[],

@@ -207,6 +207,10 @@ pub struct PanelView {
     /// `as_tree`): then the box is a tree and these are its items, and
     /// `rows` is only drawn. `None` for every list.
     pub items: Option<Vec<ItemView>>,
+    /// Whether more than one row can be marked, so the box is a
+    /// multiselectable one: `false` for a list over the folder whose rows
+    /// are not marked (the volumes, lane LP2).
+    pub several: bool,
 }
 
 /// One folder of the tree as a system's tree item (alpha 7, lane TR1).
@@ -447,6 +451,7 @@ fn preview_view(app: &App, side: Side, top: usize, page: usize) -> Option<PanelV
         empty,
         columns: String::new(),
         items: None,
+        several: true,
     })
 }
 
@@ -501,6 +506,7 @@ pub fn panel_view(app: &App, side: Side, top: usize, page: usize) -> PanelView {
         empty,
         columns: columns_words(app, side),
         items: None,
+        several: panel.list_over().is_none_or(|shown| shown.has_marks()),
     }
 }
 
@@ -563,6 +569,7 @@ pub fn tree_view(app: &App, top: usize, page: usize, as_tree: bool) -> Option<Pa
         empty: display_name(list.empty_text()).into_owned(),
         columns: String::new(),
         items,
+        several: true,
     })
 }
 
@@ -583,6 +590,7 @@ pub fn blank_view(side: Side) -> PanelView {
         empty: String::new(),
         columns: String::new(),
         items: None,
+        several: true,
     }
 }
 
@@ -616,16 +624,24 @@ pub fn tree_column_width(width: f64, cells: u16, single: bool) -> Option<f64> {
 /// header in words (alpha 4's request MA 6: the rows said the cells only):
 /// "Columns: Name, Size, Modified, Artist". A field's column is said by
 /// its label, a column not yet resolved by its key; a list over the folder
-/// by its own columns' titles ("Columns: Name, Deleted, From"). Empty when the rows say the name alone, so
-/// nothing extra is heard.
+/// by its own columns' titles, in the order its rows say them ("Columns:
+/// Name, Deleted, From"; "Columns: State, Name, Kind, Free"). Empty when
+/// the rows say the name alone, so nothing extra is heard.
 pub fn columns_words(app: &App, side: Side) -> String {
     let panel = app.panel(side);
     let names: Vec<String> = match panel.list_over() {
-        Some(shown) => shown
-            .headers()
-            .iter()
-            .map(|header| display_name(header).into_owned())
-            .collect(),
+        Some(shown) => {
+            let said: Vec<String> = shown
+                .said_columns()
+                .iter()
+                .map(|header| display_name(header).into_owned())
+                .collect();
+            return if said.is_empty() {
+                String::new()
+            } else {
+                format!("Columns: {}", said.join(", "))
+            };
+        }
         // The GUI reaches the config crate's column type only through the
         // app (`cargo xtask deps`), so by its methods, not its name.
         None => panel

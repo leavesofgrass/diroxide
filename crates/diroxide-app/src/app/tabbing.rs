@@ -151,6 +151,15 @@ impl TabsState {
         parked.chain(closed)
     }
 
+    /// The listers of the parked tabs of both sides, without the closed
+    /// tabs: what the owner can switch to.
+    pub(super) fn parked_panels(&self) -> impl Iterator<Item = &Panel> {
+        self.strips
+            .iter()
+            .flat_map(|strip| strip.slots.iter())
+            .filter_map(|slot| slot.held.as_deref().map(|held| &held.panel))
+    }
+
     /// What the app starts with: one tab a panel and the saved sets.
     pub(super) fn new(sets: TabSets) -> Self {
         Self {
@@ -462,6 +471,8 @@ impl App {
         // A tab that shows the trash was not told of what changed it while
         // another tab was shown (lane LP1).
         self.trash_tab_came(side);
+        // The volumes too (lane LP2): the rows known now, then read again.
+        effects.extend(self.volumes_tab_came(side));
         effects.push(self.redraw_panel(side));
         effects.push(Effect::Redraw(Redraw::TitleLine));
         effects

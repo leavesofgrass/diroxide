@@ -14,6 +14,7 @@
 //! Enter; everything else here and in the app serves it as it is.
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 
 use diroxide_core::format::count;
 use diroxide_core::{ListModel, ListRow, Side, Timestamp};
@@ -30,6 +31,8 @@ const SORT_HELP: &str =
 pub enum BuiltIn {
     /// What is in the system trash.
     Trash,
+    /// The drives, mounts, connected storages and devices.
+    Volumes,
 }
 
 /// A column of a built-in list: what it is said by, and how it sorts.
@@ -49,6 +52,7 @@ impl BuiltIn {
     pub fn id(self) -> &'static str {
         match self {
             BuiltIn::Trash => "trash",
+            BuiltIn::Volumes => "volumes",
         }
     }
 
@@ -56,6 +60,7 @@ impl BuiltIn {
     pub fn title(self) -> &'static str {
         match self {
             BuiltIn::Trash => "Trash",
+            BuiltIn::Volumes => "Volumes",
         }
     }
 
@@ -63,6 +68,7 @@ impl BuiltIn {
     pub fn empty_text(self) -> &'static str {
         match self {
             BuiltIn::Trash => "Trash is empty",
+            BuiltIn::Volumes => "No volumes",
         }
     }
 
@@ -70,6 +76,7 @@ impl BuiltIn {
     pub fn row_refusal(self) -> &'static str {
         match self {
             BuiltIn::Trash => "This row is in the trash. Restore it first.",
+            BuiltIn::Volumes => "This row is a volume. Enter for actions.",
         }
     }
 
@@ -77,6 +84,46 @@ impl BuiltIn {
     pub fn row_words(self) -> &'static str {
         match self {
             BuiltIn::Trash => "in the trash",
+            BuiltIn::Volumes => "a volume",
+        }
+    }
+
+    /// Why its rows are not marked, said by every key that marks; `None`
+    /// for a list whose rows are.
+    pub fn no_marks(self) -> Option<&'static str> {
+        match self {
+            BuiltIn::Trash => None,
+            BuiltIn::Volumes => Some("Volumes are not marked."),
+        }
+    }
+
+    /// Whether a letter jumps to the next name that starts with it: not
+    /// where every row starts with its state.
+    pub fn jumps_by_letter(self) -> bool {
+        match self {
+            BuiltIn::Trash => true,
+            BuiltIn::Volumes => false,
+        }
+    }
+
+    /// Whether its rows fill in while they show, so they stay where they
+    /// are until the owner sorts or reads them again.
+    fn keeps_order(self) -> bool {
+        match self {
+            BuiltIn::Trash => false,
+            BuiltIn::Volumes => true,
+        }
+    }
+
+    /// The parts of a row in the order they are said, for the list's
+    /// description.
+    fn said_columns(self) -> Vec<String> {
+        match self {
+            BuiltIn::Trash => std::iter::once("Name")
+                .chain(self.columns().iter().map(|column| column.header))
+                .map(str::to_owned)
+                .collect(),
+            BuiltIn::Volumes => ["State", "Name", "Kind", "Free"].map(str::to_owned).into(),
         }
     }
 
@@ -95,6 +142,18 @@ impl BuiltIn {
                     choice: "Original folder",
                 },
             ],
+            BuiltIn::Volumes => &[
+                BuiltInColumn {
+                    id: "state",
+                    header: "State",
+                    choice: "State",
+                },
+                BuiltInColumn {
+                    id: "free",
+                    header: "Free",
+                    choice: "Free space",
+                },
+            ],
         }
     }
 
@@ -102,6 +161,7 @@ impl BuiltIn {
     fn first_sort(self) -> &'static str {
         match self {
             BuiltIn::Trash => "deleted",
+            BuiltIn::Volumes => "name",
         }
     }
 }
@@ -113,6 +173,9 @@ pub enum SortKey {
     Text(String),
     /// A time, the newest first; a time not known is last either way.
     Time(Option<Timestamp>),
+    /// A number, the greatest first; a number not known is last either
+    /// way.
+    Number(Option<u64>),
 }
 
 /// One row of a built-in list.
@@ -122,10 +185,19 @@ pub struct BuiltInRow {
     pub id: String,
     /// Its name, said first and jumped to by a letter.
     pub name: String,
+    /// What the Name sort goes by where a row starts with something else
+    /// (a volume's state); `None` sorts by the name.
+    pub sort_name: Option<String>,
     /// What is said after the name.
     pub details: Vec<String>,
     /// What it sorts by, one for each of the list's columns.
     pub keys: Vec<SortKey>,
+}
+
+impl BuiltInRow {
+    fn sorts_as(&self) -> &str {
+        self.sort_name.as_deref().unwrap_or(&self.name)
+    }
 }
 
 /// One of diroxide's own lists in a panel: its rows, its sort and its
@@ -134,6 +206,8 @@ pub struct BuiltInRow {
 pub struct BuiltInList {
     kind: BuiltIn,
     rows: Vec<BuiltInRow>,
+    /// The rows in the order of the sort, by their index in `rows`.
+    order: Vec<usize>,
     column: String,
     reversed: bool,
     filter: Option<String>,
@@ -155,11 +229,13 @@ impl BuiltInList {
         let mut shown = Self {
             kind,
             rows,
+            order: Vec::new(),
             column: kind.first_sort().to_owned(),
             reversed: false,
             filter: None,
             list,
         };
+        shown.sort();
         shown.rebuild();
         shown
     }
@@ -169,17 +245,55 @@ impl BuiltInList {
         self.kind
     }
 
+    /// Its rows as they show, with the focus.
+    pub fn list(&self) -> &ListModel {
+        &self.list
+    }
+
     /// Whether it holds no rows at all, filtered or not.
     pub fn has_nothing(&self) -> bool {
         self.rows.is_empty()
     }
 
-    /// Takes the rows as they are now, the focus and the marks kept by
-    /// id; whether anything changed.
+    /// Takes the rows as they are now and sorts them, the focus and the
+    /// marks kept by id; whether anything changed.
     pub fn set_rows(&mut self, rows: Vec<BuiltInRow>) -> bool {
+        let same = rows == self.rows;
+        if same && !self.kind.keeps_order() {
+            return false;
+        }
+        let before = std::mem::take(&mut self.order);
+        self.rows = rows;
+        self.sort();
+        if same && before == self.order {
+            return false;
+        }
+        self.rebuild();
+        true
+    }
+
+    /// Takes the rows as they are now, each where it was: a row that
+    /// fills in never moves under the owner's fingers. A new row goes
+    /// last. Whether anything changed.
+    pub fn update_rows(&mut self, rows: Vec<BuiltInRow>) -> bool {
         if rows == self.rows {
             return false;
         }
+        let places: HashMap<&str, usize> = self
+            .order
+            .iter()
+            .filter_map(|&index| self.rows.get(index))
+            .enumerate()
+            .map(|(place, row)| (row.id.as_str(), place))
+            .collect();
+        let mut order: Vec<usize> = (0..rows.len()).collect();
+        order.sort_by_key(|&index| {
+            places
+                .get(rows[index].id.as_str())
+                .copied()
+                .unwrap_or(usize::MAX)
+        });
+        self.order = order;
         self.rows = rows;
         self.rebuild();
         true
@@ -191,11 +305,41 @@ impl BuiltInList {
         self.list.freeze().ids
     }
 
+    /// Puts the rows in the order of the sort.
+    fn sort(&mut self) {
+        let index = self
+            .kind
+            .columns()
+            .iter()
+            .position(|column| column.id == self.column);
+        let by_name = |a: &BuiltInRow, b: &BuiltInRow| natural_cmp(a.sorts_as(), b.sorts_as());
+        let mut order: Vec<usize> = (0..self.rows.len()).collect();
+        order.sort_by(|&a, &b| {
+            let (a, b) = (&self.rows[a], &self.rows[b]);
+            match index {
+                Some(index) => {
+                    let order = compare(a.keys.get(index), b.keys.get(index), self.reversed);
+                    // Rows that are alike go by name where a listing has
+                    // no order of its own to keep.
+                    if self.kind.keeps_order() {
+                        order.then_with(|| by_name(a, b))
+                    } else {
+                        order
+                    }
+                }
+                None => turned(by_name(a, b), self.reversed),
+            }
+        });
+        self.order = order;
+    }
+
+    /// Shows the rows the filter lets through, in the order they have.
     fn rebuild(&mut self) {
         let wanted = self.filter.as_ref().map(|text| text.to_lowercase());
-        let mut shown: Vec<&BuiltInRow> = self
-            .rows
+        let rows = self
+            .order
             .iter()
+            .filter_map(|&index| self.rows.get(index))
             .filter(|row| {
                 wanted.as_ref().is_none_or(|wanted| {
                     row.name.to_lowercase().contains(wanted)
@@ -205,18 +349,6 @@ impl BuiltInList {
                             .any(|detail| detail.to_lowercase().contains(wanted))
                 })
             })
-            .collect();
-        let index = self
-            .kind
-            .columns()
-            .iter()
-            .position(|column| column.id == self.column);
-        shown.sort_by(|a, b| match index {
-            Some(index) => compare(a.keys.get(index), b.keys.get(index), self.reversed),
-            None => turned(natural_cmp(&a.name, &b.name), self.reversed),
-        });
-        let rows = shown
-            .into_iter()
             .map(|row| {
                 ListRow::new(row.id.clone(), row.name.clone()).with_details(row.details.clone())
             })
@@ -249,6 +381,7 @@ impl BuiltInList {
     fn sort_by(&mut self, column: &str) {
         self.reversed = self.column == column && !self.reversed;
         self.column = column.to_owned();
+        self.sort();
         self.rebuild();
     }
 
@@ -278,13 +411,20 @@ fn turned(order: Ordering, reversed: bool) -> Ordering {
 fn compare(a: Option<&SortKey>, b: Option<&SortKey>, reversed: bool) -> Ordering {
     match (a, b) {
         (Some(SortKey::Text(a)), Some(SortKey::Text(b))) => turned(natural_cmp(a, b), reversed),
-        (Some(SortKey::Time(a)), Some(SortKey::Time(b))) => match (a, b) {
-            (Some(a), Some(b)) => turned(b.cmp(a), reversed),
-            (Some(_), None) => Ordering::Less,
-            (None, Some(_)) => Ordering::Greater,
-            (None, None) => Ordering::Equal,
-        },
+        (Some(SortKey::Time(a)), Some(SortKey::Time(b))) => greatest_first(a, b, reversed),
+        (Some(SortKey::Number(a)), Some(SortKey::Number(b))) => greatest_first(a, b, reversed),
         _ => Ordering::Equal,
+    }
+}
+
+/// The greatest first, or last when reversed; what is not known is last
+/// either way.
+fn greatest_first<T: Ord>(a: &Option<T>, b: &Option<T>, reversed: bool) -> Ordering {
+    match (a, b) {
+        (Some(a), Some(b)) => turned(b.cmp(a), reversed),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
     }
 }
 
@@ -406,6 +546,29 @@ impl ListOver {
         }
     }
 
+    /// The parts of a row in the order they are said, the first one too:
+    /// "Name, Deleted, From"; "State, Name, Kind, Free". Empty when the
+    /// rows have no part but their name.
+    pub fn said_columns(&self) -> Vec<String> {
+        match self {
+            ListOver::Plugin(_) => {
+                let headers = self.headers();
+                if headers.is_empty() {
+                    return headers;
+                }
+                std::iter::once("Name".to_owned()).chain(headers).collect()
+            }
+            ListOver::BuiltIn(shown) => shown.kind.said_columns(),
+        }
+    }
+
+    /// Whether its rows can be marked: a plugin's always, a built-in
+    /// list's when marks mean something in it.
+    pub fn has_marks(&self) -> bool {
+        self.built_in()
+            .is_none_or(|shown| shown.kind.no_marks().is_none())
+    }
+
     /// Its filter, as typed.
     pub fn filter(&self) -> Option<&str> {
         match self {
@@ -466,6 +629,7 @@ mod tests {
         BuiltInRow {
             id: format!("id-{name}"),
             name: name.to_owned(),
+            sort_name: None,
             details: vec![format!("deleted then, {from}")],
             keys: vec![
                 SortKey::Time(time.map(|secs| Timestamp::from_unix(secs, 0))),
@@ -566,5 +730,88 @@ mod tests {
         assert!(within_cells(refusal, "This row is in the trash."));
         assert_eq!(list.key(), ("", "trash"));
         assert_eq!(list.headers(), ["Deleted", "From"]);
+        assert_eq!(list.said_columns(), ["Name", "Deleted", "From"]);
+        assert!(list.has_marks());
+    }
+
+    fn volume(name: &str, state: &str, free: Option<u64>) -> BuiltInRow {
+        let space = free.map_or_else(|| "checking".to_owned(), |free| format!("{free} free"));
+        BuiltInRow {
+            id: format!("id-{name}"),
+            name: format!("{state}: {name}, {space}"),
+            sort_name: Some(name.to_owned()),
+            details: Vec::new(),
+            keys: vec![SortKey::Text(state.to_owned()), SortKey::Number(free)],
+        }
+    }
+
+    fn volumes() -> ListOver {
+        ListOver::BuiltIn(Box::new(BuiltInList::new(
+            BuiltIn::Volumes,
+            vec![
+                volume("stick", "Mounted", Some(5)),
+                volume("build", "Connected", None),
+                volume("disk", "Mounted", Some(90)),
+            ],
+            "help",
+            10,
+        )))
+    }
+
+    fn ids(list: &ListOver) -> Vec<&str> {
+        let rows = list.list().rows().iter();
+        rows.map(|r| r.id.trim_start_matches("id-")).collect()
+    }
+
+    #[test]
+    fn volumes_sort_by_their_own_name_their_state_and_their_free_space() {
+        let mut list = volumes();
+        assert_eq!(ids(&list), ["build", "disk", "stick"]);
+        assert_eq!(list.sort_words().as_deref(), Some("sorted by name"));
+        assert_eq!(list.sort_by("state"), "Sorted by state");
+        assert_eq!(ids(&list), ["build", "disk", "stick"]);
+        assert_eq!(list.sort_by("free"), "Sorted by free space");
+        assert_eq!(ids(&list), ["disk", "stick", "build"]);
+        assert_eq!(list.sort_by("free"), "Sorted by free space, reversed");
+        assert_eq!(ids(&list), ["stick", "disk", "build"], "unknown is last");
+        assert_eq!(list.said_columns(), ["State", "Name", "Kind", "Free"]);
+        assert!(!list.has_marks());
+        assert_eq!(list.key(), ("", "volumes"));
+    }
+
+    #[test]
+    fn a_row_that_fills_in_stays_where_it_is_until_the_rows_are_set_again() {
+        let mut list = volumes();
+        list.sort_by("free");
+        list.list_mut().focus_id("id-build");
+        let filled = vec![
+            volume("stick", "Mounted", Some(5)),
+            volume("new", "Mounted", Some(70)),
+            volume("build", "Connected", Some(400)),
+            volume("disk", "Mounted", Some(90)),
+        ];
+        assert!(built_in(&mut list).update_rows(filled.clone()));
+        assert_eq!(ids(&list), ["disk", "stick", "build", "new"]);
+        assert_eq!(list.list().focused().unwrap().id, "id-build");
+        assert!(!built_in(&mut list).update_rows(filled.clone()));
+        // The same rows read again by the owner go where they belong.
+        assert!(built_in(&mut list).set_rows(filled.clone()));
+        assert_eq!(ids(&list), ["build", "disk", "new", "stick"]);
+        assert!(!built_in(&mut list).set_rows(filled));
+    }
+
+    #[test]
+    fn the_volumes_words_fit_a_forty_cell_line() {
+        let list = volumes();
+        let line = list.landing_line(Side::Right);
+        assert_eq!(line, "Volumes, 3 items, right panel");
+        assert!(within_cells(&line, &line));
+        let none = BuiltInList::new(BuiltIn::Volumes, Vec::new(), "help", 10);
+        let none = ListOver::BuiltIn(Box::new(none));
+        assert_eq!(none.landing_line(Side::Left), "No volumes, left panel");
+        let refusal = BuiltIn::Volumes.row_refusal();
+        assert!(within_cells(refusal, refusal));
+        let marks = BuiltIn::Volumes.no_marks().unwrap();
+        assert!(within_cells(marks, marks));
     }
 }

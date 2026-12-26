@@ -712,7 +712,9 @@ impl<K: ListKind> Widget for PanelBox<K> {
             node.set_size_of_set(children.len());
             self.view.items = Some(items);
         } else {
-            node.set_multiselectable();
+            if self.view.several {
+                node.set_multiselectable();
+            }
             node.set_size_of_set(self.view.total);
             let window: Vec<String> = self.view.rows.iter().map(|r| r.id.clone()).collect();
             self.pool.keep(self.view.generation, &window);

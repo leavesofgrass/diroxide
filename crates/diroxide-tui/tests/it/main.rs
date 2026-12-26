@@ -28,6 +28,7 @@ mod search_menu;
 // A plugin's dialogs (W4d).
 mod plugins;
 mod trash_panel;
+mod volumes_panel;
 // A theme file's group colors (the fold lane, TA's request 2).
 mod group_colors;
 mod support;
