@@ -103,6 +103,9 @@ pub mod views;
 /// here too: which frontend starts, how it draws, and whether its menus
 /// are native or lists (lane A4).
 pub mod config {
+    /// How the window gives the folder tree to a screen reader
+    /// (`tree.roles`).
+    pub use diroxide_config::settings::TreeRoles;
     pub use diroxide_config::{
         Frontend, Graphics, KeymapConfig, Layout, Menus, Paths, ScreenReaderMode, SecretEcho,
         Settings, SingleLetters,

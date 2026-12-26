@@ -630,7 +630,7 @@ Menus and the mouse:
 
 These came with alpha 6. Each guide has its own Limits part. The owner's own check of alpha 6 passed on Friday, December 11, 2026.
 
-- [The folder tree](folder-tree.md): the window draws the tree as a list box named "Folder tree". It does not offer the system's tree role yet. The setting `tree.roles` exists, and the window does not read it. The tree is not saved with the session, and the window's tree has no door for its page size.
+- [The folder tree](folder-tree.md): the window draws the tree as a list box named "Folder tree". With `tree.roles` at `tree` it gives a screen reader the system's tree on Windows, and no screen reader has been run on that yet. On Linux and macOS it stays a list, and while typing narrows the tree it is a list everywhere. The tree is not saved with the session, and the window's tree has no door for its page size.
 - [Saved tasks](tasks.md): a filter that names a label, and a rename that reads file details, are refused as a task. A task never renames or trashes a folder. An approved task has no limit on how many items it trashes when nobody is there. The schedule line was never tried in cron, systemd or the Task Scheduler, and the Task Scheduler line that `diro task schedule` prints leaves out `--portable`, so a scheduled run of a portable copy would not find its tasks.
 - Two saves of one new task name at the same moment can still collide on a shared temporary name. One running program makes that unlikely.
 - A task's save tries again for up to a quarter second when another program holds the task file. A hold that lasts longer can still fail the save with "Access is denied". Saving again works.

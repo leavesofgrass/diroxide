@@ -331,6 +331,8 @@ After a password field there is a check box, "Show the password", or "Show the p
 
 The folder tree is a list of folders at the left of the two panels. In the window it is a list box named "Folder tree", and its rows are list items that say their level and whether they are open. Ctrl+Shift+E turns it on and off, and the command Folder tree is in the View menu and the palette. The setting "Folder tree at start" turns it on when the window opens.
 
+On Windows, the setting "Folder tree read as" (`tree.roles`) at `tree` gives a screen reader the system's tree and tree items in place of the list, with the level and the open or closed state as values. The list is the default. No screen reader has been run on the system's tree yet. [The system's tree](folder-tree.md#the-systems-tree) says what is said and what is not.
+
 The browse order of a screen reader is the tree, then the left panel, then the right panel. The Tab order is the left panel, the tree, the right panel. [Folder tree](folder-tree.md) has the rows, the keys, Copy and Move into a folder, and what a screen reader meets.
 
 ## Jobs in the window

@@ -9,7 +9,7 @@ What this guide says comes from the design and from the tests that check each se
 ## Where it is drawn
 
 - In a terminal, the tree is drawn as a column on the left of the panels.
-- In the window, the tree is drawn as a list box named "Folder tree", in a column at the left of the panels. Each row says what a terminal row says. [In the window](#in-the-window) says what a screen reader meets there.
+- In the window, the tree is drawn as a list box named "Folder tree", in a column at the left of the panels. Each row says what a terminal row says. [In the window](#in-the-window) says what a screen reader meets there. On Windows a setting gives a screen reader the system's tree instead: [The system's tree](#the-systems-tree) says how that differs.
 
 The sections below describe the rows and the keys for both, and say where the two differ.
 
@@ -21,7 +21,7 @@ The command is Folder tree. It is in the View menu (Alt+V) and the palette (Ctrl
 - The setting "Folder tree at start" (`tree.show`) turns the tree on when diroxide starts. It is off by default.
 - The setting "Folder tree for" (`tree.mode`) says whether one tree follows the active panel, which is the default, or each panel has its own: "Folder tree on, one for each panel". It is read each time the tree is turned on.
 - The setting "Folder tree width" (`tree.width`) is the column's width, 30 by default, 16 to 80. In a terminal it counts cells. In the window it counts cells of the row font.
-- The setting "Folder tree read as" (`tree.roles`) is `list` by default, a list whose rows say their level, or `tree`, the system's tree. The window does not read it yet: it always draws the list.
+- The setting "Folder tree read as" (`tree.roles`) is `list` by default, a list whose rows say their level, or `tree`, the system's tree, on Windows only. A change in the Settings list takes effect at once. [The system's tree](#the-systems-tree) has the details.
 
 [Settings reference](settings-reference.md) lists them. The tree is not saved with the session: the next start follows the setting.
 
@@ -67,7 +67,7 @@ It goes through the ordinary plan and its question, which starts on No. The ques
 
 ## In the window
 
-The window draws the tree as a list box, so a screen reader reads each row as a list item, with its position, "N of M". The row's name is the same words as in a terminal, "work, level 4, expanded, 2 folders". Nothing is added to it.
+With `tree.roles` at `list`, the default, the window draws the tree as a list box, so a screen reader reads each row as a list item, with its position, "N of M". The row's name is the same words as in a terminal, "work, level 4, expanded, 2 folders". Nothing is added to it.
 
 - The browse order of a screen reader is the tree, then the left panel, then the right panel. The Tab order is the left panel, the tree, the right panel, as in a terminal.
 - Tab into the tree moves the focus to "Folder tree" and then to the row, and the row is said once.
@@ -81,11 +81,23 @@ The window draws the tree as a list box, so a screen reader reads each row as a 
 - The list's help text and the key bar name the keys: F5 "Copy in..." and F6 "Move in...".
 - The column is `tree.width` cells wide, and the window has no minimum of 40 for a screen reader as the terminal has, so the drawing may cut a long row. The row's name for a screen reader is never cut. With the window narrow, or the panels in single layout, the tree takes the active panel's place while it has the focus, and is hidden otherwise.
 
-### On Linux, and on Windows
+### The system's tree
 
-On Windows the window gives a screen reader a list. The system's own tree was tried with the window's toolkit, and the Windows side passed in the tests: its level, position and open or closed state came through. That drawing is not in the window yet.
+With `tree.roles` at `tree`, on Windows, the window gives a screen reader the system's own tree in place of the list. No screen reader has been run on it yet: the tests read the values the window hands to Windows, not what NVDA, JAWS or Narrator say of them, and nothing has been read on a Braille display. The drawing and the keys are the same.
 
-On Linux, through AT-SPI, the system's tree gives a screen reader the roles and the counts, "1 of 3", but no level and no open or closed state, and no way to expand. That is why the list, with the level in words, is what the window draws, and why the setting `tree.roles` does not change it. Orca was never run on any of this. No screen reader of any system has been run on the window's tree: the tests read what the window offers, not what NVDA, JAWS, Narrator or Orca say.
+- "Folder tree" is a tree, and each folder is a tree item. Its name is the folder's name alone: "work", not "work, level 4, expanded, 2 folders". The level, whether it is open, and its place among its siblings, "1 of 2", are the item's own values, and the screen reader says them in its own words and order. The top of the volume is level 1.
+- What the system has no value for stays in words, after the name: "archive, cannot be read", "photos-link, link, not followed", "2026, reading" while a folder is being read, and "drafts, no folders inside".
+- Down, Up, and Right and Left that move are said through the focus alone, as in the list.
+- Opening and closing a folder in place changes the item's state, and the live region does not say the row again. After a folder opens it says only how many folders came: "2 folders inside". When a folder has none, or cannot be read, it says that in full.
+- Every other line is said as in the list: Say status, "Top of the tree:", "All folders shown." and the rest.
+- A screen reader's own expand and collapse commands open and close a folder, and the focus stays where it was. When the focus is inside a folder that closes, it moves to that folder. When a folder opened this way cannot be read, a line says so wherever the focus is.
+- While typing narrows the tree, the rows are matches from anywhere in it, so the window gives the list again, whose rows say their level. It says "Narrowed: read as a list", then how many match. When the narrowing ends it says "Folder tree again".
+
+### On Linux and macOS
+
+On Linux, through AT-SPI, the system's tree gives a screen reader the roles and the counts, "1 of 3", but no level and no open or closed state, and no way to expand. On macOS it was not measured. On both the window keeps the list, with the level in words, whatever `tree.roles` says. With the setting at `tree`, it says so once, the first time the tree is shown: "Folder tree: a list on this system".
+
+Orca was never run on any of this. No screen reader of any system has been run on the window's tree, list or tree: the tests read what the window offers, not what a screen reader says.
 
 ## Where it is not available
 

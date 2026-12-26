@@ -21,7 +21,7 @@ What alpha 6 added, released on Wednesday, December 16, 2026: saved tasks, scrip
 
 - The folder tree is a list of folders beside the two panels. A row says its name first, then its level, then whether it is open. Nothing is read until you open a folder. In a terminal it is a column at the left of the panels. In the window it is a list box named "Folder tree".
 - Copy and Move into the focused folder use the ordinary plan and the ordinary question, which starts on No. The tree has its own keys. In the window its key is Ctrl+Shift+E. `tree.show` turns it on at the start.
-- The window does not offer the system's tree role yet, and the setting `tree.roles` is not read there. [The folder tree](folder-tree.md) is the new guide.
+- In alpha 6 the window does not offer the system's tree role, and the setting `tree.roles` is not read there. [The folder tree](folder-tree.md) is the new guide.
 
 ### Extended attributes, tags and labels
 

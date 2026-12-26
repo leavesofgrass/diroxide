@@ -47,7 +47,7 @@ use crate::keymap::Lookup;
 use crate::panel::place_leaf;
 use crate::tree::{
     Arrived, Collapse, Expand, FolderTree, TREE_LINK_NOT_FOLLOWED, TREE_TITLE, TreeAsk, TreeCancel,
-    TreeNote, TreeRowFacts,
+    TreeItem, TreeNote, TreeRowFacts,
 };
 
 /// "Folder tree on, shared by both panels" (37).
@@ -258,10 +258,10 @@ impl App {
     }
 
     /// Asks the runtime to read these folders for a side's tree, on one
-    /// worker, cancelled with the tree.
-    fn tree_read(&mut self, side: Side, places: Vec<Place>) {
+    /// worker, cancelled with the tree. Gives the read's number.
+    fn tree_read(&mut self, side: Side, places: Vec<Place>) -> Option<u64> {
         if places.is_empty() {
-            return;
+            return None;
         }
         let read = self.tree.take_read();
         let cancel = TreeCancel::new();
@@ -276,6 +276,7 @@ impl App {
             hidden,
             cancel,
         })));
+        Some(read)
     }
 
     /// The tree's word when it is not shown, for its commands.
@@ -477,6 +478,68 @@ impl App {
     /// gives them through the platform (the window's tree roles).
     pub fn tree_row_facts(&self, id: &str) -> Option<TreeRowFacts> {
         self.tree.tree(self.active)?.facts(id)
+    }
+
+    /// Whether typing has narrowed the tree shown: its rows are then the
+    /// matches alone, some without the folder they are in.
+    pub fn tree_narrowed(&self) -> bool {
+        self.tree.shown
+            && self
+                .tree
+                .tree(self.active)
+                .is_some_and(|tree| !tree.narrow().is_empty())
+    }
+
+    /// The rows of `range` as the items of a system's tree, their
+    /// ancestors above the range before them ([`FolderTree::items`]).
+    /// Empty while the tree is off or narrowed.
+    pub fn tree_items(&self, range: std::ops::Range<usize>) -> Vec<TreeItem> {
+        if !self.tree.shown {
+            return Vec::new();
+        }
+        self.tree
+            .tree(self.active)
+            .map(|tree| tree.items(range))
+            .unwrap_or_default()
+    }
+
+    /// A screen reader's Expand on the tree row with this id: the folder
+    /// is read, the focus stays where it is. The row is said when the read
+    /// lands, as for Right, if the focus is on it; a read that fails is
+    /// said wherever the focus is. Nothing for a folder already open or
+    /// with none inside, a hidden tree or an open dialog.
+    pub fn expand_tree_row(&mut self, id: &str) -> Vec<Effect> {
+        if !self.tree.shown || !self.dialogs.is_empty() {
+            return Vec::new();
+        }
+        let side = self.active;
+        let Some(place) = self.tree.tree_mut(side).open_row(id) else {
+            return Vec::new();
+        };
+        if let Some(read) = self.tree_read(side, vec![place]) {
+            self.tree.tree_mut(side).say_if_it_fails(read);
+        }
+        vec![Effect::Redraw(Redraw::All)]
+    }
+
+    /// A screen reader's Collapse on the tree row with this id: the folder
+    /// closes. The focus stays, except from a folder inside it: then it is
+    /// on the closed folder. The row is said when the focus is on it.
+    /// Nothing for a folder already closed, a hidden tree or an open
+    /// dialog.
+    pub fn collapse_tree_row(&mut self, id: &str) -> Vec<Effect> {
+        if !self.tree.shown || !self.dialogs.is_empty() {
+            return Vec::new();
+        }
+        let tree = self.tree.tree_mut(self.active);
+        if !tree.close_row(id) {
+            return Vec::new();
+        }
+        let on_it = tree.focused_key().as_deref() == Some(id);
+        if on_it && self.in_tree() {
+            return self.tree_say_focused();
+        }
+        vec![Effect::Redraw(Redraw::All)]
     }
 
     /// The title line while the tree has the focus: the focused folder,
@@ -777,6 +840,7 @@ impl App {
                 let Some(tree) = self.tree.trees[slot].as_mut() else {
                     return Vec::new();
                 };
+                let asked = tree.take_asked(read);
                 let arrived = tree.arrived(read, &place, result);
                 let mut effects = vec![Effect::Redraw(Redraw::All)];
                 // Said only for the tree the focus is in.
@@ -790,7 +854,7 @@ impl App {
                         }
                     }
                     Arrived::Failed { focused, name, why } => {
-                        if focused && speak {
+                        if (focused && speak) || asked {
                             let shown = diroxide_core::names::display_name(&name).into_owned();
                             effects.push(self.say(Message::could_not("read", &shown, &why, "")));
                         }

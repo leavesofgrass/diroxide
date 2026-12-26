@@ -25,6 +25,10 @@ use diroxide_core::names::display_name;
 use diroxide_core::{ListModel, ListRow, Move, Place, PlaceKind, Side};
 use diroxide_vfs::CancelToken;
 
+mod items;
+
+pub use items::{TreeItem, TreeRowState};
+
 /// "Folder tree: not available in an archive" (40): the tree's only line
 /// while its panel shows an archive.
 pub const TREE_IN_ARCHIVE: &str = "Folder tree: not available in an archive";
@@ -248,6 +252,8 @@ pub struct FolderTree {
     narrow: String,
     /// The reads under way, each with its cancel.
     reads: Vec<(u64, TreeCancel)>,
+    /// The reads asked for by a row's id (a screen reader's Expand).
+    asked: Vec<u64>,
     /// The line said in place of rows (an archive); `None` normally.
     unavailable: Option<&'static str>,
     list: ListModel,
@@ -267,6 +273,7 @@ impl FolderTree {
             wanted: None,
             narrow: String::new(),
             reads: Vec::new(),
+            asked: Vec::new(),
             unavailable: None,
             list,
         }

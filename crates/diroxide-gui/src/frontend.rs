@@ -251,9 +251,8 @@ struct Shown {
     /// The folder tree's list box as shown.
     tree: Option<PanelView>,
     /// Where the keyboard focus was in the folder tree after the last
-    /// step: its focused row's id ("" for its empty line), `None` while
-    /// the focus was not on the tree's list box.
-    tree_focus: Option<String>,
+    /// step, `None` while the focus was not on the tree's list box.
+    tree_focus: Option<TreeFocus>,
     /// Whether the viewer is shown in the panels' place.
     viewing: bool,
     /// What the body shows: the panels, the viewer, or the picture view.
@@ -275,11 +274,42 @@ struct Shown {
     progress: Option<u64>,
 }
 
+/// The folder tree's focused node, and what the focus says of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TreeFocus {
+    /// The nodes' generation: a list's and a system's tree's differ.
+    generation: u64,
+    /// The focused row's id, "" for the empty line.
+    id: String,
+    /// The app's words for the row, or the empty line.
+    words: String,
+    /// The row as a system's tree item; `None` in a list.
+    item: Option<model::ItemView>,
+    /// Whether the box is a system's tree.
+    tree: bool,
+    /// Whether typing has narrowed the rows.
+    narrowed: bool,
+}
+
+impl TreeFocus {
+    /// The same node, whatever changed in it. Two lists are told apart by
+    /// the row alone, as before there was a system's tree.
+    fn same_node(&self, other: &Self) -> bool {
+        let lists = !self.tree && !other.tree;
+        self.id == other.id && (lists || self.generation == other.generation)
+    }
+}
+
 /// The GUI's driver: the app, its runtime, and what the window shows.
 pub struct Frontend {
     app: App,
     runtime: Runtime,
     platform: Platform,
+    /// The system whose screen readers get the folder tree: what decides
+    /// whether `tree.roles` can give them the system's tree.
+    tree_platform: Platform,
+    /// [`model::TREE_IS_A_LIST`] was said in this run.
+    tree_list_said: bool,
     program: String,
     page: [usize; 2],
     top: [usize; 2],
@@ -403,6 +433,8 @@ impl Frontend {
             app,
             runtime,
             platform: Platform::current(),
+            tree_platform: Platform::current(),
+            tree_list_said: false,
             program: program.into(),
             page: [20, 20],
             top: [0, 0],
@@ -456,6 +488,13 @@ impl Frontend {
     /// every system's keys on one).
     pub fn with_platform(mut self, platform: Platform) -> Self {
         self.platform = platform;
+        self
+    }
+
+    /// The same driver giving the folder tree to screen readers as on
+    /// `platform` (the tests check every system's tree on one).
+    pub fn with_tree_platform(mut self, platform: Platform) -> Self {
+        self.tree_platform = platform;
         self
     }
 
@@ -803,8 +842,13 @@ impl Frontend {
     }
 
     /// The folder tree's list box as the app has it; `None` while off.
+    /// Read from the settings and the app each time: a change of
+    /// `tree.roles` in the Settings list holds from the next step, and
+    /// while typing narrows a system's tree its rows are a list.
     fn tree_view(&mut self) -> Option<PanelView> {
-        let view = model::tree_view(&self.app, self.tree_top, self.tree_page)?;
+        let as_tree = model::system_tree(self.app.settings().tree.roles, self.tree_platform)
+            && !self.app.tree_narrowed();
+        let view = model::tree_view(&self.app, self.tree_top, self.tree_page, as_tree)?;
         self.tree_top = view.top;
         Some(view)
     }
@@ -1724,6 +1768,18 @@ impl Frontend {
                     self.refresh(host);
                 }
             }
+            TreeAction::Expand(id) => {
+                let effects = self.app.expand_tree_row(&id);
+                self.carry(effects);
+                self.after(now);
+                self.refresh(host);
+            }
+            TreeAction::Collapse(id) => {
+                let effects = self.app.collapse_tree_row(&id);
+                self.carry(effects);
+                self.after(now);
+                self.refresh(host);
+            }
         }
     }
 
@@ -2121,8 +2177,25 @@ impl Frontend {
         if let Some(view) = tree
             && self.shown.tree.as_ref() != Some(&view)
         {
+            let was_tree = self.shown.tree.as_ref().is_some_and(|v| v.items.is_some());
             self.shown.tree = Some(view.clone());
-            host.edit(FOLDER_TREE, |mut t| TreeBox::set_view(&mut t, view));
+            if was_tree == view.items.is_some() {
+                host.edit(FOLDER_TREE, |mut t| TreeBox::set_view(&mut t, view));
+            } else {
+                // Another role is another widget, so no node changes its
+                // role in place; the focus is put on it below.
+                let tree = NewWidget::new(TreeBox::new(view)).with_tag(FOLDER_TREE);
+                host.edit(PANELS, |mut p| Panels::replace_tree(&mut p, tree));
+            }
+        }
+        // Asked for the system's tree where only the list is given: said
+        // once a run, after the app's own line.
+        if !self.tree_list_said
+            && self.app.tree_shown()
+            && model::system_tree_refused(self.app.settings().tree.roles, self.tree_platform)
+        {
+            self.tree_list_said = true;
+            self.say_window(Message::info(model::TREE_IS_A_LIST));
         }
         // The viewer in the panels' place while a file is viewed: the rows
         // on screen for the size its list box told, drawn with the theme.
@@ -2269,26 +2342,63 @@ impl Frontend {
     /// 1 match") keeps only what follows. When the focused node did not
     /// change (a row's words changed in place, "Top of the tree"), the
     /// live region says the whole line.
+    ///
+    /// In a system's tree the focused item's own values say its level and
+    /// that it opened or closed, so of a line that is the row's words only
+    /// what no value says is left ([`Self::tree_changed_in_place`]). When
+    /// typing turns the tree into a list, or back, a line says so first.
     fn tree_said_once(&mut self, no_dialog: bool, body: Body) {
+        let narrowed = self.app.tree_narrowed();
         let now = (self.app.in_tree() && no_dialog && body == Body::Panels)
             .then(|| {
                 self.shown.tree.as_ref().map(|view| {
-                    view.focused()
+                    let (id, words) = view
+                        .focused()
                         .map(|row| (row.id.clone(), row.name.clone()))
-                        .unwrap_or_else(|| (String::new(), view.empty.clone()))
+                        .unwrap_or_else(|| (String::new(), view.empty.clone()));
+                    TreeFocus {
+                        generation: view.generation,
+                        id,
+                        words,
+                        item: view.focused_item().cloned(),
+                        tree: view.items.is_some(),
+                        narrowed,
+                    }
                 })
             })
             .flatten();
-        let before = std::mem::replace(
-            &mut self.shown.tree_focus,
-            now.as_ref().map(|(id, _)| id.clone()),
-        );
-        let Some((id, name)) = now else {
+        let before = std::mem::replace(&mut self.shown.tree_focus, now.clone());
+        let Some(now) = now else {
             return;
         };
-        if before.as_deref() == Some(id.as_str()) || name.is_empty() {
+        if let Some(before) = &before
+            && before.tree != now.tree
+            && before.narrowed != now.narrowed
+        {
+            let line = if now.tree {
+                model::TREE_AGAIN
+            } else {
+                model::TREE_NARROWED_TO_LIST
+            };
+            let message = Message::info(line);
+            self.said.push(message.clone());
+            self.to_say.insert(
+                0,
+                Said {
+                    message,
+                    start: false,
+                    opening: false,
+                },
+            );
+        }
+        if now.words.is_empty() {
             return;
         }
+        if let Some(before) = before.filter(|before| before.same_node(&now)) {
+            self.tree_changed_in_place(&before, &now);
+            return;
+        }
+        let name = now.words;
         let rest = format!("{name}. ");
         self.to_say.retain_mut(|said| {
             let text = &said.message.text;
@@ -2299,6 +2409,43 @@ impl Frontend {
                 said.message.text = tail.to_owned();
             }
             true
+        });
+    }
+
+    /// The focus stayed on one node of the folder tree. In a list its
+    /// changed words are said whole by the live region. In a system's
+    /// tree a line that is the row's words is, after a change:
+    ///
+    /// - an open folder's: how many folders are inside ("2 folders
+    ///   inside"), since its state says that it opened;
+    /// - a closed folder's: left out, since its state says that it closed;
+    /// - one with no open or closed state (no folders inside, cannot be
+    ///   read): said whole.
+    ///
+    /// With nothing changed the line was asked for again, and is said
+    /// whole. Every other line is left as it is.
+    fn tree_changed_in_place(&mut self, before: &TreeFocus, now: &TreeFocus) {
+        let (Some(was), Some(is)) = (&before.item, &now.item) else {
+            return;
+        };
+        let landed = was.item.reading && !is.item.reading;
+        let changed = landed || was.item.expanded != is.item.expanded || was.name != is.name;
+        if !changed {
+            return;
+        }
+        let instead = match is.item.expanded {
+            None => return,
+            Some(true) if is.item.folders > 0 => Some(model::folders_inside(is.item.folders)),
+            Some(_) => None,
+        };
+        self.to_say.retain_mut(|said| {
+            if said.message.text != now.words {
+                return true;
+            }
+            if let Some(line) = &instead {
+                said.message.text.clone_from(line);
+            }
+            instead.is_some()
         });
     }
 

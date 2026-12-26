@@ -258,3 +258,142 @@ fn say_status_gives_the_place_among_the_siblings() {
     assert!(tree.move_focus(Move::Home));
     assert!(tree.status().unwrap().ends_with(", top of the tree"));
 }
+
+/// "name, level, position of siblings, state" of each item.
+fn item_lines(items: &[TreeItem]) -> Vec<String> {
+    items
+        .iter()
+        .map(|i| {
+            let state = i.state.words().unwrap_or("plain");
+            format!(
+                "{} {} {}/{} {:?} {state}",
+                i.name, i.level, i.position, i.siblings, i.expanded
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn the_items_say_name_parent_place_and_state_apart() {
+    let (mut tree, _) = opened_at_docs();
+    let items = tree.items(0..5);
+    let top = local("/").to_string();
+    assert_eq!(
+        item_lines(&items),
+        [
+            format!("{top} 1 0/1 Some(true) plain"),
+            "docs 2 0/2 Some(true) plain".to_owned(),
+            "2026 3 0/2 Some(false) plain".to_owned(),
+            "notes 3 1/2 Some(false) plain".to_owned(),
+            "music 2 1/2 Some(false) plain".to_owned(),
+        ]
+    );
+    assert_eq!(items[0].parent, None);
+    assert_eq!(items[1].parent.as_ref(), Some(&items[0].id));
+    assert_eq!(items[2].parent.as_ref(), Some(&items[1].id));
+    assert_eq!(items[4].parent.as_ref(), Some(&items[0].id));
+    assert_eq!(items[1].folders, 2);
+    // A range past the end, or empty, is no trouble.
+    assert_eq!(tree.items(0..99).len(), 5);
+    assert!(tree.items(7..9).is_empty());
+    // The ancestors above the range come first, outermost first, with
+    // their own index; a sibling above the range does not.
+    let items = tree.items(3..4);
+    let names: Vec<(usize, &str)> = items.iter().map(|i| (i.index, i.name.as_str())).collect();
+    assert_eq!(names, [(0, top.as_str()), (1, "docs"), (3, "notes")]);
+    assert_eq!((items[2].position, items[2].siblings), (1, 2));
+    // Narrowed rows are no tree.
+    assert_eq!(tree.narrow_by('u'), 1);
+    assert!(tree.items(0..5).is_empty());
+}
+
+#[test]
+fn an_item_has_a_word_for_each_state_the_system_has_none_for() {
+    let mut tree = FolderTree::new(Side::Left);
+    let places = tree.open_down_to(&local("/"));
+    tree.reading(1, &places, TreeCancel::new());
+    let child = |name: &str, link| TreeChild {
+        name: name.to_owned(),
+        link,
+    };
+    let children = vec![
+        child("empty", false),
+        child("link", true),
+        child("private", false),
+        child("slow", false),
+    ];
+    let _ = tree.arrived(1, &places[0], Ok(children));
+    for (read, name) in [(2, "empty"), (3, "private"), (4, "slow")] {
+        let at = local(&format!("/{name}"));
+        assert_eq!(tree.open_row(&tree_key(&at)), Some(at.clone()));
+        tree.reading(read, std::slice::from_ref(&at), TreeCancel::new());
+    }
+    let _ = tree.arrived(2, &local("/empty"), kids(&[]));
+    let _ = tree.arrived(3, &local("/private"), Err("access denied".to_owned()));
+    let items = tree.items(1..5);
+    assert_eq!(
+        item_lines(&items)[1..],
+        [
+            "empty 2 0/4 None no folders inside",
+            "link 2 1/4 None link, not followed",
+            "private 2 2/4 None cannot be read",
+            "slow 2 3/4 Some(true) reading",
+        ]
+    );
+    assert!(items[4].reading);
+    assert!(!items[1].reading);
+}
+
+#[test]
+fn a_row_opens_and_closes_by_its_id_and_the_focus_stays() {
+    let (mut tree, _) = opened_at_docs();
+    let (at, music) = (local("/docs/2026"), local("/music"));
+    let (key, docs) = (tree_key(&at), tree_key(&local("/docs")));
+    assert_eq!(tree.open_row(&key), Some(at.clone()));
+    assert_eq!(tree.open_row(&key), None, "open already");
+    tree.reading(2, std::slice::from_ref(&at), TreeCancel::new());
+    let arrived = tree.arrived(2, &at, kids(&["q3"]));
+    assert_eq!(arrived, Arrived::Read { focused: false });
+    assert_eq!(tree.focused_place(), Some(local("/docs")));
+    assert!(tree.close_row(&key));
+    assert!(!tree.close_row(&key), "closed already");
+    assert_eq!(tree.focused_place(), Some(local("/docs")));
+    // A folder the focus is inside takes the focus as it closes.
+    assert!(tree.move_focus(Move::Down));
+    assert_eq!(tree.focused_place(), Some(at));
+    assert!(tree.close_row(&docs));
+    assert_eq!(tree.focused_place(), Some(local("/docs")));
+    assert_eq!(tree.focused_words().unwrap(), "docs, level 2, collapsed");
+    // Nothing for an id the tree does not hold.
+    assert_eq!(tree.open_row("nowhere"), None);
+    assert!(!tree.close_row("nowhere"));
+    assert!(!tree.close_row(&tree_key(&music)));
+}
+
+#[test]
+fn a_folder_closed_while_it_is_read_can_be_opened_again() {
+    let (mut tree, _) = opened_at_docs();
+    let at = local("/docs/2026");
+    let key = tree_key(&at);
+    assert_eq!(tree.open_row(&key), Some(at.clone()));
+    let cancel = TreeCancel::new();
+    tree.reading(2, std::slice::from_ref(&at), cancel.clone());
+    assert!(tree.close_row(&key));
+    assert!(cancel.0.is_cancelled());
+    assert_eq!(tree.arrived(2, &at, kids(&["q3"])), Arrived::Nothing);
+    assert_eq!(tree.open_row(&key), Some(at.clone()));
+    tree.reading(3, std::slice::from_ref(&at), TreeCancel::new());
+    let _ = tree.arrived(3, &at, kids(&["q3"]));
+    assert_eq!(tree.items(2..3).last().map(|i| i.folders), Some(1));
+}
+
+#[test]
+fn a_read_asked_for_by_a_row_is_known_once() {
+    let (mut tree, _) = opened_at_docs();
+    let at = local("/docs/2026");
+    tree.reading(2, std::slice::from_ref(&at), TreeCancel::new());
+    tree.say_if_it_fails(2);
+    assert!(!tree.take_asked(1));
+    assert!(tree.take_asked(2));
+    assert!(!tree.take_asked(2));
+}

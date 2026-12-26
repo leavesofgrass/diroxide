@@ -103,6 +103,17 @@ impl Panels {
         this.widget.shown = shown;
         this.ctx.request_layout();
     }
+
+    /// Puts another box in the folder tree's place: a list where a
+    /// system's tree was, or the other way. A new widget has a new node,
+    /// so no node a screen reader holds changes its role under it.
+    pub fn replace_tree(this: &mut WidgetMut<'_, Self>, tree: NewWidget<TreeBox>) {
+        let old = std::mem::replace(&mut this.widget.tree, tree.to_pod());
+        this.ctx.remove_child(old);
+        this.ctx.children_changed();
+        this.ctx.request_layout();
+        this.ctx.request_accessibility_update();
+    }
 }
 
 /// Lays out one panel in `area`: the sort buttons on top, the list box

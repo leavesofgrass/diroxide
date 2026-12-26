@@ -145,7 +145,7 @@ Folder tree for. One folder tree that follows the active panel, or one for each 
 
 ### tree.roles
 
-Folder tree read as. How the window gives the folder tree to a screen reader: a list whose rows say their level, or the system's tree.
+Folder tree read as. How the window gives the folder tree to a screen reader: a list whose rows say their level, or the system's tree. The tree is given on Windows only: on Linux a screen reader would get no level and no open or closed state from it, and macOS was not measured.
 
 - Holds: one of list or tree.
 - Default: `"list"`.

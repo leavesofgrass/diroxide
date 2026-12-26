@@ -63,6 +63,15 @@ These are for people who build diroxide; the program itself does not change.
 - A command for files says "This row is in the trash. Restore it first." A command for the folder beneath, and a plugin's command, says "This panel shows a list. Open a folder first." No plugin is told of the list.
 - Leaving says "Trash list closed", and the folder is as it was.
 
+### The folder tree as the system's tree, on Windows
+
+- The window now reads the setting "Folder tree read as" (`tree.roles`). With `tree`, on Windows, a screen reader gets the system's tree and tree items: the item's name is the folder's name, and its level, its place among its siblings and whether it is open are values the screen reader says in its own way. The default stays `list`, and the list is as it was. A change in the Settings list takes effect at once. No screen reader has been run on the tree yet.
+- What the system has no value for stays in words after the name: "work, cannot be read", "work, link, not followed", "work, reading", "work, no folders inside".
+- A row that opens or closes is not said again by the live region. After a folder opens it says how many are inside: "2 folders inside".
+- A screen reader's expand and collapse commands open and close a folder and leave the focus where it is. One that fails is said wherever the focus is.
+- While typing narrows the tree it is a list again: "Narrowed: read as a list", and then "Folder tree again".
+- On Linux and macOS the list stays, and one line says so once: "Folder tree: a list on this system".
+
 ### A folder hidden under a plugin's list
 
 - A job into a folder that a plugin's list covers always asks first, even with its confirmation turned off, and names the folder: "Copy 3 items to backup, under the list, 312 bytes?", with the whole path in the first row, "Under the list: D:\backup". This holds for Copy, Move, Pack, Unpack, Make link, Split, Join and Convert. Before, a copy with the confirmation off went there with no word.
