@@ -285,6 +285,19 @@ diro archive pack notes.7z notes.txt todo.txt --level maximum --password
 `diro archive pack ARCHIVE ITEM...` packs the items, and the archive's name gives the format. `ARCHIVE -` reads NUL-separated paths from standard input, or one a line with `--lines`. The options are `--level` (fastest, fast, normal, maximum or ultra), `--password` (asked twice), `--hide-names` for a 7z, `--not-solid` for a 7z, and `--replace`, which sends an old archive of that name to the trash. Without `--replace`, a taken name is kept and the new archive is numbered.
 
 ```bash
+diro archive add course.zip notes.txt week2
+diro archive add course.zip report.txt --into week1 --keep-both --move --yes
+```
+
+`diro archive add ARCHIVE ITEM...` adds files and folders to a zip that is already there. It says what it will do and asks, starting on No. `--yes` skips the question, for scripts. With no terminal to ask in and no `--yes`, the answer is No and nothing is written. `ARCHIVE -` reads the items from standard input, as `pack` does.
+
+- `--into FOLDER` adds into a folder that is in the zip, with `/` between names. Without it, the items go to the top.
+- `--replace`, `--skip` or `--keep-both` says what to do with every file whose name is in the zip already. Without one of them, each such name is said, "Name taken: notes.txt", and nothing is written, even with `--yes`.
+- `--move` removes the items, but only after the new zip is tested and in place. A skipped file stays, and a folder goes only when it is empty. An item inside another archive cannot be moved.
+
+The whole zip is written again beside the old one, tested, and then put in its place. The old zip goes to the trash, and so do moved items: "Sources: 4 in the trash" counts the files and folders. The command keeps no Undo record, so to go back, restore them from the trash. Where a place has no trash, a line says so before the question: "No trash: old copy is not kept" or "No trash: sources removed for good". A zip with a password asks for it in the terminal, and new files are locked with it. Only a zip can be added to.
+
+```bash
 diro archive unpack course.zip --into out
 ```
 

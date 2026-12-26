@@ -984,7 +984,7 @@ fn archive_command() -> Command {
             .help(help)
     };
     Command::new("archive")
-        .about("List, pack, unpack and test archives")
+        .about("List, pack, add to, unpack and test archives")
         .disable_help_subcommand(true)
         .subcommand(
             Command::new("list")
@@ -1018,6 +1018,30 @@ fn archive_command() -> Command {
                 .arg(flag("lines", "With -, read one path a line"))
                 .arg(flag("replace", "Replace an archive of that name"))
                 .arg(archive("The new archive"))
+                .arg(
+                    Arg::new("items")
+                        .required(true)
+                        .num_args(1..)
+                        .value_hint(ValueHint::AnyPath)
+                        .help("What goes in, or - for paths on standard input"),
+                ),
+        )
+        .subcommand(
+            Command::new("add")
+                .about("Add items to a zip; it asks first")
+                .arg(
+                    Arg::new("into")
+                        .long("into")
+                        .value_name("FOLDER")
+                        .help("Add into this folder of the zip"),
+                )
+                .arg(flag("replace", "Replace files whose name is taken"))
+                .arg(flag("skip", "Leave out files whose name is taken"))
+                .arg(flag("keep-both", "Number the files whose name is taken"))
+                .arg(flag("move", "Remove the items once the zip is tested"))
+                .arg(flag("yes", "Add without asking"))
+                .arg(flag("lines", "With -, read one path a line"))
+                .arg(archive("The zip to add to"))
                 .arg(
                     Arg::new("items")
                         .required(true)

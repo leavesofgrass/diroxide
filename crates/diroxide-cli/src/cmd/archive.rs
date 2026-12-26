@@ -1,4 +1,4 @@
-//! `diro archive list|pack|unpack|test`: archives from a shell, in plain
+//! `diro archive list|pack|add|unpack|test`: archives from a shell, in plain
 //! lines, the name first, everything to standard output in order, as
 //! `diro ls` writes them (W2g, plan commit 55).
 //!
@@ -8,6 +8,8 @@
 //! - `diro archive pack ARCHIVE ITEM...` packs into a new archive whose
 //!   format comes from its name; `diro archive pack ARCHIVE -` packs the
 //!   NUL-separated paths on standard input (`--lines` for one a line).
+//! - `diro archive add ARCHIVE ITEM...` adds to a zip that is there; it
+//!   asks first, and `--move` removes the items afterwards ([`add`]).
 //! - `diro archive unpack ARCHIVE [--into FOLDER]` unpacks into the
 //!   current folder, or FOLDER, with a folder named after the archive when
 //!   it holds several things at its top.
@@ -60,6 +62,10 @@ use serde_json::json;
 use crate::CliError;
 use crate::cmd::ls::Separator;
 use crate::open::current_place;
+
+pub mod add;
+
+use add::{AddArgs, parse_add};
 
 // ---------------------------------------------------------------------
 // Who answers: the terminal, or nobody.
@@ -386,6 +392,9 @@ pub struct Session<'a> {
     /// The helper programs: 7-Zip for a RAR and the other formats it
     /// reads (alpha 4, lane AW); none in tests.
     pub tools: Arc<dyn diroxide_vfs::ToolRunner>,
+    /// The folders no Move may take away, nor one that holds them: the
+    /// home, config and state folders.
+    pub protected: Vec<Place>,
 }
 
 impl std::fmt::Debug for Session<'_> {
@@ -428,6 +437,19 @@ pub fn tools_here() -> diroxide_tools::ToolRegistry {
     }
 }
 
+/// The folders a Move never takes away: home, config and state, as the
+/// panels protect them.
+fn protected_here() -> Vec<Place> {
+    let mut folders: Vec<_> = std::env::home_dir().into_iter().collect();
+    if let Some(paths) = crate::open::paths(false) {
+        folders.extend([paths.config_dir, paths.state_dir]);
+    }
+    folders
+        .iter()
+        .filter_map(|folder| Place::parse(folder.to_str()?).ok())
+        .collect()
+}
+
 /// Runs `body` with a session over the real places, the local clock, the
 /// current folder and the terminal.
 pub fn with_terminal<T>(
@@ -447,6 +469,7 @@ pub fn with_terminal<T>(
         progress: io::stderr().is_terminal(),
         presets,
         tools: Arc::new(tools_here()),
+        protected: protected_here(),
     };
     body(&session)
 }
@@ -667,6 +690,8 @@ pub enum ArchiveArgs {
     List(ListArgs),
     /// Pack into a new archive.
     Pack(PackArgs),
+    /// Add to a zip.
+    Add(AddArgs),
     /// Unpack.
     Unpack(UnpackArgs),
     /// Read and check every member.
@@ -678,12 +703,14 @@ pub enum ArchiveArgs {
 /// The help for `diro archive`, one usage a line, meaning first.
 pub fn help_text() -> String {
     [
-        "diro archive: list, pack, unpack and test archives, one line each.",
+        "diro archive: list, pack, add to, unpack and test archives.",
         "",
         "Usage:",
         "diro archive list PLACE           list every member, the path first",
         "diro archive pack ARCHIVE ITEM... pack items; the name gives the format",
         "diro archive pack ARCHIVE -       pack the NUL-separated paths on input",
+        "diro archive add ARCHIVE ITEM...  add items to a zip; it asks first",
+        "diro archive add ARCHIVE -        add the NUL-separated paths on input",
         "diro archive unpack ARCHIVE       unpack into the current folder",
         "diro archive test ARCHIVE         read every member and check it",
         "",
@@ -704,11 +731,21 @@ pub fn help_text() -> String {
         "--lines            with -, read one path a line instead of NUL",
         "--replace          replace an archive of that name; the old goes to the trash",
         "",
+        "Options for add:",
+        "--into FOLDER      add into this folder of the zip, as week1/notes",
+        "--replace          replace every file whose name is in the zip already",
+        "--skip             leave out every file whose name is in the zip already",
+        "--keep-both        add such a file under a numbered name",
+        "--move             remove the items once the new zip is tested",
+        "--yes              add without asking, for scripts",
+        "--lines            with -, read one path a line instead of NUL",
+        "",
         "Options for unpack:",
         "--into FOLDER      unpack there instead of the current folder",
         "--replace          replace files of the same name; the old go to the trash",
         "",
-        "A taken name is kept and the new one numbered, unless --replace.",
+        "Pack and unpack keep a taken name and number the new one, unless",
+        "--replace. Add writes nothing until told what to do with it.",
         "Passwords are asked in the terminal, never on the command line.",
         "",
         "Exit codes:",
@@ -792,11 +829,12 @@ pub fn parse(args: &[String]) -> Result<ArchiveArgs, CliError> {
         "--help" | "-h" => Ok(ArchiveArgs::Help),
         "list" | "ls" => parse_list(rest),
         "pack" => parse_pack(rest),
+        "add" => parse_add(rest),
         "unpack" => parse_unpack(rest),
         "test" => parse_test(rest),
         other if other.starts_with('-') => Err(CliError::UnknownOption(other.to_owned())),
         other => Err(CliError::Failed(format!(
-            "archive has no subcommand {other}; use list, pack, unpack or test"
+            "archive has no subcommand {other}; use list, pack, add, unpack or test"
         ))),
     }
 }
@@ -858,12 +896,36 @@ fn parse_pack(args: &[String]) -> Result<ArchiveArgs, CliError> {
             Arg::Positional(text) => positionals.push(text.to_owned()),
         }
     }
-    let Some((archive, items)) = positionals.split_first() else {
-        return Err(CliError::Missing("archive pack".to_owned()));
-    };
-    if items.is_empty() {
-        return Err(CliError::Missing("archive pack".to_owned()));
+    let (archive, items, stdin) = sources_from(&positionals, lines, "archive pack")?;
+    if hide_names && !password {
+        return Err(CliError::Failed(
+            "--hide-names needs --password: the names are hidden behind it".to_owned(),
+        ));
     }
+    Ok(ArchiveArgs::Pack(PackArgs {
+        archive,
+        items,
+        stdin,
+        level,
+        password,
+        hide_names,
+        not_solid,
+        replace,
+    }))
+}
+
+/// The archive, the items and where they are read from, out of the
+/// positionals of `pack` and `add`: the items are empty when `-` stands
+/// alone for standard input, one a line with `lines`, else NUL-separated.
+fn sources_from(
+    positionals: &[String],
+    lines: bool,
+    command: &str,
+) -> Result<(String, Vec<String>, Option<Separator>), CliError> {
+    let (archive, items) = match positionals.split_first() {
+        Some((archive, items)) if !items.is_empty() => (archive, items),
+        _ => return Err(CliError::Missing(command.to_owned())),
+    };
     let stdin = match items {
         [one] if one == "-" => Some(if lines {
             Separator::Lines
@@ -883,25 +945,12 @@ fn parse_pack(args: &[String]) -> Result<ArchiveArgs, CliError> {
             "--lines only works with -, which reads the items from standard input".to_owned(),
         ));
     }
-    if hide_names && !password {
-        return Err(CliError::Failed(
-            "--hide-names needs --password: the names are hidden behind it".to_owned(),
-        ));
-    }
-    Ok(ArchiveArgs::Pack(PackArgs {
-        archive: archive.clone(),
-        items: if stdin.is_some() {
-            Vec::new()
-        } else {
-            items.to_vec()
-        },
-        stdin,
-        level,
-        password,
-        hide_names,
-        not_solid,
-        replace,
-    }))
+    let items = if stdin.is_some() {
+        Vec::new()
+    } else {
+        items.to_vec()
+    };
+    Ok((archive.clone(), items, stdin))
 }
 
 fn parse_unpack(args: &[String]) -> Result<ArchiveArgs, CliError> {
@@ -974,6 +1023,7 @@ pub fn run_with(
         }
         ArchiveArgs::List(list_args) => list(list_args, out, session)?,
         ArchiveArgs::Pack(pack_args) => pack(pack_args, input, out, session)?,
+        ArchiveArgs::Add(add_args) => add::add(add_args, input, out, session)?,
         ArchiveArgs::Unpack(unpack_args) => unpack(unpack_args, out, session)?,
         ArchiveArgs::Test(archive) => test(archive, out, session)?,
     };
@@ -1222,11 +1272,28 @@ fn capitalized(text: &str) -> String {
     }
 }
 
-/// The items of a pack from standard input: NUL-separated by default,
-/// one a line with `--lines`, as `diro ls -` reads them.
+/// What a list on standard input says when it cannot be used.
+struct ListWords {
+    /// The verb: "Could not pack item 3: ...".
+    verb: &'static str,
+    /// The sentence that nothing was done.
+    nothing: &'static str,
+    /// The line for an empty list.
+    empty: &'static str,
+}
+
+const PACK_WORDS: ListWords = ListWords {
+    verb: "pack",
+    nothing: "Nothing was packed.",
+    empty: "List is empty. Nothing to pack.",
+};
+
+/// The items of a pack or an add from standard input: NUL-separated by
+/// default, one a line with `--lines`, as `diro ls -` reads them.
 fn stdin_items(
     input: &mut dyn Read,
     separator: Separator,
+    words: &ListWords,
     out: &mut dyn Write,
 ) -> Result<Option<Vec<String>>, CliError> {
     let mut bytes = Vec::new();
@@ -1235,7 +1302,10 @@ fn stdin_items(
         .read_to_end(&mut bytes)
         .map_err(|e| CliError::Failed(format!("standard input could not be read: {e}")))?;
     if bytes.len() as u64 > crate::cmd::ls::MAX_LIST_BYTES {
-        line(out, "List is too long: over 64 MB. Nothing was packed.")?;
+        line(
+            out,
+            &format!("List is too long: over 64 MB. {}", words.nothing),
+        )?;
         return Ok(None);
     }
     let pieces: Vec<&[u8]> = match separator {
@@ -1266,8 +1336,10 @@ fn stdin_items(
                 line(
                     out,
                     &format!(
-                        "Could not pack item {}: the name is not valid Unicode. Nothing was packed.",
-                        n + 1
+                        "Could not {} item {}: the name is not valid Unicode. {}",
+                        words.verb,
+                        n + 1,
+                        words.nothing
                     ),
                 )?;
                 return Ok(None);
@@ -1275,7 +1347,7 @@ fn stdin_items(
         }
     }
     if items.is_empty() {
-        line(out, "List is empty. Nothing to pack.")?;
+        line(out, words.empty)?;
         return Ok(None);
     }
     Ok(Some(items))
@@ -1327,7 +1399,7 @@ fn pack(
         )));
     };
     let texts = match args.stdin {
-        Some(separator) => match stdin_items(input, separator, out)? {
+        Some(separator) => match stdin_items(input, separator, &PACK_WORDS, out)? {
             Some(items) => items,
             None => return Ok(1),
         },
@@ -1667,6 +1739,7 @@ pub(crate) mod tests {
             progress: false,
             presets: builtin_split_presets(),
             tools: Arc::new(diroxide_vfs::NoTools),
+            protected: Vec::new(),
         }
     }
 

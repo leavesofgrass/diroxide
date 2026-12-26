@@ -51,6 +51,7 @@ These are for people who build diroxide; the program itself does not change.
 - The plan names every file whose name is taken before anything is written, and takes Replace, Skip or Keep both for each, or one answer for the rest. Folders of the same name merge. A file and a folder of the same name never replace each other: the new one is skipped, and the question says so.
 - An add rewrites the whole zip beside the old one, tests it, and then takes its place; the old copy goes to the trash, so Undo brings it back. A cancel or a failure leaves the zip as it was.
 - When the zip holds a locked file, new files are locked with the zip's password, and every old file stays as it was, locked or plain. Locked files copied out of another archive into a zip with no password are written unlocked, and the question says how many.
+- `diro archive add ARCHIVE ITEM...` does the same from a shell. It says its plan and asks first; `--yes` skips the question, for scripts. `--into` names a folder in the zip, and `--replace`, `--skip` or `--keep-both` answers every taken name: without one, the names are said and nothing is written. `--move` removes the items after the new zip is tested and in place. It keeps no Undo record, so its lines say where the old zip and the moved items went.
 
 ### A folder hidden under a plugin's list
 
