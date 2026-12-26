@@ -5,7 +5,15 @@
 //! watch) and shows again when the list is left; the list is never saved
 //! in the session or the history.
 //!
-//! What the owner hears (every line meaning first, the plugin's name
+//! A built-in list (lane LP1; the trash is the first, see
+//! [`trash_ui`](super::trash_ui)) is served here too: the moves, the
+//! marks, the sort, the filter, the refusals, the title and the leaving
+//! are one mechanism ([`ListOver`]). The functions named `panel_list_*`
+//! and `list_*` serve either kind; those that name a lister, a plugin or
+//! its command serve a plugin's alone. No plugin hears of a built-in
+//! list, and no plugin command runs from a panel that shows one.
+//!
+//! What the owner hears of a plugin's list (every line meaning first, the plugin's name
 //! last, answer 90):
 //!
 //! - On open, the landing line: "Changed files, 2 rows, left panel
@@ -41,6 +49,7 @@ use crate::commands::ids;
 use crate::dialog::Dialog;
 use crate::entry::{CompletionSource, EntryField};
 use crate::keymap::Lookup;
+use crate::list_over::{BuiltIn, ListOver};
 use crate::panel::place_leaf;
 use crate::plugins::lister::{Lister, PanelList};
 use crate::plugins::{PluginRequest, registry};
@@ -88,7 +97,7 @@ pub(super) fn under_list_words(text: &str, destination: &Place, before: Option<&
     }
 }
 
-/// The commands a plugin list refuses with "This row is not a file.":
+/// The commands a list refuses, a plugin's with "This row is not a file.":
 /// every one that acts on files, and those that work on the folder
 /// beneath the list, which the owner cannot see while the list is up.
 fn acts_on_files(action: Action) -> bool {
@@ -132,8 +141,33 @@ fn acts_on_files(action: Action) -> bool {
     )
 }
 
-/// Whether a command outside the panel's own routes runs while a plugin
-/// list is up: the menus, the dialogs' answers, the keys, the jobs, the
+/// Whether a refused command acts on the row under the cursor or the
+/// marked ones, rather than on the folder beneath: a built-in list says
+/// what its rows are for the first, and that it hides a folder for the
+/// second.
+fn acts_on_rows(id: &CommandId, action: Option<Action>) -> bool {
+    match action {
+        Some(action) => !matches!(
+            action,
+            Action::MakeFolder
+                | Action::RunCommand
+                | Action::Paste
+                | Action::SelectPattern
+                | Action::UnselectPattern
+                | Action::SelectRestore
+                | Action::ToggleHidden
+                | Action::QuickView
+        ),
+        None => {
+            let space = id.as_str().split('.').next().unwrap_or_default();
+            matches!(space, "file" | "label" | "type" | "rename")
+                || [ids::BOOKMARK_ITEM, ids::COMPARE_FILES, ids::REVIEW_PICTURES].contains(id)
+        }
+    }
+}
+
+/// Whether a command outside the panel's own routes runs while a list is
+/// up: the menus, the dialogs' answers, the keys, the jobs, the
 /// plugins and the components, and the lists that open over the panels
 /// (the trash, the volumes, the bookmarks, the labels, the history, find
 /// and the saved searches). The rest work on the files or the folder
@@ -171,13 +205,15 @@ fn passes(id: &CommandId) -> bool {
 impl App {
     // ---- The panel's commands and keys in a list ----
 
-    /// A command while a plugin list is up in the active panel: its own
-    /// moves, marks, Enter, sort, filter, reload, leaving and Say Status;
-    /// a refusal in words for the file commands; `None` for the commands
-    /// that run as they always do (the menus, Switch panels, a plugin's own
-    /// command, which the catalog refuses on rows that are not files).
-    /// Say Other Panel speaks of a list in the other panel too.
-    pub(super) fn plugin_list_dispatch(
+    /// A command while a list is up in the active panel: its own moves,
+    /// marks, Enter, sort, filter, reload, leaving and Say Status; a
+    /// refusal in words for the file commands; `None` for the commands
+    /// that run as they always do (the menus, Switch panels). A plugin's
+    /// command goes on over a plugin's list, where the catalog refuses it
+    /// on rows that are not files; over a built-in list it is refused
+    /// here, before anything of the panel is told to it. Say Other Panel
+    /// speaks of a list in the other panel too.
+    pub(super) fn panel_list_dispatch(
         &mut self,
         command: &Command,
         action: Option<Action>,
@@ -186,15 +222,19 @@ impl App {
             return None;
         }
         let side = self.active;
-        if action == Some(Action::SayOther) && self.panel(side.other()).plugin_list().is_some() {
+        if action == Some(Action::SayOther) && self.panel(side.other()).shows_list() {
             return Some(self.say_other_list(side.other()));
         }
-        self.panel(side).plugin_list()?;
-        if registry::is_plugin_command(&command.id) || command.id == ids::PLUGINS {
+        let built_in = self.panel(side).list_over()?.built_in().map(|l| l.kind());
+        if command.id == ids::PLUGINS {
             return None;
         }
+        if registry::is_plugin_command(&command.id) {
+            return built_in.map(|_| vec![self.say(Message::warning(THIS_SHOWS_LIST))]);
+        }
+        let on_rows = acts_on_rows(&command.id, action);
         let Some(action) = action else {
-            return (!passes(&command.id)).then(|| self.not_a_file());
+            return (!passes(&command.id)).then(|| self.list_refuses(side, on_rows));
         };
         Some(match action {
             Action::Focus(movement) => self.list_focus(side, movement),
@@ -204,32 +244,42 @@ impl App {
             Action::SelectInvert => self.list_select(side, |list| list.invert_selection()),
             Action::SelectNext => self.list_next_marked(side, true),
             Action::SelectPrevious => self.list_next_marked(side, false),
-            Action::Enter => self.list_activate(side),
+            Action::Enter => match built_in {
+                Some(BuiltIn::Trash) => self.trash_here_enter(side),
+                None => self.list_activate(side),
+            },
+            Action::Trash | Action::DeletePermanently if built_in == Some(BuiltIn::Trash) => {
+                self.trash_here_delete(side)
+            }
             Action::Into => self.list_into(side),
-            Action::Up | Action::Back | Action::Forward => self.leave_plugin_list(side),
-            Action::Reload => self.list_reload(side),
+            Action::Up | Action::Back | Action::Forward => self.leave_panel_list(side),
+            Action::Reload => match built_in {
+                Some(BuiltIn::Trash) => self.trash_here(),
+                None => self.list_reload(side),
+            },
             Action::Sort | Action::SortList => self.list_sort_choices(side),
             Action::Filter => self.list_filter_prompt(side),
             Action::FilterClear => self.list_filter_off(side),
             Action::Cancel => self.list_cancel(side),
             Action::SayStatus => self.list_say_status(side),
             Action::Help => self.list_help(side),
-            action if acts_on_files(action) => self.not_a_file(),
+            action if acts_on_files(action) => self.list_refuses(side, on_rows),
             _ => return None,
         })
     }
 
-    /// A key while a plugin list is up in the active panel, before the
-    /// keymap: the manifest's action keys run their commands, and a letter
-    /// no key takes jumps to the next row that starts with it.
-    pub(super) fn plugin_list_key(&mut self, key: &Key) -> Option<Vec<Effect>> {
+    /// A key while a list is up in the active panel, before the keymap: a
+    /// plugin manifest's action keys run their commands, and a letter no
+    /// key takes jumps to the next row that starts with it.
+    pub(super) fn panel_list_key(&mut self, key: &Key) -> Option<Vec<Effect>> {
         let side = self.active;
-        let shown = self.panel(side).plugin_list()?;
-        let action = shown.lister().view.spec.actions.iter().find_map(|action| {
-            Key::parse(&action.key)
-                .ok()
-                .filter(|k| k == key)
-                .map(|_| (action.command.clone(), action.selection))
+        let action = self.panel(side).list_over()?.plugin().and_then(|shown| {
+            shown.lister().view.spec.actions.iter().find_map(|action| {
+                Key::parse(&action.key)
+                    .ok()
+                    .filter(|k| k == key)
+                    .map(|_| (action.command.clone(), action.selection))
+            })
         });
         if let Some((local, selection)) = action {
             return Some(self.list_command(side, &local, selection != Selection::None));
@@ -248,8 +298,25 @@ impl App {
         vec![self.say(Message::warning(lines::not_a_file()))]
     }
 
+    /// Why a list refuses a command: a plugin's row is not a file; a
+    /// built-in list says what its row is, or that it hides the folder
+    /// the command works in.
+    fn list_refuses(&mut self, side: Side, on_rows: bool) -> Vec<Effect> {
+        let Some(shown) = self.panel(side).built_in_list() else {
+            return self.not_a_file();
+        };
+        let kind = shown.kind();
+        let empty = self.panel(side).shown_list().is_empty();
+        let message = match (on_rows, empty) {
+            (false, _) => Message::warning(THIS_SHOWS_LIST),
+            (true, true) => Message::status(self.panel(side).shown_list().empty_text().to_owned()),
+            (true, false) => Message::warning(kind.row_refusal()),
+        };
+        vec![self.say(message)]
+    }
+
     fn list_focus(&mut self, side: Side, movement: Move) -> Vec<Effect> {
-        let Some(shown) = self.panel_mut(side).plugin_list_mut() else {
+        let Some(shown) = self.panel_mut(side).list_over_mut() else {
             return Vec::new();
         };
         let list = shown.list_mut();
@@ -260,7 +327,9 @@ impl App {
         let moved = list.move_focus(movement);
         let at_end = list.focus_index().map(|i| i + 1) == Some(list.len());
         let line = list.announce_focus();
-        let more = shown.lister().has_more() && !shown.lister().asking;
+        let more = shown
+            .plugin()
+            .is_some_and(|shown| shown.lister().has_more() && !shown.lister().asking);
         let mut effects = if moved {
             vec![
                 Effect::Redraw(Redraw::Panel(side)),
@@ -282,7 +351,7 @@ impl App {
     }
 
     fn list_mark(&mut self, side: Side) -> Vec<Effect> {
-        let Some(shown) = self.panel_mut(side).plugin_list_mut() else {
+        let Some(shown) = self.panel_mut(side).list_over_mut() else {
             return Vec::new();
         };
         let list = shown.list_mut();
@@ -300,23 +369,25 @@ impl App {
         side: Side,
         change: impl FnOnce(&mut diroxide_core::ListModel),
     ) -> Vec<Effect> {
-        let Some(shown) = self.panel_mut(side).plugin_list_mut() else {
+        let Some(shown) = self.panel_mut(side).list_over_mut() else {
             return Vec::new();
         };
         change(shown.list_mut());
+        let (one, many) = shown.noun();
         let marked = shown.list().selected_count() as u64;
         let text = if marked == 0 {
             "Nothing selected".to_owned()
         } else {
-            format!("{} selected", count(marked, "row", "rows"))
+            format!("{} selected", count(marked, one, many))
         };
         vec![self.redraw_panel(side), self.say(Message::info(text))]
     }
 
     fn list_next_marked(&mut self, side: Side, forward: bool) -> Vec<Effect> {
-        let Some(shown) = self.panel_mut(side).plugin_list_mut() else {
+        let Some(shown) = self.panel_mut(side).list_over_mut() else {
             return Vec::new();
         };
+        let (one, _) = shown.noun();
         let list = shown.list_mut();
         let focus = list.focus_index().unwrap_or(0);
         let rows = list.rows();
@@ -335,21 +406,18 @@ impl App {
                 ]
             }
             None => {
-                let text = if forward {
-                    "No selected row below"
-                } else {
-                    "No selected row above"
-                };
-                vec![self.say(Message::status(text))]
+                let way = if forward { "below" } else { "above" };
+                vec![self.say(Message::status(format!("No selected {one} {way}")))]
             }
         }
     }
 
-    /// A letter in a plugin list: the next row that starts with it.
+    /// A letter in a list: the next row that starts with it.
     fn list_row_letter(&mut self, side: Side, letter: char) -> Vec<Effect> {
-        let Some(shown) = self.panel_mut(side).plugin_list_mut() else {
+        let Some(shown) = self.panel_mut(side).list_over_mut() else {
             return Vec::new();
         };
+        let (one, _) = shown.noun();
         let list = shown.list_mut();
         if list.letter_jump(letter) {
             let line = list.announce_focus();
@@ -358,22 +426,25 @@ impl App {
                 Effect::Announce(Message::status(line)),
             ];
         }
-        vec![self.say(Message::status(format!("No row starts with {letter}")))]
+        vec![self.say(Message::status(format!("No {one} starts with {letter}")))]
     }
 
-    /// Right in a plugin list: a row is not a folder to go into.
+    /// Right in a list: a row is not a folder to go into.
     fn list_into(&mut self, side: Side) -> Vec<Effect> {
-        let Some(shown) = self.panel(side).plugin_list() else {
+        let Some(shown) = self.panel(side).list_over() else {
             return Vec::new();
         };
+        let what = shown
+            .built_in()
+            .map_or("a plugin list row", |shown| shown.kind().row_words());
         let text = match shown.list().focused() {
-            Some(row) => format!("Not a folder: {}, a plugin list row", row.label),
+            Some(row) => format!("Not a folder: {}, {what}", row.label),
             None => shown.list().empty_text().to_owned(),
         };
         vec![self.say(Message::info(text))]
     }
 
-    /// Escape in a plugin list: the job in front stops first, then the
+    /// Escape in a list: the job in front stops first, then the
     /// list's filter comes off, and with nothing else to cancel the list
     /// is left.
     fn list_cancel(&mut self, side: Side) -> Vec<Effect> {
@@ -382,46 +453,41 @@ impl App {
         }
         let filtered = self
             .panel(side)
-            .plugin_list()
-            .is_some_and(|shown| shown.lister().filter.is_some());
+            .list_over()
+            .is_some_and(|shown| shown.filter().is_some());
         if filtered {
             return self.list_filtered(side, "");
         }
-        self.leave_plugin_list(side)
+        self.leave_panel_list(side)
     }
 
-    /// Say Status in a plugin list: the selection first when there is one,
-    /// the list and its count, the focus and its position, its filter and
-    /// sort, the plugin's name, then the jobs.
+    /// Say Status in a list: the selection first when there is one, the
+    /// list and its count, the focus and its position, its filter and
+    /// sort, a plugin's name, then the jobs.
     fn list_say_status(&mut self, side: Side) -> Vec<Effect> {
-        let Some(shown) = self.panel(side).plugin_list() else {
+        let Some(shown) = self.panel(side).list_over() else {
             return Vec::new();
         };
         let list = shown.list();
         let selected = list.selected_count();
+        let what = shown.title_and_count();
         let mut text = if selected > 0 {
-            format!(
-                "{selected} selected. {}, {}",
-                shown.bare_title(),
-                shown.rows_words()
-            )
+            format!("{selected} selected. {what}")
+        } else if shown.built_in().is_some_and(|shown| shown.has_nothing()) {
+            what
         } else {
-            format!(
-                "{}, {}, no selection",
-                shown.bare_title(),
-                shown.rows_words()
-            )
+            format!("{what}, no selection")
         };
         if let Some(row) = list.focused() {
             text.push_str(&format!(", on {}, {}", row.label, list.position_text()));
         }
-        if let Some(filter) = &shown.lister().filter {
+        if let Some(filter) = shown.filter() {
             text.push_str(&format!(", filter {filter}"));
         }
-        if let Some(sort) = shown.lister().sort_words() {
+        if let Some(sort) = shown.sort_words() {
             text.push_str(&format!(", {sort}"));
         }
-        text.push_str(&format!(" ({})", shown.plugin()));
+        let mut text = shown.with_source(text);
         for job in self.jobs.ids() {
             if let Some(detail) = self.jobs.detail(job) {
                 text.push_str(&format!(". {detail}"));
@@ -430,29 +496,25 @@ impl App {
         vec![self.say(Message::info(text))]
     }
 
-    /// Say Other Panel when the other panel shows a plugin list.
+    /// Say Other Panel when the other panel shows a list.
     fn say_other_list(&mut self, side: Side) -> Vec<Effect> {
-        let Some(shown) = self.panel(side).plugin_list() else {
+        let Some(shown) = self.panel(side).list_over() else {
             return Vec::new();
         };
         let list = shown.list();
-        let mut text = format!(
-            "Other panel: {}, {}",
-            shown.bare_title(),
-            shown.rows_words()
-        );
+        let mut text = format!("Other panel: {}", shown.title_and_count());
         if let Some(row) = list.focused() {
             text.push_str(&format!(", on {}, {}", row.spoken(), list.position_text()));
         }
-        text.push_str(&format!(" ({})", shown.plugin()));
+        let text = shown.with_source(text);
         vec![self.say(Message::info(text))]
     }
 
-    /// F1 in a plugin list: its own help first, then the keys.
+    /// F1 in a list: its own help first, then the keys.
     fn list_help(&mut self, side: Side) -> Vec<Effect> {
         let first = self
             .panel(side)
-            .plugin_list()
+            .list_over()
             .map(|shown| shown.list().help().to_owned())
             .unwrap_or_default();
         let list = self.keyboard_list(first);
@@ -469,19 +531,13 @@ impl App {
     /// lister's own keys: "Enter runs the plugin's command, Space marks,
     /// Left or Backspace leaves the list, ...".
     fn list_help_text(&self, view: &ListerView) -> String {
-        let mut parts = Vec::new();
-        for (id, words) in [
+        let mut parts = self.keys_and_words(&[
             (ids::ENTER, "runs the plugin's command"),
             (ids::SELECT_TOGGLE, "marks"),
             (ids::SORT_LIST, "sorts by its columns"),
             (ids::FILTER, "filters its rows"),
             (ids::RELOAD, "asks for the rows again"),
-        ] {
-            let key = self.keymap.key_text(&id);
-            if !key.is_empty() {
-                parts.push(format!("{key} {words}"));
-            }
-        }
+        ]);
         for action in &view.spec.actions {
             let Ok(key) = Key::parse(&action.key) else {
                 continue;
@@ -495,6 +551,22 @@ impl App {
                 crate::keymap::written(&key, self.keymap.platform())
             ));
         }
+        self.help_with_leaving(parts)
+    }
+
+    /// Each command's key with what it does, a command with no key left
+    /// out: "Enter offers Restore".
+    pub(super) fn keys_and_words(&self, commands: &[(CommandId, &str)]) -> Vec<String> {
+        commands
+            .iter()
+            .map(|(id, words)| (self.keymap.key_text(id), words))
+            .filter(|(key, _)| !key.is_empty())
+            .map(|(key, words)| format!("{key} {words}"))
+            .collect()
+    }
+
+    /// A list's help, how it is left said last.
+    pub(super) fn help_with_leaving(&self, mut parts: Vec<String>) -> String {
         let up = self.keymap.keys_text(&ids::UP);
         if !up.is_empty() {
             parts.push(format!("{up} leaves the list"));
@@ -504,19 +576,20 @@ impl App {
 
     // ---- The title line, the status line and the landing words ----
 
-    /// The title line while the active panel shows a plugin list: the
-    /// list's title, the panel, its filter and sort, the plugin's name
-    /// last: "Changed files, left panel, sorted by lines (Changed files)".
-    pub(super) fn plugin_list_title(&self, cells: usize) -> Option<String> {
-        let shown = self.active_panel().plugin_list()?;
+    /// The title line while the active panel shows a list: the list's
+    /// title, the panel, its filter and sort, a plugin's name last:
+    /// "Changed files, left panel, sorted by lines (Changed files)",
+    /// "Trash, left panel, sorted by deleted time".
+    pub(super) fn panel_list_title(&self, cells: usize) -> Option<String> {
+        let shown = self.active_panel().list_over()?;
         let mut text = format!("{}, {} panel", shown.bare_title(), self.active.word());
-        if let Some(filter) = &shown.lister().filter {
+        if let Some(filter) = shown.filter() {
             text.push_str(&format!(", filter {filter}"));
         }
-        if let Some(sort) = shown.lister().sort_words() {
+        if let Some(sort) = shown.sort_words() {
             text.push_str(&format!(", {sort}"));
         }
-        text.push_str(&format!(" ({})", shown.plugin()));
+        let text = shown.with_source(text);
         Some(text.chars().take(cells).collect())
     }
 
@@ -525,7 +598,7 @@ impl App {
     /// Whether a panel's folder is hidden under a list: the one place that
     /// tells, for every command that would use that folder.
     pub(super) fn folder_under_list(&self, side: Side) -> bool {
-        self.panel(side).plugin_list().is_some()
+        self.panel(side).shows_list()
     }
 
     /// Whether a job into this folder writes under a list: it is the
@@ -552,10 +625,11 @@ impl App {
     }
 
     /// The status line with no message while the active panel shows a
-    /// plugin list: "Changed files, 2 rows, 1 selected".
-    pub(super) fn plugin_list_status_line(&self) -> Option<String> {
-        let shown = self.active_panel().plugin_list()?;
-        let mut line = format!("{}, {}", shown.bare_title(), shown.rows_words());
+    /// list: "Changed files, 2 rows, 1 selected", "Trash, 12 items, 2
+    /// selected".
+    pub(super) fn panel_list_status_line(&self) -> Option<String> {
+        let shown = self.active_panel().list_over()?;
+        let mut line = shown.title_and_count();
         let selected = shown.list().selected_count();
         if selected > 0 {
             line.push_str(&format!(", {selected} selected"));
@@ -563,16 +637,11 @@ impl App {
         Some(line)
     }
 
-    /// A panel as Switch panels says it: a plugin list's title, its count
-    /// and its plugin, or `None` for a folder.
-    pub(super) fn plugin_list_words(&self, side: Side) -> Option<String> {
-        let shown = self.panel(side).plugin_list()?;
-        Some(format!(
-            "{}, {} ({})",
-            shown.bare_title(),
-            shown.rows_words(),
-            shown.plugin()
-        ))
+    /// A panel as Switch panels says it: a list's title and its count, a
+    /// plugin's name last, or `None` for a folder.
+    pub(super) fn panel_list_words(&self, side: Side) -> Option<String> {
+        let shown = self.panel(side).list_over()?;
+        Some(shown.with_source(shown.title_and_count()))
     }
 
     // ---- Opening, finding and leaving ----
@@ -650,18 +719,23 @@ impl App {
         vec![Effect::Redraw(Redraw::All), self.say(Message::info(line))]
     }
 
-    fn tell_closed(&mut self, old: &PanelList) {
+    /// Tells a plugin that its list closed; a built-in list has nobody to
+    /// tell.
+    pub(super) fn tell_closed(&mut self, old: &ListOver) {
+        let Some(old) = old.plugin() else {
+            return;
+        };
         self.request(Request::Plugins(Box::new(PluginRequest::ListerClosed {
             plugin: old.plugin_id().to_owned(),
             lister: old.id().to_owned(),
         })));
     }
 
-    /// Takes a panel's plugin list away, telling its plugin
+    /// Takes a panel's list away, telling its plugin when it is one's
     /// (`lister/closed`); `said` says "Plugin list closed (Changed
-    /// files)". Nothing when the panel shows none.
-    pub(super) fn close_plugin_list(&mut self, side: Side, said: bool) -> Vec<Effect> {
-        let Some(old) = self.panel_mut(side).take_plugin_list() else {
+    /// files)" or "Trash list closed". Nothing when the panel shows none.
+    pub(super) fn close_panel_list(&mut self, side: Side, said: bool) -> Vec<Effect> {
+        let Some(old) = self.panel_mut(side).take_list_over() else {
             return Vec::new();
         };
         self.tell_closed(&old);
@@ -671,16 +745,19 @@ impl App {
             effects.push(Effect::Redraw(Redraw::TitleLine));
         }
         if said {
-            let line = lines::with_source("Plugin list closed", old.plugin());
+            let line = match &old {
+                ListOver::Plugin(old) => lines::with_source("Plugin list closed", old.plugin()),
+                ListOver::BuiltIn(old) => format!("{} list closed", old.kind().title()),
+            };
             effects.push(self.say(Message::info(line)));
         }
         effects
     }
 
-    /// Leaves a plugin list: it closes, and the folder beneath is said as
-    /// when it was landed in.
-    fn leave_plugin_list(&mut self, side: Side) -> Vec<Effect> {
-        let mut effects = self.close_plugin_list(side, true);
+    /// Leaves a list: it closes, and the folder beneath is said as when it
+    /// was landed in.
+    fn leave_panel_list(&mut self, side: Side) -> Vec<Effect> {
+        let mut effects = self.close_panel_list(side, true);
         let line = self.folder_landing(side);
         effects.push(Effect::Redraw(Redraw::All));
         effects.push(self.say(Message::info(line)));
@@ -689,17 +766,17 @@ impl App {
 
     // ---- Sort, filter and rows ----
 
-    /// Changes a panel's plugin list and says the change, then the focus:
+    /// Changes a panel's list and says the change, then the focus:
     /// "Sorted by lines. b.txt, state Modified, lines 12, 2 of 2".
     fn list_change(
         &mut self,
         side: Side,
-        change: impl FnOnce(&mut Lister) -> String,
+        change: impl FnOnce(&mut ListOver) -> String,
     ) -> Vec<Effect> {
-        let Some(shown) = self.panel_mut(side).plugin_list_mut() else {
+        let Some(shown) = self.panel_mut(side).list_over_mut() else {
             return Vec::new();
         };
-        let sentence = shown.change(change);
+        let sentence = change(shown);
         let line = format!("{sentence}. {}", shown.list().announce_focus());
         vec![
             Effect::Redraw(Redraw::Panel(side)),
@@ -709,11 +786,7 @@ impl App {
     }
 
     fn list_sort_choices(&mut self, side: Side) -> Vec<Effect> {
-        let Some(list) = self
-            .panel(side)
-            .plugin_list()
-            .map(|shown| shown.lister().sort_list())
-        else {
+        let Some(list) = self.panel(side).list_over().map(ListOver::sort_list) else {
             return Vec::new();
         };
         self.open_dialog(
@@ -725,37 +798,35 @@ impl App {
         )
     }
 
-    /// A column chosen in the Sort list of a plugin list.
+    /// A column chosen in the Sort list of a list.
     pub(super) fn list_sorted(&mut self, side: Side, column: &str) -> Vec<Effect> {
-        self.list_change(side, |lister| lister.sort_by(column))
+        self.list_change(side, |shown| shown.sort_by(column))
     }
 
     fn list_filter_prompt(&mut self, side: Side) -> Vec<Effect> {
-        let Some(text) = self
-            .panel(side)
-            .plugin_list()
-            .map(|shown| shown.lister().filter.clone().unwrap_or_default())
-        else {
+        let Some(shown) = self.panel(side).list_over() else {
             return Vec::new();
         };
-        let field = EntryField::new("Filter the rows by", CompletionSource::None).with_text(text);
+        let text = shown.filter().unwrap_or_default().to_owned();
+        let label = format!("Filter the {} by", shown.noun().1);
+        let field = EntryField::new(label, CompletionSource::None).with_text(text);
         self.open_dialog(
             Dialog::edit(field),
             Purpose::Plugin(Box::new(Wants::ListerFilter { side })),
         )
     }
 
-    /// The filter typed for a plugin list: text found in any column; empty
+    /// The filter typed for a list: text found in any column; empty
     /// text takes it off.
     pub(super) fn list_filtered(&mut self, side: Side, text: &str) -> Vec<Effect> {
         let filter = text.trim().to_owned();
-        self.list_change(side, move |lister| {
+        self.list_change(side, move |shown| {
             if filter.is_empty() {
-                lister.filter = None;
+                shown.set_filter(None);
                 "Filter off".to_owned()
             } else {
                 let said = format!("Filter {filter}");
-                lister.filter = Some(filter);
+                shown.set_filter(Some(filter));
                 said
             }
         })
@@ -764,8 +835,8 @@ impl App {
     fn list_filter_off(&mut self, side: Side) -> Vec<Effect> {
         let filtered = self
             .panel(side)
-            .plugin_list()
-            .is_some_and(|shown| shown.lister().filter.is_some());
+            .list_over()
+            .is_some_and(|shown| shown.filter().is_some());
         if filtered {
             return self.list_filtered(side, "");
         }
@@ -990,9 +1061,42 @@ mod tests {
         assert!(!acts_on_files(Action::SwitchPanel));
         assert!(passes(&ids::MENU_FILE));
         assert!(passes(&ids::JOBS_LIST));
+        assert!(passes(&ids::TRASH_BROWSE_HERE));
+        assert!(passes(&ids::TRASH_EMPTY));
         assert!(passes(&ids::FIND));
         assert!(!passes(&ids::LABEL_SET));
         assert!(!passes(&ids::SELECT_BY_KIND));
         assert!(!passes(&ids::WATCH_FOLDER));
+    }
+
+    #[test]
+    fn a_refused_command_is_about_the_rows_or_about_the_folder() {
+        let rows = |id: CommandId| acts_on_rows(&id, super::super::route(&id));
+        for id in [
+            ids::COPY,
+            ids::VIEW,
+            ids::RENAME,
+            ids::CLIPBOARD_COPY,
+            ids::PACK,
+            ids::CHECKSUM,
+            ids::LABEL_SET,
+            ids::OPEN_WITH,
+            ids::TYPE_USER_1,
+        ] {
+            assert!(rows(id.clone()), "{id}");
+        }
+        for id in [
+            ids::CLIPBOARD_PASTE,
+            ids::MAKE_FOLDER,
+            ids::RUN_COMMAND,
+            ids::TOGGLE_HIDDEN,
+            ids::SELECT_BY_KIND,
+            ids::TAB_NEW,
+            ids::COMPARE_FOLDERS,
+            ids::WATCH_FOLDER,
+            ids::FLAT_VIEW,
+        ] {
+            assert!(!rows(id.clone()), "{id}");
+        }
     }
 }

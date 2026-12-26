@@ -69,10 +69,10 @@ impl App {
         if self.locked_tab_moves(side, &place, how) {
             effects.extend(self.leave_locked_tab(side));
         }
-        // A new place closes a plugin list over the panel, saying so; the
+        // A new place closes a list over the panel, saying so; the
         // same place listed again keeps it (lane L).
         if matches!(how, Load::Open | Load::Back | Load::Forward) {
-            effects.extend(self.close_plugin_list(side, true));
+            effects.extend(self.close_panel_list(side, true));
         }
         if &place != self.panel(side).place() {
             self.keep_selection(side);
@@ -255,9 +255,9 @@ impl App {
         }
         let clock = std::sync::Arc::clone(&self.clock);
         let refreshed = self.panels[side.index()].finish(entries, &self.types, clock.as_ref());
-        // Beneath a plugin list the folder's listing is quiet: the list
+        // Beneath a list the folder's listing is quiet: the list
         // is what the owner hears (lane L).
-        let active = side == self.active && self.panel(side).plugin_list().is_none();
+        let active = side == self.active && !self.panel(side).shows_list();
         let mut effects = Vec::new();
         if active || !self.screen_reader {
             effects.push(self.redraw_panel(side));
@@ -424,7 +424,7 @@ impl App {
             return Vec::new();
         }
         let now = self.now();
-        let active = side == self.active && self.panel(side).plugin_list().is_none();
+        let active = side == self.active && !self.panel(side).shows_list();
         let mut effects = Vec::new();
         if active || !self.screen_reader {
             effects.push(self.redraw_panel(side));
@@ -501,7 +501,7 @@ impl App {
             place: Some(place.clone()),
         });
         self.ask_room(side, place);
-        let active = side == self.active && self.panel(side).plugin_list().is_none();
+        let active = side == self.active && !self.panel(side).shows_list();
         let mut effects = Vec::new();
         if active || !self.screen_reader {
             effects.push(self.redraw_panel(side));
@@ -536,8 +536,7 @@ impl App {
     }
 
     pub(super) fn list_progress(&mut self, request: RequestId, so_far: u64) -> Vec<Effect> {
-        let waiting =
-            self.active_panel().waits_for(request) && self.active_panel().plugin_list().is_none();
+        let waiting = self.active_panel().waits_for(request) && !self.active_panel().shows_list();
         if waiting && so_far > 0 && so_far.is_multiple_of(10_000) {
             let text = format!(
                 "Reading folder, {} so far",
@@ -583,7 +582,7 @@ impl App {
         // cache. Saying so would be noise.
         if side != self.active
             || place.kind() == diroxide_core::PlaceKind::Archive
-            || self.panel(side).plugin_list().is_some()
+            || self.panel(side).shows_list()
         {
             return Vec::new();
         }
@@ -620,7 +619,7 @@ impl App {
     /// "Right panel: Backup, 12 items": the panel, its folder's name and
     /// its count.
     fn panel_words(&self, side: Side) -> String {
-        if let Some(words) = self.plugin_list_words(side) {
+        if let Some(words) = self.panel_list_words(side) {
             return words;
         }
         let panel = self.panel(side);
@@ -633,7 +632,7 @@ impl App {
 
     /// A folder's landing line, as when a listing landed in it: "Backup,
     /// 12 items, in D:/work", or inside an archive its own line. Said when
-    /// a plugin list over it is left (lane L).
+    /// a list over it is left (lane L).
     pub(super) fn folder_landing(&self, side: Side) -> String {
         if let Some(line) = self.archive_landing(side) {
             return line;
@@ -705,7 +704,7 @@ impl App {
                 place: Some(place),
             });
         }
-        let leaf = |side: Side| match self.panel(side).plugin_list() {
+        let leaf = |side: Side| match self.panel(side).list_over() {
             Some(shown) => shown.bare_title(),
             None => place_leaf(self.panel(side).place()),
         };

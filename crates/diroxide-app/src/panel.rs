@@ -18,11 +18,11 @@
 //!   so through [`Refreshed`], so the app can announce it.
 //! - Back and forward keep each folder's cursor and marks.
 //! - Names are drawn and said by their display names only.
-//! - A plugin list (lane L) sits over the place without replacing it: the
-//!   place, its rows, its marks and its history stay as they are beneath
-//!   it, every method here keeps speaking of the place, and
-//!   [`Panel::shown_list`] gives the rows the panel shows. The list is
-//!   never saved.
+//! - A list, a plugin's (lane L) or a built-in one (lane LP1), sits over
+//!   the place without replacing it: the place, its rows, its marks and
+//!   its history stay as they are beneath it, every method here keeps
+//!   speaking of the place, and [`Panel::shown_list`] gives the rows the
+//!   panel shows. The list is never saved.
 //!
 //! Wave 1 (W1d) owns this module.
 
@@ -42,6 +42,7 @@ use diroxide_filetype::{CheckSkip, Probe, Special, TypeRegistry, TypeStage, skip
 use diroxide_vfs::Capabilities;
 
 use crate::columns::{ColumnCell, ColumnItem, FieldColumn, Source};
+use crate::list_over::{BuiltInList, ListOver};
 use crate::plugins::lister::PanelList;
 use crate::typing::{TypeAnswer, TypeItem};
 
@@ -427,8 +428,9 @@ pub struct Panel {
     capabilities: Option<Capabilities>,
     watching: Watching,
     listed: bool,
-    /// A plugin's list shown over the place (lane L).
-    plugin_list: Option<Box<PanelList>>,
+    /// A list shown over the place: a plugin's (lane L) or a built-in
+    /// one (lane LP1).
+    over: Option<ListOver>,
     /// The file types' background check (alpha 4, lane TA): which entries
     /// of the listing had their first bytes read, one bit each, beside
     /// [`Panel::all_entries`].
@@ -522,7 +524,7 @@ impl Panel {
             capabilities: None,
             watching: Watching::Unknown,
             listed: false,
-            plugin_list: None,
+            over: None,
             checked: Bits::default(),
             typed_place: None,
             entries_generation: 0,
@@ -570,42 +572,80 @@ impl Panel {
         &mut self.list
     }
 
-    /// The rows the panel shows: a plugin list's when one is over the
-    /// place, the place's own otherwise (lane L).
+    /// The rows the panel shows: those of the list over the place when one
+    /// is, the place's own otherwise (lane L).
     pub fn shown_list(&self) -> &ListModel {
-        match &self.plugin_list {
+        match &self.over {
             Some(shown) => shown.list(),
             None => &self.list,
         }
     }
 
-    /// The plugin list shown over the place, when one is.
+    /// The list shown over the place, a plugin's or a built-in one, when
+    /// one is.
+    pub fn list_over(&self) -> Option<&ListOver> {
+        self.over.as_ref()
+    }
+
+    /// The list shown over the place, to move in it, mark rows or change
+    /// its sort and its filter.
+    pub fn list_over_mut(&mut self) -> Option<&mut ListOver> {
+        self.over.as_mut()
+    }
+
+    /// Whether a list, a plugin's or a built-in one, hides the place.
+    pub fn shows_list(&self) -> bool {
+        self.over.is_some()
+    }
+
+    /// The plugin's list shown over the place, when one is; `None` for a
+    /// built-in list, which no plugin hears of.
     pub fn plugin_list(&self) -> Option<&PanelList> {
-        self.plugin_list.as_deref()
+        self.over.as_ref().and_then(ListOver::plugin)
     }
 
-    /// The plugin list shown over the place, to move in it, mark rows or
-    /// change it.
+    /// The plugin's list shown over the place, to change its rows.
     pub fn plugin_list_mut(&mut self) -> Option<&mut PanelList> {
-        self.plugin_list.as_deref_mut()
+        match self.over.as_mut()? {
+            ListOver::Plugin(shown) => Some(shown),
+            ListOver::BuiltIn(_) => None,
+        }
     }
 
-    /// Shows a plugin list over the place; the list shown before, if any,
-    /// is returned, so its plugin can be told it closed.
-    pub fn show_plugin_list(&mut self, list: PanelList) -> Option<PanelList> {
-        self.plugin_list.replace(Box::new(list)).map(|old| *old)
+    /// The built-in list shown over the place, when one is.
+    pub fn built_in_list(&self) -> Option<&BuiltInList> {
+        self.over.as_ref().and_then(ListOver::built_in)
     }
 
-    /// Takes the plugin list away: the place shows again as it was.
-    pub fn take_plugin_list(&mut self) -> Option<PanelList> {
-        self.plugin_list.take().map(|old| *old)
+    /// The built-in list shown over the place, to change its rows.
+    pub fn built_in_list_mut(&mut self) -> Option<&mut BuiltInList> {
+        match self.over.as_mut()? {
+            ListOver::Plugin(_) => None,
+            ListOver::BuiltIn(shown) => Some(shown),
+        }
+    }
+
+    /// Shows a list over the place; the one shown before, if any, is
+    /// returned, so a plugin can be told that its list closed.
+    pub fn show_list_over(&mut self, list: ListOver) -> Option<ListOver> {
+        self.over.replace(list)
+    }
+
+    /// Shows a plugin's list over the place ([`Panel::show_list_over`]).
+    pub fn show_plugin_list(&mut self, list: PanelList) -> Option<ListOver> {
+        self.show_list_over(ListOver::Plugin(Box::new(list)))
+    }
+
+    /// Takes the list away: the place shows again as it was.
+    pub fn take_list_over(&mut self) -> Option<ListOver> {
+        self.over.take()
     }
 
     /// Sets how many rows Page Up and Page Down move, for the place and
-    /// for a plugin list over it.
+    /// for a list over it.
     pub fn set_page_size(&mut self, rows: usize) {
         self.list.set_page_size(rows);
-        if let Some(shown) = self.plugin_list.as_deref_mut() {
+        if let Some(shown) = &mut self.over {
             shown.list_mut().set_page_size(rows);
         }
     }

@@ -18,7 +18,7 @@ use diroxide_core::{
     Command, ConflictAction, Effect, JobId, JobKind, JobOrigin, JobRequest, ListModel, ListRow,
     Message, Place, Redraw, Side, catalog,
 };
-use diroxide_ops::{JobProgress, JobReport, OpsError, Plan, Preflight};
+use diroxide_ops::{JobProgress, JobReport, OpsError, Plan, Preflight, Step};
 
 use super::plugin_lists::{under_list_row, under_list_words};
 use super::{App, Flow, Purpose, Then, capitalized};
@@ -137,9 +137,7 @@ fn short_question(plan: &Plan) -> Message {
     }
     let destination = plan.facts.destination.clone().or_else(|| {
         plan.steps.iter().find_map(|step| match step {
-            diroxide_ops::Step::Copy { to, .. } | diroxide_ops::Step::Move { to, .. } => {
-                to.parent()
-            }
+            Step::Copy { to, .. } | Step::Move { to, .. } => to.parent(),
             _ => None,
         })
     });
@@ -984,6 +982,25 @@ impl App {
             .filter(|to| to_a_folder && self.goes_under_list(to))
     }
 
+    /// The folders hidden under a list that a restore puts something back
+    /// into, each once: its question names them, so nothing comes back out
+    /// of sight unsaid (lane LP1).
+    fn restored_under_lists(&self, plan: &Plan) -> Vec<Place> {
+        let mut folders: Vec<Place> = Vec::new();
+        for step in &plan.steps {
+            let Step::RestoreItem { item } = step else {
+                continue;
+            };
+            if let Some(folder) = item.original.parent()
+                && !folders.contains(&folder)
+                && self.goes_under_list(&folder)
+            {
+                folders.push(folder);
+            }
+        }
+        folders
+    }
+
     /// A plan whose questions are answered: nothing left to do said, the
     /// typed confirmation of a big plan, the confirmation, or the run.
     fn finish_planning(&mut self, job: JobId, plan: Box<Plan>, forced: bool) -> Vec<Effect> {
@@ -1040,6 +1057,7 @@ impl App {
             };
             let question = with_default_no(question);
             let mut listing: Vec<String> = under.iter().map(under_list_row).collect();
+            listing.extend(self.restored_under_lists(&plan).iter().map(under_list_row));
             listing.extend(confirmation_lines(&plan));
             effects.extend(self.open_dialog(
                 Dialog::Confirm {
@@ -1075,6 +1093,7 @@ impl App {
         let rows = under
             .map(under_list_row)
             .into_iter()
+            .chain(self.restored_under_lists(&plan).iter().map(under_list_row))
             .chain(confirmation_lines(&plan))
             .enumerate()
             .map(|(i, line)| ListRow::new(i.to_string(), line))
@@ -1200,9 +1219,11 @@ impl App {
         });
         let never_ran = self.jobs.waits(report.job);
         let closed = self.forget_job_questions(report.job);
-        // An open trash browser follows a restore or a delete for good
-        // (lane A3).
-        self.trash_job_ended(report.kind);
+        // Every open list of the trash follows a job that changed it
+        // (lanes A3 and LP1).
+        if !never_ran {
+            self.trash_job_ended(&report);
+        }
         self.jobs.finished(FinishedJob {
             job: report.job,
             kind: report.kind,
@@ -1351,7 +1372,15 @@ impl App {
             .filter(|(place, _)| place.parent().as_ref() == Some(&folder))
             .filter_map(|(place, _)| place.name().map(str::to_owned))
             .collect();
-        if report.kind != JobKind::MakeFolder && report.kind != JobKind::Rename && !elsewhere {
+        // A job on the trash's own rows leaves the marks of the folder
+        // beneath the list as they were (lane LP1).
+        let beneath = matches!(report.kind, JobKind::Restore | JobKind::Purge)
+            && self.panel(side).shows_list();
+        if report.kind != JobKind::MakeFolder
+            && report.kind != JobKind::Rename
+            && !elsewhere
+            && !beneath
+        {
             self.keep_selection(side);
             let list = self.panel_mut(side).list_mut();
             list.select_none();

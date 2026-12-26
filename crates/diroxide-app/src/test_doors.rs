@@ -29,10 +29,12 @@
 //! `quiet_runtime` and `quiet_local`.
 
 use std::ffi::OsString;
+use std::ops::ControlFlow;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use diroxide_vfs::Registry;
+use diroxide_core::{Place, Timestamp};
+use diroxide_vfs::{OpContext, PurgeCheck, Registry, TrashBin, TrashId, TrashedItem, VfsError};
 
 use crate::runtime::{Launcher, OpenWithPrograms, Opener, Program, Runtime, SecurityDialog};
 use crate::typing::OpenWithRows;
@@ -192,6 +194,67 @@ impl SecurityDialog for NoStart {
     }
 }
 
+/// A trash held in memory, for a test that lists the trash (lane LP1): it
+/// holds the items it is given and touches no disk, so the computer's own
+/// trash is never read or changed. Give it to the runtime with
+/// `with_trash_bin` before the first command. An item restored or deleted
+/// for good leaves the memory, and nothing else happens.
+#[derive(Debug, Default)]
+pub struct HeldTrash {
+    items: Mutex<Vec<TrashedItem>>,
+}
+
+impl HeldTrash {
+    /// A trash holding these places, each with the time it was deleted.
+    pub fn holding(items: impl IntoIterator<Item = (Place, Timestamp)>) -> Arc<Self> {
+        let items = items
+            .into_iter()
+            .enumerate()
+            .map(|(n, (place, at))| {
+                TrashedItem::new(TrashId::new(format!("held-{n}")), place, Some(at))
+            })
+            .collect();
+        Arc::new(Self {
+            items: Mutex::new(items),
+        })
+    }
+
+    fn take(&self, item: &TrashedItem) -> Result<(), VfsError> {
+        let mut items = self.items.lock().unwrap_or_else(|held| held.into_inner());
+        let at = items
+            .iter()
+            .position(|held| held.id == item.id)
+            .ok_or(VfsError::NotFound)?;
+        items.remove(at);
+        Ok(())
+    }
+}
+
+impl TrashBin for HeldTrash {
+    fn list(
+        &self,
+        _ctx: &OpContext,
+        batch: &mut dyn FnMut(Vec<TrashedItem>) -> ControlFlow<()>,
+    ) -> Result<(), VfsError> {
+        let mut items = self
+            .items
+            .lock()
+            .unwrap_or_else(|held| held.into_inner())
+            .clone();
+        items.sort_by_key(|item| std::cmp::Reverse(item.deleted));
+        let _ = batch(items);
+        Ok(())
+    }
+
+    fn restore(&self, item: &TrashedItem, _ctx: &OpContext) -> Result<(), VfsError> {
+        self.take(item)
+    }
+
+    fn purge(&self, item: &TrashedItem, _ctx: &OpContext) -> Result<PurgeCheck, VfsError> {
+        self.take(item).map(|()| PurgeCheck::Gone)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,7 +364,7 @@ mod tests {
         );
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("no-such-folder-nw2");
         assert!(!folder.exists(), "Stopped: {} exists.", folder.display());
-        let file = diroxide_core::Place::parse(folder.join(MISSING).to_str().unwrap()).unwrap();
+        let file = Place::parse(folder.join(MISSING).to_str().unwrap()).unwrap();
         runtime.execute(&diroxide_core::Effect::OpenExternally(file));
         // The runtime opens on a worker; the closed door ends this
         // process there. Reaching the end of the wait is the failure.

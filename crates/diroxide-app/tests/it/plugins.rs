@@ -427,7 +427,7 @@ pub fn session(world: &World, launcher: Arc<TestLauncher>) -> Session {
     )
 }
 
-fn id(text: &str) -> CommandId {
+pub(crate) fn id(text: &str) -> CommandId {
     CommandId::new(text).unwrap()
 }
 

@@ -588,11 +588,9 @@ impl App {
                 place_leaf(&here)
             ));
         }
-        // A plugin's list over a panel is rows that are not its folder
+        // A list over a panel is rows that are not its folder
         // (lane SF, ruling 7): refused before the compare.
-        if self.panel(side).plugin_list().is_some()
-            || self.panel(side.other()).plugin_list().is_some()
-        {
+        if self.panel(side).shows_list() || self.panel(side.other()).shows_list() {
             return Err(LIST_REFUSED.to_owned());
         }
         // Hidden items start as this panel shows them, as duplicates do

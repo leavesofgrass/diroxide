@@ -64,6 +64,7 @@ use crate::dialog::{Dialog, with_default_no};
 use crate::entry::{CompletionSource, EntryField};
 use crate::jobs::{FinishedJob, SIGHTED_INTERVAL_MS, millis_between};
 use crate::keymap::Lookup;
+use crate::list_over::ListOver;
 use crate::plugins::catalog::{self, Catalog, CommandEntry, ItemState, Runs};
 use crate::plugins::form::{self, FieldState, FormState};
 use crate::plugins::lister::PanelList;
@@ -443,6 +444,9 @@ impl App {
     /// as the place and gives the list's rows as the cursor and the marks,
     /// each of kind item, so a command that needs files refuses them ("This
     /// row is not a file."); the list itself is said beside the place.
+    /// A panel that shows a built-in list (lane LP1) gives its folder alone:
+    /// no cursor and no marks, since the owner sees neither, and no word of
+    /// the list.
     pub(super) fn plugin_context(&self) -> RunContext {
         let side = self.active;
         let item = |panel: &crate::panel::Panel, entry: &diroxide_core::Entry| {
@@ -454,19 +458,21 @@ impl App {
         };
         let entry = |side: Side| {
             let panel = self.panel(side);
-            match panel.plugin_list() {
-                Some(shown) => {
+            match panel.list_over() {
+                Some(ListOver::Plugin(shown)) => {
                     let index = shown.list().focus_index()?;
                     shown.entries().get(index).map(|e| item(panel, e))
                 }
+                Some(ListOver::BuiltIn(_)) => None,
                 None => panel
                     .focused_entry()
                     .and_then(|e| panel.place().join(&e.name).ok().map(|p| (p, e.kind))),
             }
         };
         let panel = self.panel(side);
-        let marked = match panel.plugin_list() {
-            Some(shown) => shown
+        let marked = match panel.list_over() {
+            Some(ListOver::BuiltIn(_)) => Vec::new(),
+            Some(ListOver::Plugin(shown)) => shown
                 .list()
                 .rows()
                 .iter()
@@ -1768,14 +1774,14 @@ impl App {
                 Vec::new()
             }
             Call::SetPanel(change) => {
-                // A place set on a panel that shows a plugin list closes
+                // A place set on a panel that shows a list closes
                 // the list quietly, so the owner lands in the folder
                 // (Connect's start folder from the Sites list; lanes A3
                 // and L).
                 let mut effects = Vec::new();
                 let side = side_of(self.active, change.panel);
                 if change.place.is_some() {
-                    effects.extend(self.close_plugin_list(side, false));
+                    effects.extend(self.close_panel_list(side, false));
                 }
                 effects.extend(self.apply_panel_change(&change));
                 self.reply(call, Reply::Done(Ok(Value::Null)));
@@ -2224,16 +2230,24 @@ impl App {
         ]
     }
 
-    /// A panel as a plugin sees it.
+    /// A panel as a plugin sees it. A built-in list over it is not told:
+    /// the folder is, with no cursor and no selection, since the owner sees
+    /// neither.
     fn snapshot(&self, which: PanelChoice) -> PanelSnapshot {
         let side = side_of(self.active, which);
         let panel = self.panel(side);
+        let hidden = panel.built_in_list().is_some();
+        let selected = if hidden {
+            Vec::new()
+        } else {
+            panel.selected_entries()
+        };
         PanelSnapshot {
             side,
             active: side == self.active,
             place: panel.place().clone(),
-            cursor: panel.focused_entry().cloned(),
-            selection: panel.selected_entries().into_iter().cloned().collect(),
+            cursor: panel.focused_entry().filter(|_| !hidden).cloned(),
+            selection: selected.into_iter().cloned().collect(),
             sort: Some(panel.sort().describe()),
             filter: panel.filter().map(|f| f.text().to_owned()),
             list: panel.plugin_list().map(PanelList::wire),
@@ -2242,11 +2256,11 @@ impl App {
 
     /// A plugin's `panel/set`, made through the app's own moves, so the
     /// app says its usual lines. Without a place, on a panel that shows a
-    /// plugin list, the cursor and the marks change in the folder beneath,
+    /// list, the cursor and the marks change in the folder beneath,
     /// and nothing is said: the list stays as the owner left it.
     fn apply_panel_change(&mut self, change: &PanelChange) -> Vec<Effect> {
         let side = side_of(self.active, change.panel);
-        let beneath = self.panel(side).plugin_list().is_some();
+        let beneath = self.panel(side).shows_list();
         if let Some(place) = &change.place {
             let focus = change
                 .cursor

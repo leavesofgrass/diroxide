@@ -46,6 +46,9 @@ pub mod entry;
 pub mod jobs;
 pub mod keymap;
 pub mod labels;
+// A list in a panel, over its folder: a plugin's or a built-in one (alpha
+// 7, lane LP1).
+pub mod list_over;
 pub mod menu;
 // The metadata commands' requests, answers and words (alpha 4, lane MA).
 pub mod messages;
