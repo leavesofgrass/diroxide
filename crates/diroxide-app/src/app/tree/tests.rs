@@ -512,3 +512,92 @@ fn tree_show_turns_the_tree_on_at_the_start() {
     let lines = run(&mut app, &mut runtime, ids::VIEW_TREE);
     assert_eq!(lines, [TREE_OFF]);
 }
+
+/// The id of the row whose words start with `name` and a comma.
+fn row_id(app: &App, name: &str) -> String {
+    let start = format!("{name},");
+    app.tree_rows()
+        .and_then(|list| list.rows().iter().find(|r| r.label.starts_with(&start)))
+        .map(|row| row.id.clone())
+        .expect("the row")
+}
+
+/// A screen reader's Expand and Collapse: by the row's id, the focus
+/// staying; the row said only when the focus is on it.
+#[test]
+fn a_row_expands_and_collapses_by_its_id() {
+    let fake = folders();
+    let (mut app, mut runtime) = started(&fake);
+    assert!(app.expand_tree_row("anything").is_empty(), "hidden");
+    assert!(app.collapse_tree_row("anything").is_empty());
+    assert!(app.tree_items(0..9).is_empty());
+    run(&mut app, &mut runtime, ids::VIEW_TREE);
+    press(&mut app, &mut runtime, "tab");
+    let (year, work) = (row_id(&app, "2026"), row_id(&app, "work"));
+    let effects = app.expand_tree_row(&year);
+    assert!(said(runtime.run_until_idle(&mut app, effects)).is_empty());
+    assert_eq!(focused_row(&app), "work, level 4, expanded, 2 folders");
+    row_id(&app, "q3");
+    assert!(app.expand_tree_row(&year).is_empty(), "open already");
+    // The focus inside it: it goes to the folder that closes, said once.
+    press(&mut app, &mut runtime, "down");
+    press(&mut app, &mut runtime, "down");
+    assert_eq!(focused_row(&app), "q3, level 6, collapsed");
+    let effects = app.collapse_tree_row(&work);
+    let lines = said(runtime.run_until_idle(&mut app, effects));
+    assert_eq!(lines, ["work, level 4, collapsed"]);
+    assert!(app.in_tree());
+    assert!(app.collapse_tree_row(&work).is_empty(), "closed already");
+    // On the focused row, the read says it as Right does.
+    let effects = app.expand_tree_row(&work);
+    let lines = said(runtime.run_until_idle(&mut app, effects));
+    assert_eq!(lines, ["work, level 4, expanded, 2 folders"]);
+    // A dialog open: nothing.
+    run(&mut app, &mut runtime, ids::PALETTE);
+    assert!(app.collapse_tree_row(&work).is_empty());
+    assert!(app.expand_tree_row(&year).is_empty());
+}
+
+/// An Expand that fails is said even where the focus is not; the same
+/// folder failing with nobody asking stays quiet, as before.
+#[test]
+fn an_expand_that_fails_is_said_wherever_the_focus_is() {
+    let fake = folders();
+    fake.switches_mut().call_faults.push(CallFault::new(
+        FakeCall::List,
+        local("/set/tree/work/archive"),
+        VfsError::PermissionDenied,
+    ));
+    let (mut app, mut runtime) = started(&fake);
+    run(&mut app, &mut runtime, ids::VIEW_TREE);
+    assert!(!app.in_tree());
+    let archive = row_id(&app, "archive");
+    let effects = app.expand_tree_row(&archive);
+    let lines = said(runtime.run_until_idle(&mut app, effects));
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with("Could not read archive"), "{lines:?}");
+    let items = app.tree_items(0..99);
+    let item = items.iter().find(|i| i.id == archive).unwrap();
+    assert_eq!(item.state, crate::tree::TreeRowState::CannotBeRead);
+    assert_eq!(item.expanded, None);
+}
+
+/// Whether the tree is narrowed is read from the tree, whatever ended it.
+#[test]
+fn a_frontend_reads_whether_the_tree_is_narrowed() {
+    let fake = folders();
+    let (mut app, mut runtime) = started(&fake);
+    assert!(!app.tree_narrowed());
+    run(&mut app, &mut runtime, ids::VIEW_TREE);
+    press(&mut app, &mut runtime, "tab");
+    assert!(!app.tree_narrowed());
+    assert_eq!(app.tree_items(0..99).len(), app.tree_rows().unwrap().len());
+    press(&mut app, &mut runtime, "h");
+    assert!(app.tree_narrowed());
+    assert!(app.tree_items(0..99).is_empty());
+    press(&mut app, &mut runtime, "escape");
+    assert!(!app.tree_narrowed());
+    press(&mut app, &mut runtime, "h");
+    press(&mut app, &mut runtime, "left");
+    assert!(!app.tree_narrowed(), "Left goes to the parent");
+}
