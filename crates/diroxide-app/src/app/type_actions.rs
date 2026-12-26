@@ -29,7 +29,7 @@ use diroxide_core::{
     Command, CommandId, Effect, Entry, EntryKind, ListModel, ListRow, Message, Place,
 };
 use diroxide_filetype::ActionTarget;
-use diroxide_plugins::script::placeholders::{Fill, expand};
+use diroxide_plugins::script::placeholders::{Fill, expand, names_in};
 use diroxide_tools::{ToolRegistry, ToolStatus};
 
 use super::{App, Purpose};
@@ -240,7 +240,8 @@ impl App {
 
     /// A tool action: the program from the tools registry and the
     /// arguments filled, started with the screen handed over; or the line
-    /// that says what is missing.
+    /// that says what is missing, or that a list hides the folder it asks
+    /// for.
     fn run_tool_action(
         &mut self,
         name: &str,
@@ -249,6 +250,15 @@ impl App {
         entry: &Entry,
         place: &Place,
     ) -> Vec<Effect> {
+        // Nothing asks before a tool runs, so nothing could name a folder
+        // hidden under a list.
+        let uses_other = args
+            .iter()
+            .flat_map(|arg| names_in(arg))
+            .any(|name| name == "other" || name == "dest");
+        if uses_other && let Some(refused) = self.other_list_refusal() {
+            return vec![self.say(refused)];
+        }
         let tools = self.tool_registry();
         let program = match tools.find(tool) {
             Ok(ToolStatus::Found(program)) => program,

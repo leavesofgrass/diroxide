@@ -20,6 +20,7 @@ use diroxide_core::{
 };
 use diroxide_ops::{JobProgress, JobReport, OpsError, Plan, Preflight};
 
+use super::plugin_lists::{under_list_row, under_list_words};
 use super::{App, Flow, Purpose, Then, capitalized};
 use crate::commands::ids;
 use crate::dialog::{Dialog, with_default_no};
@@ -158,6 +159,12 @@ fn short_question(plan: &Plan) -> Message {
     }
 }
 
+/// The word before the destination's name in a plan's question, or `None`
+/// when that question names no destination (Split and Join).
+fn word_before_folder(kind: JobKind) -> Option<&'static str> {
+    matches!(kind, JobKind::Copy | JobKind::Move | JobKind::Link).then_some("to")
+}
+
 /// What a plan is on, when its request was not seen: "12 items to
 /// build", "3 items".
 fn plan_object(plan: &Plan) -> String {
@@ -265,18 +272,19 @@ impl App {
         {
             return self.copy_out(side, sources, note, destination);
         }
+        // The same folder twice, or once here and once under a list.
+        let leaf = place_leaf(&destination);
+        let shown = if self.goes_under_list(&destination) {
+            format!("{leaf} is under the list")
+        } else {
+            format!("both panels show {leaf}")
+        };
         if destination == *self.panel(side).place() && kind == JobKind::Move {
-            let text = format!(
-                "Move needs another folder: both panels show {}.",
-                place_leaf(&destination)
-            );
+            let text = format!("Move needs another folder: {shown}.");
             return vec![self.say(Message::info(text))];
         }
         if destination == *self.panel(side).place() {
-            let text = format!(
-                "Copy needs another folder: both panels show {}. Duplicate makes copies here.",
-                place_leaf(&destination)
-            );
+            let text = format!("Copy needs another folder: {shown}. Duplicate makes copies here.");
             return vec![self.say(Message::info(text))];
         }
         let job = self.next_job_id();
@@ -330,7 +338,11 @@ impl App {
             }
             push(
                 self.panel(side.other()).place().to_string(),
-                "other panel".to_owned(),
+                if self.folder_under_list(side.other()) {
+                    "other panel, under the list".to_owned()
+                } else {
+                    "other panel".to_owned()
+                },
             );
         }
         if let Some(home) = &self.home {
@@ -943,6 +955,19 @@ impl App {
         self.finish_planning(job, plan, forced)
     }
 
+    /// The plan's destination when it is a folder hidden under a list now:
+    /// its question is asked whatever the settings say, and names it.
+    fn plan_under_list(&self, plan: &Plan) -> Option<Place> {
+        let to_a_folder = matches!(
+            plan.kind,
+            JobKind::Copy | JobKind::Move | JobKind::Link | JobKind::Split | JobKind::Join
+        );
+        plan.facts
+            .destination
+            .clone()
+            .filter(|to| to_a_folder && self.goes_under_list(to))
+    }
+
     /// A plan whose questions are answered: nothing left to do said, the
     /// typed confirmation of a big plan, the confirmation, or the run.
     fn finish_planning(&mut self, job: JobId, plan: Box<Plan>, forced: bool) -> Vec<Effect> {
@@ -971,23 +996,35 @@ impl App {
             }
             return effects;
         }
+        let under = self.plan_under_list(&plan);
         if let Some(typed) = plan.facts.typed.clone() {
-            effects.extend(self.typed_confirmation(plan, typed));
+            effects.extend(self.typed_confirmation(plan, typed, under.as_ref()));
             return effects;
         }
-        if flow.confirm || forced {
+        let said = |text: String| match &under {
+            Some(to) => under_list_words(&text, to, word_before_folder(plan.kind)),
+            None => text,
+        };
+        if flow.confirm || forced || under.is_some() {
             let question = match &flow.then {
                 Then::NoTrash(question) => question.clone(),
                 _ => match plan.facts.questions.first() {
                     Some(Preflight::NotEnoughRoom { .. }) => {
-                        let summary = plan.summary();
+                        let summary = said(plan.summary());
                         Message::question(&format!("{summary}. Not enough room. Go on anyway"))
                     }
-                    _ => short_question(&plan),
+                    _ => {
+                        let question = short_question(&plan);
+                        Message {
+                            text: said(question.text.clone()),
+                            ..question
+                        }
+                    }
                 },
             };
             let question = with_default_no(question);
-            let listing = confirmation_lines(&plan);
+            let mut listing: Vec<String> = under.iter().map(under_list_row).collect();
+            listing.extend(confirmation_lines(&plan));
             effects.extend(self.open_dialog(
                 Dialog::Confirm {
                     question,
@@ -1003,12 +1040,26 @@ impl App {
     }
 
     /// A plan above the surprise threshold: its listing to read, and the
-    /// count (or a protected folder's name) to type.
-    fn typed_confirmation(&mut self, plan: Box<Plan>, typed: String) -> Vec<Effect> {
-        let label = plan.question().text;
+    /// count (or a protected folder's name) to type. `under` is its
+    /// destination when that is hidden under a list.
+    fn typed_confirmation(
+        &mut self,
+        plan: Box<Plan>,
+        typed: String,
+        under: Option<&Place>,
+    ) -> Vec<Effect> {
+        const ESCAPE: &str = ", or Escape";
+        let mut label = plan.question().text;
+        if let Some(to) = under {
+            // "Type 40 to go on, into backup under the list, or Escape".
+            let asks = label.strip_suffix(ESCAPE).unwrap_or(&label);
+            label = format!("{}{ESCAPE}", under_list_words(asks, to, None));
+        }
         let field = EntryField::new(label, CompletionSource::None);
-        let rows = confirmation_lines(&plan)
+        let rows = under
+            .map(under_list_row)
             .into_iter()
+            .chain(confirmation_lines(&plan))
             .enumerate()
             .map(|(i, line)| ListRow::new(i.to_string(), line))
             .collect();

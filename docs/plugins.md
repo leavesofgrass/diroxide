@@ -234,7 +234,8 @@ The list sits over the panel's folder. The folder stays as it was beneath it, wi
 - Ctrl+S opens "Filter the rows by". Rows whose name or columns hold the text stay. "Filter off" says it is cleared.
 - Enter runs the plugin's own command for the marked rows, or for the row you are on. The plugin's other action keys, such as Alt+S for "stage" in the changed-files example, do the same with their commands.
 - Ctrl+R asks the plugin for the rows again.
-- A key that acts on files, such as F5 or F8, says "This row is not a file." So does a command that works on the folder beneath, such as Make folder, Select by kind or a label.
+- A key that acts on files, such as F5 or F8, says "This row is not a file." So does a command that works on the folder beneath, such as Make folder, Select by kind or a label. Shell here, This in other panel and the saved-task commands that use the panels say "This panel shows a list. Open a folder first."
+- From the other panel, a copy or a move into the folder beneath the list always asks first and names it: "Under the list: D:\backup". A command with no such question says "Other panel shows a list. Open a folder there first." [The panels](panels.md#plugin-lists) names them all.
 - Left, Backspace or Alt+Up leaves the list. Escape leaves it too, after it has stopped a job you started from the list and taken the list's filter off. Alt+Left and Alt+Right, Back and Forward, only leave the list; press them again to go through the folder history.
 - Leaving says "Plugin list closed (Changed files)", then the folder as when you came to it: "work, 8 items, in D:\projects".
 - Going somewhere else in the panel, with Go to a path, Home or a place list, closes the list too.

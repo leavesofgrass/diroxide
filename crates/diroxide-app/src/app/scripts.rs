@@ -71,6 +71,10 @@ impl App {
         } else {
             return vec![self.say(Message::info(words::OPEN_A_SCRIPT_PLAN))];
         };
+        // The file would land in the folder hidden under the list.
+        if let Some(refused) = self.this_list_refusal() {
+            return vec![self.say(refused)];
+        }
         let mut effects = if matches!(from, ScriptFrom::Task(_)) {
             self.close_all()
         } else {

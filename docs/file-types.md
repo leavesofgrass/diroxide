@@ -193,7 +193,7 @@ An action names one of `command` (a command id), `recipe` (a conversion recipe's
 - `{file}`: the focused file's full path.
 - `{name}`: the focused file's bare name. A name that starts with a dash gets `./` in front, so a tool never reads it as an option.
 - `{dir}`: the active panel's folder.
-- `{other}` and `{dest}`: the other panel's folder.
+- `{other}` and `{dest}`: the other panel's folder. While that panel shows a plugin's list, the action does not run: "Other panel shows a list. Open a folder there first."
 - `{files}`: every selected file, each its own argument. It must stand alone as an argument.
 
 ### Actions for this file

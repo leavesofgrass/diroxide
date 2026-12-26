@@ -405,6 +405,14 @@ impl App {
 
     /// One of a task's actions.
     fn saved_task_action(&mut self, row: TaskListRow, action: &str) -> Vec<Effect> {
+        let refused = match action {
+            RUN | DRY_RUN => self.task_list_refusal(&row),
+            SCRIPT => self.this_list_refusal(),
+            _ => None,
+        };
+        if let Some(refused) = refused {
+            return vec![self.say(refused)];
+        }
         let mut effects = self.close_all();
         effects.extend(match action {
             RUN => self.plan_saved_task(&row.name, PlanFor::Run),
@@ -524,6 +532,10 @@ impl App {
         if !self.dialogs.is_empty() && self.top_tasks().is_none() {
             return vec![self.say(Message::status("Close this dialog first."))];
         }
+        // Both panels' folders are written into the form.
+        if let Some(refused) = self.panels_refusal() {
+            return vec![self.say(refused)];
+        }
         let mut effects = self.close_all();
         effects.extend(self.new_task_form());
         effects
@@ -564,13 +576,40 @@ impl App {
         self.plan_job(side, request, None, Then::Report, true)
     }
 
+    /// Why a command that uses both panels' folders is refused: one of
+    /// them is hidden under a list, this panel's said first.
+    fn panels_refusal(&self) -> Option<Message> {
+        self.this_list_refusal()
+            .or_else(|| self.other_list_refusal())
+    }
+
+    /// Why a task cannot be planned now: its places are the panels and a
+    /// list hides one of them. A task with written folders runs.
+    fn task_list_refusal(&self, row: &TaskListRow) -> Option<Message> {
+        (row.task.places == Some(TaskPlaces::Panels))
+            .then(|| self.panels_refusal())
+            .flatten()
+    }
+
+    /// The refusal for the focused task, said with its list left open.
+    fn focused_task_refused(&mut self) -> Option<Vec<Effect>> {
+        let refused = self.task_list_refusal(&self.focused_task()?)?;
+        Some(vec![self.say(refused)])
+    }
+
     /// Run task: the plan, then its question under it.
     fn run_task(&mut self, _command: &Command) -> Vec<Effect> {
+        if let Some(refused) = self.focused_task_refused() {
+            return refused;
+        }
         self.with_focused_task(|app, row| app.plan_saved_task(&row.name, PlanFor::Run))
     }
 
     /// Dry run: the plan's rows, then "Nothing was changed.".
     fn dry_run_task(&mut self, _command: &Command) -> Vec<Effect> {
+        if let Some(refused) = self.focused_task_refused() {
+            return refused;
+        }
         self.with_focused_task(|app, row| app.plan_saved_task(&row.name, PlanFor::DryRun))
     }
 

@@ -30,7 +30,7 @@
 //!   Go to a path, Home or a place list with the closing line.
 
 use diroxide_core::format::count;
-use diroxide_core::{Command, CommandId, Effect, Key, Layer, Message, Move, Redraw, Side};
+use diroxide_core::{Command, CommandId, Effect, Key, Layer, Message, Move, Place, Redraw, Side};
 use diroxide_plugins::lines;
 use diroxide_plugins::listers::ListerView;
 use diroxide_plugins::manifest::Selection;
@@ -41,9 +41,52 @@ use crate::commands::ids;
 use crate::dialog::Dialog;
 use crate::entry::{CompletionSource, EntryField};
 use crate::keymap::Lookup;
+use crate::panel::place_leaf;
 use crate::plugins::lister::{Lister, PanelList};
 use crate::plugins::{PluginRequest, registry};
 use crate::request::Request;
+
+/// Said when a command would use the other panel's folder, hidden under a
+/// list, with no question that could name it.
+pub(super) const OTHER_SHOWS_LIST: &str = "Other panel shows a list. Open a folder there first.";
+
+/// Said when a command would work in this panel's folder, hidden under a
+/// list.
+pub(super) const THIS_SHOWS_LIST: &str = "This panel shows a list. Open a folder first.";
+
+/// The first row under a question whose job goes into a folder hidden
+/// under a list: the whole path.
+pub(super) fn under_list_row(destination: &Place) -> String {
+    format!(
+        "Under the list: {}",
+        diroxide_core::names::spell_out(&destination.to_string())
+    )
+}
+
+/// A question's sentence with the folder under the list said in it: "Copy
+/// 3 items to backup, under the list, 312 bytes? y or n" where it names
+/// the folder, "Convert 3 files to MP4, into backup under the list? y or
+/// n" where it does not. `before` is the word before the folder's name
+/// ("to") in a sentence that names it.
+pub(super) fn under_list_words(text: &str, destination: &Place, before: Option<&str>) -> String {
+    if let Some(word) = before {
+        let leaf = destination.name().unwrap_or_default().to_owned();
+        for name in [destination.to_string(), leaf] {
+            let named = format!(" {word} {}", diroxide_core::names::spell_out(&name));
+            if !name.is_empty()
+                && let Some(at) = text.find(&named)
+            {
+                let (head, tail) = text.split_at(at + named.len());
+                return format!("{head}, under the list{tail}");
+            }
+        }
+    }
+    let words = format!(", into {} under the list", place_leaf(destination));
+    match text.strip_suffix("? y or n") {
+        Some(head) => format!("{head}{words}? y or n"),
+        None => format!("{text}{words}"),
+    }
+}
 
 /// The commands a plugin list refuses with "This row is not a file.":
 /// every one that acts on files, and those that work on the folder
@@ -474,6 +517,37 @@ impl App {
         }
         text.push_str(&format!(" ({})", shown.plugin()));
         Some(text.chars().take(cells).collect())
+    }
+
+    // ---- The folder hidden under a list (lane LF1) ----
+
+    /// Whether a panel's folder is hidden under a list: the one place that
+    /// tells, for every command that would use that folder.
+    pub(super) fn folder_under_list(&self, side: Side) -> bool {
+        self.panel(side).plugin_list().is_some()
+    }
+
+    /// Whether a job into this folder writes under a list: it is the
+    /// folder of a panel that shows one now. Its question is then always
+    /// asked and names the folder.
+    pub(super) fn goes_under_list(&self, destination: &Place) -> bool {
+        Side::BOTH
+            .into_iter()
+            .any(|side| self.folder_under_list(side) && self.panel(side).place() == destination)
+    }
+
+    /// Why a command that works in this panel's folder is refused: the
+    /// folder is hidden under a list.
+    pub(super) fn this_list_refusal(&self) -> Option<Message> {
+        self.folder_under_list(self.active)
+            .then(|| Message::warning(THIS_SHOWS_LIST))
+    }
+
+    /// Why a command that uses the other panel's folder with no question
+    /// that names it is refused.
+    pub(super) fn other_list_refusal(&self) -> Option<Message> {
+        self.folder_under_list(self.active.other())
+            .then(|| Message::warning(OTHER_SHOWS_LIST))
     }
 
     /// The status line with no message while the active panel shows a

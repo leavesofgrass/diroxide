@@ -37,6 +37,13 @@ These are for people who build diroxide; the program itself does not change.
 
 - Delete, Rename and Make folder inside a zip keep each file as it was, locked or plain. Before, one locked file in the zip meant that every plain file came out locked with its password too. A link that was stored locked keeps its target, which was lost before; it is written unlocked, and the question says so: "Locked links are written unlocked".
 
+### A folder hidden under a plugin's list
+
+- A job into a folder that a plugin's list covers always asks first, even with its confirmation turned off, and names the folder: "Copy 3 items to backup, under the list, 312 bytes?", with the whole path in the first row, "Under the list: D:\backup". This holds for Copy, Move, Pack, Unpack, Make link, Split, Join and Convert. Before, a copy with the confirmation off went there with no word.
+- Copy and Move with the same folder here and under the list say so: "Copy needs another folder: backup is under the list. Duplicate makes copies here."
+- Commands that use the other panel's folder with no such question are refused while a list covers it: "Other panel shows a list. Open a folder there first." These are Compare files, Compare properties, Select the differences, New task, Run and Dry run of a task over the panels, and a tool action with `{other}` or `{dest}`.
+- Shell here, This in other panel, New task, Save as script, and Run and Dry run of a task over the panels are refused while a list covers this panel's folder: "This panel shows a list. Open a folder first."
+
 ## 0.1.0-alpha.6
 
 Alpha 6 follows alpha 5 and was released on Wednesday, December 16, 2026: saved tasks, scripts saved from a plan, the folder tree, extended attributes, music tags, rename by a file's details, duplicates replaced by links or deleted for good, new disk images, GitHub commands in the git plugin, phones over USB, and the follow-ups to alpha 5. No real phone, no real GitHub account and no real scheduler took part in the checks.

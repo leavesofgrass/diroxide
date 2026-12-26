@@ -320,8 +320,10 @@ impl App {
         })
     }
 
-    /// The two files to compare, by the which-two rule, or why not.
-    fn compare_pair(&self) -> Result<Pair, String> {
+    /// The two files to compare, by the which-two rule, or why not. The
+    /// other panel's file is never taken from under a list.
+    fn compare_pair(&self) -> Result<Pair, Message> {
+        let unsaid = |e: diroxide_core::PlaceError| Message::status(e.to_string());
         let side = self.active;
         let here = self.panel(side);
         let there = self.panel(side.other());
@@ -331,14 +333,8 @@ impl App {
             .filter(|e| !e.is_folder_like())
             .collect();
         if here.list().selected_count() == 2 && marked.len() == 2 {
-            let before = here
-                .place()
-                .join(&marked[0].name)
-                .map_err(|e| e.to_string())?;
-            let after = here
-                .place()
-                .join(&marked[1].name)
-                .map_err(|e| e.to_string())?;
+            let before = here.place().join(&marked[0].name).map_err(unsaid)?;
+            let after = here.place().join(&marked[1].name).map_err(unsaid)?;
             return Ok(Pair {
                 before,
                 after,
@@ -346,24 +342,26 @@ impl App {
             });
         }
         let Some(focused) = here.focused_entry().filter(|e| !e.is_folder_like()) else {
-            return Err("Mark two files, or focus a file in each panel, to compare.".to_owned());
+            return Err(Message::status(
+                "Mark two files, or focus a file in each panel, to compare.",
+            ));
         };
-        let after = here
-            .place()
-            .join(&focused.name)
-            .map_err(|e| e.to_string())?;
+        if let Some(refused) = self.other_list_refusal() {
+            return Err(refused);
+        }
+        let after = here.place().join(&focused.name).map_err(unsaid)?;
         let twin = there
             .all_entries()
             .iter()
             .find(|e| e.name == focused.name && !e.is_folder_like())
             .or_else(|| there.focused_entry().filter(|e| !e.is_folder_like()));
         let Some(other) = twin else {
-            return Err(format!(
+            return Err(Message::status(format!(
                 "No file to compare {} with in the other panel. Focus one there, or mark two here.",
                 focused.display_name()
-            ));
+            )));
         };
-        let before = there.place().join(&other.name).map_err(|e| e.to_string())?;
+        let before = there.place().join(&other.name).map_err(unsaid)?;
         Ok(Pair {
             before,
             after,
@@ -376,7 +374,7 @@ impl App {
     fn compare_files(&mut self) -> Vec<Effect> {
         let pair = match self.compare_pair() {
             Ok(pair) => pair,
-            Err(line) => return vec![self.say(Message::status(line))],
+            Err(line) => return vec![self.say(line)],
         };
         let options = file_options(&self.settings);
         self.start_compare(pair, options)
@@ -808,7 +806,7 @@ impl App {
     fn compare_properties(&mut self) -> Vec<Effect> {
         let pair = match self.compare_pair() {
             Ok(pair) => pair,
-            Err(line) => return vec![self.say(Message::status(line))],
+            Err(line) => return vec![self.say(line)],
         };
         let entry_of = |place: &Place| -> Option<Entry> {
             let name = place.name()?;
@@ -912,6 +910,9 @@ impl App {
     /// listings in hand. "Marked 9: 4 only here, 2 only there, 3
     /// different".
     fn select_differences(&mut self) -> Vec<Effect> {
+        if let Some(refused) = self.other_list_refusal() {
+            return vec![self.say(refused)];
+        }
         let side = self.active;
         let other = side.other();
         let here: Vec<Entry> = self.panel(side).entries().to_vec();

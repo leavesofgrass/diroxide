@@ -142,7 +142,8 @@ A plugin's list of rows that are not files, such as the changed files of a git f
 - The landing line puts its meaning first and the plugin's name last: "Changed files, 2 rows, left panel (Changed files)". The list's name, its count and the panel are inside the first 40 cells. The plugin's name closes the line, so a plugin cannot pass for diroxide.
 - Down and Up read a row as a folder's row is read, the name first and then the details: "b.txt, state Modified, lines 12". The title line names the list, "Changed files, left panel (Changed files)", and says the sort when there is one.
 - Space says "Marked" or "Unmarked". Enter runs the list's own command as a job and says its start line, with the plugin's name last.
-- A file key such as F5, F6, F7 or F8 says "This row is not a file." The same words answer a command that works on the folder beneath the list, such as Make folder.
+- A file key such as F5, F6, F7 or F8 says "This row is not a file." The same words answer a command that works on the folder beneath the list, such as Make folder. Shell here says "This panel shows a list. Open a folder first."
+- With a list in the other panel, F5 always asks, and the question names the folder beneath the list: "Copy 3 items to backup, under the list, 312 bytes?" The first row under it is "Under the list: " and the whole path. A command that cannot ask, such as Compare files, says "Other panel shows a list. Open a folder there first."
 - A plugin can open a document of its own from a row, such as a diff. Closing that document with Escape says nothing, and your screen reader reads the row again.
 - Left, Backspace and Alt+Up leave the list: "Plugin list closed (Changed files)", and then the folder's line again, such as "work, 8 items, in D:\". Escape takes the list's filter off first, "Filter off", and leaves the list on the next press.
 
