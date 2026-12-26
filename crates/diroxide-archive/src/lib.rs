@@ -17,9 +17,11 @@
 //! report ([`JobEnv`]): the unpack plan and its one-pass runner
 //! ([`plan_unpack`], [`run_unpack()`]), Test archive ([`test_archive()`]), the
 //! pack plan and its runner with a writer per format ([`plan_pack`],
-//! [`run_pack()`]), the passwords of one job ([`JobSecrets`]), and split
+//! [`run_pack()`]), files added to a zip ([`plan_add`], [`run_add`]), the
+//! passwords of one job ([`JobSecrets`]), and split
 //! archives opened as one through the parts reader.
 
+pub mod add;
 pub mod error;
 pub mod format;
 pub mod fuzzing;
@@ -52,6 +54,9 @@ pub mod words;
 mod write;
 mod write_7z;
 
+pub use add::{
+    AddAnswers, AddClash, AddOutcome, AddPlan, AddPlanned, AddRequest, plan_add, run_add,
+};
 pub use error::ArchiveError;
 pub use format::ArchiveFormat;
 pub use guard::{Allowances, Budget, Claims, Guarded, LimitHit, Question, QuestionKind};

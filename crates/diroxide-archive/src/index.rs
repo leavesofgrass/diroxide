@@ -489,7 +489,7 @@ impl Index {
         let flags = record.flags;
         let mut words = Vec::new();
         if flags.contains(RecordFlags::ENCRYPTED) {
-            words.push("locked".to_owned());
+            words.push(LOCKED.to_owned());
         }
         if flags.contains(RecordFlags::WEAK_CRYPTO) {
             words.push("weak encryption".to_owned());
@@ -544,10 +544,21 @@ impl Index {
 pub const EXTRA_CARE: &str = "archive.care";
 /// The key for the other facts in words: "appears twice, last copy shown".
 pub const EXTRA_NOTE: &str = "archive.note";
+/// The first of those facts for a locked member.
+const LOCKED: &str = "locked";
 /// The key for the stored name, spelled out, when the shown one differs.
 pub const EXTRA_NAME: &str = "archive.name";
 /// The key for the format reader's note.
 pub const EXTRA_DETAIL: &str = "archive.detail";
+
+/// Whether an entry this crate listed ([`Index::entry`]) is a locked
+/// member. An entry of any other provider is not.
+pub(crate) fn is_locked(entry: &Entry) -> bool {
+    entry
+        .extra
+        .get(EXTRA_NOTE)
+        .is_some_and(|note| note.split(", ").next() == Some(LOCKED))
+}
 
 /// A member's row in words, the meaning first: its name, then why it
 /// needs care, then its other facts, then its kind and size ("a.txt,

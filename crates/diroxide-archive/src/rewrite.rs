@@ -46,7 +46,7 @@ use crate::names::normalize_member_name;
 use crate::pack::{PACK_TEMP_PREFIX, PACK_TEMP_SUFFIX, PackItem, PackPlan};
 use crate::provider::{ArchiveProvider, Opened};
 use crate::request::{CompressionLevel, StorePaths};
-use crate::run_pack::run_pack;
+use crate::run_pack::{PackOutcome, run_pack};
 use crate::secrets::JobSecrets;
 use crate::unpack::{Room, drive_of};
 use crate::write::{Contents, ItemKind, PackFailure, WriteItem};
@@ -105,6 +105,10 @@ pub(crate) struct FromIndex {
     /// give: a locked link's target needs the job's password. The run
     /// reads them before it writes ([`IndexContents::with_link_targets`]).
     pub(crate) unread_links: Vec<usize>,
+    /// For an add ([`crate::add`]): the number of the first new item. The
+    /// items from there on are read from their places, not from the old
+    /// archive, and only they are the job's results. `None` for a rewrite.
+    pub(crate) first_new: Option<usize>,
 }
 
 /// The members' bytes of a rewrite, read by record from the old archive
@@ -234,13 +238,13 @@ pub struct RewritePlan {
 }
 
 /// The path's last part: "notes.txt" of "week1/notes.txt".
-fn leaf(path: &str) -> &str {
+pub(crate) fn leaf(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
 /// The place of a member, for the report; the archive's root when a place
 /// cannot hold its name.
-fn member_place(archive: &Place, path: &str) -> Place {
+pub(crate) fn member_place(archive: &Place, path: &str) -> Place {
     let root = archive.clone().into_archive();
     let mut place = root.clone();
     for part in path.split('/').filter(|p| !p.is_empty()) {
@@ -261,13 +265,139 @@ fn trimmed(path: &str) -> Option<&str> {
 
 /// What becomes of one record of the old archive.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Fate {
+pub(crate) enum Fate {
     /// Left out: chosen for removal, or inside a folder that is.
     Removed,
     /// Kept under its own path.
     Kept,
     /// Kept under a new path.
     Moved(String),
+}
+
+/// Opens an archive to be written again, and gives its name as the words
+/// say it. Refused in words: a nested or a split archive, and any format
+/// but the [`REWRITTEN`] ones.
+pub(crate) fn open_for_rewrite(
+    archives: &ArchiveProvider,
+    archive: &Place,
+    ctx: &OpContext,
+) -> Result<(String, Arc<Opened>), ArchiveError> {
+    let name = archive
+        .name()
+        .map_or_else(|| archive.to_string(), str::to_owned);
+    let refuse = |line: &str| Err(ArchiveError::Refused(line.to_owned()));
+    if archive.archive().is_some() {
+        return refuse(NESTED_REFUSAL);
+    }
+    if diroxide_core::names::split_part(&name).is_some() {
+        return refuse(SPLIT_REFUSAL);
+    }
+    let opened = archives.open_archive(archive, ctx, Allowances::all())?;
+    if opened.parts().is_some() {
+        return refuse(SPLIT_REFUSAL);
+    }
+    if !REWRITTEN.contains(&opened.format()) {
+        return refuse(ZIP_ONLY);
+    }
+    Ok((spell_out(&name).into_owned(), opened))
+}
+
+/// Where the second copy of an archive is written: its folder, the room
+/// there, and whether the old copy goes to the trash. Refused when the
+/// folder cannot be written or has too little room for `needed` bytes.
+pub(crate) struct Beside {
+    folder: Place,
+    room: Room,
+    /// Whether the old archive goes to the trash.
+    pub(crate) keeps_old: bool,
+}
+
+impl Beside {
+    /// Looks at the folder that holds `archive`.
+    pub(crate) fn of(
+        archives: &ArchiveProvider,
+        archive: &Place,
+        needed: u64,
+        ctx: &OpContext,
+    ) -> Result<Self, ArchiveError> {
+        let provider = archives.registry()?.resolve(archive)?;
+        let folder = archive.parent().ok_or(VfsError::NotFound)?;
+        if !provider.capabilities(&folder).writable {
+            return Err(VfsError::PermissionDenied.into());
+        }
+        let free = provider
+            .space(&folder, ctx)
+            .ok()
+            .and_then(|space| space.free_to_user);
+        let room = Room {
+            needed,
+            free,
+            drive: drive_of(&folder),
+        };
+        if let Some(line) = room.refusal() {
+            return Err(ArchiveError::Refused(line));
+        }
+        Ok(Self {
+            folder,
+            room,
+            keeps_old: provider.capabilities(archive).trash,
+        })
+    }
+}
+
+/// The pack plan that writes the items of `built` in place of `archive`:
+/// the normal level, tested, `locked` when the job has a password. The
+/// items from `first_new` on are an add's new ones.
+pub(crate) fn pack_over(
+    job: JobId,
+    archive: &Place,
+    opened: &Opened,
+    built: Built,
+    beside: Beside,
+    locked: bool,
+    first_new: Option<usize>,
+) -> Result<PackPlan, ArchiveError> {
+    let count_of = |kind: EntryKind| built.items.iter().filter(|i| i.kind == kind).count() as u64;
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8)) as u32;
+    Ok(PackPlan {
+        job,
+        sources: vec![archive.clone()],
+        destination: archive.clone(),
+        temp: beside
+            .folder
+            .join(&format!(
+                "{PACK_TEMP_PREFIX}{}{PACK_TEMP_SUFFIX}",
+                job.get()
+            ))
+            .map_err(VfsError::from)?,
+        format: ArchiveFormat::Zip,
+        level: CompressionLevel::Normal,
+        solid: false,
+        block_bytes: crate::limits::GIB,
+        locked,
+        encrypt_names: false,
+        store_paths: StorePaths::Relative,
+        keep_owner: false,
+        threads,
+        test_after: true,
+        conflicts: ConflictPolicy::Overwrite,
+        exclude: Vec::new(),
+        files: count_of(EntryKind::File),
+        folders: count_of(EntryKind::Folder),
+        links: count_of(EntryKind::Link),
+        bytes: built.items.iter().map(|i| i.size).sum(),
+        items: built.items,
+        left_out: Vec::new(),
+        room: beside.room,
+        write_items: built.write_items,
+        rewrite: Some(FromIndex {
+            archive: archive.clone(),
+            key: opened.key().clone(),
+            records: built.records,
+            unread_links: built.unread_links,
+            first_new,
+        }),
+    })
 }
 
 /// Plans a rewrite of `archive`, a zip: the members at `removals` (and
@@ -287,24 +417,8 @@ pub fn plan_rewrite(
     job: JobId,
     ctx: &OpContext,
 ) -> Result<RewritePlan, ArchiveError> {
-    let name = archive
-        .name()
-        .map_or_else(|| archive.to_string(), str::to_owned);
-    let spoken = spell_out(&name).into_owned();
     let refuse = ArchiveError::Refused;
-    if archive.archive().is_some() {
-        return Err(refuse(NESTED_REFUSAL.to_owned()));
-    }
-    if diroxide_core::names::split_part(&name).is_some() {
-        return Err(refuse(SPLIT_REFUSAL.to_owned()));
-    }
-    let opened = archives.open_archive(archive, ctx, Allowances::all())?;
-    if opened.parts().is_some() {
-        return Err(refuse(SPLIT_REFUSAL.to_owned()));
-    }
-    if !REWRITTEN.contains(&opened.format()) {
-        return Err(refuse(ZIP_ONLY.to_owned()));
-    }
+    let (spoken, opened) = open_for_rewrite(archives, archive, ctx)?;
     let index = opened.index();
     let change = change_of(removals, renames, new_folders);
     if change == Change::Mixed(0) {
@@ -382,90 +496,33 @@ pub fn plan_rewrite(
             }
         }
     }
-    let registry = archives.registry()?;
-    let provider = registry.resolve(archive)?;
-    let folder = archive.parent().ok_or(VfsError::NotFound)?;
-    if !provider.capabilities(&folder).writable {
-        return Err(VfsError::PermissionDenied.into());
-    }
     let archive_bytes = opened.key().size;
-    let free = provider
-        .space(&folder, ctx)
-        .ok()
-        .and_then(|space| space.free_to_user);
-    let room = Room {
-        needed: archive_bytes,
-        free,
-        drive: drive_of(&folder),
-    };
-    if let Some(line) = room.refusal() {
-        return Err(refuse(line));
-    }
+    let beside = Beside::of(archives, archive, archive_bytes, ctx)?;
     let built = build_items(index, &fates, archive, &made, &spoken, &|id| {
         opened.stored(id)
     })?;
-    let mut notes = vec![COMMENTS_LOST.to_owned(), COMPRESSION_REDONE.to_owned()];
-    if built.locked.is_some() {
-        notes.push(PASSWORD_ONCE.to_owned());
-    }
-    if built.weak {
-        notes.push(ZIPCRYPTO_UPGRADED.to_owned());
-    }
-    if built.locked_links {
-        notes.push(LINKS_UNLOCKED.to_owned());
-    }
-    notes.extend(built.dropped_lines());
-    let keeps_old = provider.capabilities(archive).trash;
-    let count_of = |kind: EntryKind| built.items.iter().filter(|i| i.kind == kind).count() as u64;
-    let bytes = built.items.iter().map(|i| i.size).sum();
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8)) as u32;
-    let pack = PackPlan {
-        job,
-        sources: vec![archive.clone()],
-        destination: archive.clone(),
-        temp: folder
-            .join(&format!(
-                "{PACK_TEMP_PREFIX}{}{PACK_TEMP_SUFFIX}",
-                job.get()
-            ))
-            .map_err(VfsError::from)?,
-        format: ArchiveFormat::Zip,
-        level: CompressionLevel::Normal,
-        solid: false,
-        block_bytes: crate::limits::GIB,
-        locked: built.locked.is_some(),
-        encrypt_names: false,
-        store_paths: StorePaths::Relative,
-        keep_owner: false,
-        threads,
-        test_after: true,
-        conflicts: ConflictPolicy::Overwrite,
-        exclude: Vec::new(),
-        files: count_of(EntryKind::File),
-        folders: count_of(EntryKind::Folder),
-        links: count_of(EntryKind::Link),
-        bytes,
-        items: built.items,
-        left_out: Vec::new(),
-        room,
-        write_items: built.write_items,
-        rewrite: Some(FromIndex {
-            archive: archive.clone(),
-            key: opened.key().clone(),
-            records: built.records,
-            unread_links: built.unread_links,
-        }),
-    };
+    let notes = built.notes(built.locked.is_some());
+    let removed_members = built.removed;
+    let first_locked = built.locked;
+    let keeps_old = beside.keeps_old;
     Ok(RewritePlan {
-        pack,
+        pack: pack_over(
+            job,
+            archive,
+            &opened,
+            built,
+            beside,
+            first_locked.is_some(),
+            None,
+        )?,
         archive: archive.clone(),
         archive_bytes,
-        removed_members: built.removed,
+        removed_members,
         notes,
-        locked: built.locked.is_some(),
+        locked: first_locked.is_some(),
         keeps_old,
         change,
-        first_locked: built.locked,
+        first_locked,
     })
 }
 
@@ -485,7 +542,7 @@ fn change_of(removals: &[String], renames: &[(String, String)], new_folders: &[S
 }
 
 /// A new path checked: a safe member name, written as it will be stored.
-fn safe_path(path: &str, spoken: &str) -> Result<String, ArchiveError> {
+pub(crate) fn safe_path(path: &str, spoken: &str) -> Result<String, ArchiveError> {
     let wanted = path.trim_matches('/');
     match normalize_member_name(wanted) {
         Some(safe) if safe == wanted => Ok(safe),
@@ -509,7 +566,11 @@ fn implied(finals: &HashMap<String, String>, folder: &str, except: &str) -> bool
 /// What becomes of every record, in record order: a folder's record comes
 /// before its members', so a removal or a rename reaches everything
 /// inside it.
-fn fates(index: &Index, removed: &HashSet<u32>, renamed: &HashMap<u32, String>) -> Vec<Fate> {
+pub(crate) fn fates(
+    index: &Index,
+    removed: &HashSet<u32>,
+    renamed: &HashMap<u32, String>,
+) -> Vec<Fate> {
     let mut fates: Vec<Fate> = Vec::with_capacity(index.len());
     for id in 0..index.len() as u32 {
         let parent = index.record(id).map_or(ROOT, |r| r.parent);
@@ -534,12 +595,15 @@ fn fates(index: &Index, removed: &HashSet<u32>, renamed: &HashMap<u32, String>) 
 
 /// The items of a rewrite and what was dropped on the way.
 #[derive(Default)]
-struct Built {
-    items: Vec<PackItem>,
-    write_items: Vec<WriteItem>,
+pub(crate) struct Built {
+    /// The members.
+    pub(crate) items: Vec<PackItem>,
+    /// The same, as the writer needs them.
+    pub(crate) write_items: Vec<WriteItem>,
     records: Vec<Option<u32>>,
     unread_links: Vec<usize>,
-    locked: Option<u32>,
+    /// The first kept entry that is locked, a file or a link.
+    pub(crate) locked: Option<u32>,
     locked_links: bool,
     weak: bool,
     removed: u64,
@@ -550,6 +614,31 @@ struct Built {
 }
 
 impl Built {
+    /// Adds a new member after the old ones, read from its place and not
+    /// from the old archive.
+    pub(crate) fn push_new(&mut self, item: PackItem, write_item: WriteItem) {
+        self.items.push(item);
+        self.write_items.push(write_item);
+        self.records.push(None);
+    }
+
+    /// The notes of a rewrite of these items: what is always lost, then
+    /// the password when the job needs one, then what else changes.
+    pub(crate) fn notes(&self, password: bool) -> Vec<String> {
+        let mut notes = vec![COMMENTS_LOST.to_owned(), COMPRESSION_REDONE.to_owned()];
+        if password {
+            notes.push(PASSWORD_ONCE.to_owned());
+        }
+        if self.weak {
+            notes.push(ZIPCRYPTO_UPGRADED.to_owned());
+        }
+        if self.locked_links {
+            notes.push(LINKS_UNLOCKED.to_owned());
+        }
+        notes.extend(self.dropped_lines());
+        notes
+    }
+
     /// The notes for what a rewrite drops, each within 40 cells.
     fn dropped_lines(&self) -> Vec<String> {
         let mut lines = Vec::new();
@@ -583,7 +672,7 @@ impl Built {
 
 /// The pack items of a rewrite, in the old archive's order, the new
 /// folders last.
-fn build_items(
+pub(crate) fn build_items(
     index: &Index,
     fates: &[Fate],
     archive: &Place,
@@ -788,13 +877,13 @@ impl RewritePlan {
     /// The line after a rewrite that sent the old archive to the trash:
     /// "Old copy of course.zip is in the trash".
     pub fn trashed_line(&self) -> String {
-        format!("Old copy of {} is in the trash", self.spoken())
+        trashed_line(&self.spoken())
     }
 
     /// The line after a rewrite that replaced the old archive without the
     /// trash: "Old copy of course.zip was not kept".
     pub fn not_kept_line(&self) -> String {
-        format!("Old copy of {} was not kept", self.spoken())
+        not_kept_line(&self.spoken())
     }
 
     /// The first line after a rewrite that finished, in the past tense:
@@ -813,6 +902,16 @@ impl RewritePlan {
         }
         summary
     }
+}
+
+/// The line when the old copy went to the trash.
+pub(crate) fn trashed_line(spoken: &str) -> String {
+    format!("Old copy of {spoken} is in the trash")
+}
+
+/// The line when the old copy was not kept.
+pub(crate) fn not_kept_line(spoken: &str) -> String {
+    format!("Old copy of {spoken} was not kept")
 }
 
 /// What a rewrite did: the engine's report (its undo record holds the
@@ -848,29 +947,49 @@ pub fn run_rewrite(
     let spoken = plan.spoken();
     let mut password = password;
     if let Some(id) = plan.first_locked {
-        match unlock(plan, id, password.take(), env) {
+        match unlock(&plan.archive, id, false, password.take(), env) {
             Ok(secret) => password = Some(secret),
-            Err(error) => {
-                let mut report = JobReport::new(env.job, JobKind::Pack);
-                if error == VfsError::Cancelled {
-                    report.cancelled = true;
-                } else {
-                    report
-                        .failed
-                        .push((plan.archive.clone(), error.to_string()));
-                }
-                let lines = failure_lines(&spoken, &report);
-                return RewriteOutcome {
-                    report,
-                    lines,
-                    changed: false,
-                    old_in_trash: false,
-                };
-            }
+            Err(error) => return not_started(&plan.archive, &spoken, &error, env),
         }
     }
-    let mut outcome = run_pack(&plan.pack, password.as_ref(), env);
-    env.archives.forget(&plan.archive);
+    let outcome = run_pack(&plan.pack, password.as_ref(), env);
+    finished(outcome, &plan.archive, &spoken, vec![plan.done_line()], env)
+}
+
+/// The outcome of a job that stopped before it wrote anything, as when no
+/// password was given.
+pub(crate) fn not_started(
+    archive: &Place,
+    spoken: &str,
+    error: &VfsError,
+    env: &JobEnv<'_>,
+) -> RewriteOutcome {
+    let mut report = JobReport::new(env.job, JobKind::Pack);
+    if *error == VfsError::Cancelled {
+        report.cancelled = true;
+    } else {
+        report.failed.push((archive.clone(), error.to_string()));
+    }
+    let lines = failure_lines(spoken, &report);
+    RewriteOutcome {
+        report,
+        lines,
+        changed: false,
+        old_in_trash: false,
+    }
+}
+
+/// The outcome of a job whose pack runner ended: the index forgotten, so
+/// the panel reads the new archive, and the lines to say, `done` first
+/// when the archive changed.
+pub(crate) fn finished(
+    mut outcome: PackOutcome,
+    archive: &Place,
+    spoken: &str,
+    done: Vec<String>,
+    env: &JobEnv<'_>,
+) -> RewriteOutcome {
+    env.archives.forget(archive);
     let changed = outcome.archive.is_some();
     let cancelled = VfsError::Cancelled.to_string();
     if !changed
@@ -880,20 +999,20 @@ pub fn run_rewrite(
         // A cancel met while a member was read is the job's cancel.
         outcome.report.cancelled = true;
     }
-    let old_in_trash = changed && outcome.report.undo.trashed.contains(&plan.archive);
+    let old_in_trash = changed && outcome.report.undo.trashed.contains(archive);
     let lines = if changed {
-        let mut lines = vec![plan.done_line()];
+        let mut lines = done;
         lines.extend(outcome.lines.iter().skip(1).cloned());
         lines.push(if old_in_trash {
-            plan.trashed_line()
+            trashed_line(spoken)
         } else {
             // No trash at the place, or the engine's option to keep the
             // old file is off: said, so nobody counts on Undo.
-            plan.not_kept_line()
+            not_kept_line(spoken)
         });
         lines
     } else {
-        failure_lines(&spoken, &outcome.report)
+        failure_lines(spoken, &outcome.report)
     };
     RewriteOutcome {
         report: outcome.report,
@@ -905,7 +1024,7 @@ pub fn run_rewrite(
 
 /// The lines of a rewrite that changed nothing, the cause first: a lock
 /// by another program in its own words, a cancel, or the first failure.
-fn failure_lines(spoken: &str, report: &JobReport) -> Vec<String> {
+pub(crate) fn failure_lines(spoken: &str, report: &JobReport) -> Vec<String> {
     let unchanged = format!("{spoken} is unchanged");
     if report.cancelled {
         return vec![format!("Cancelled: {unchanged}")];
@@ -927,10 +1046,14 @@ fn failure_lines(spoken: &str, report: &JobReport) -> Vec<String> {
 /// Asks the password of a locked zip once for the whole rewrite and tries
 /// it on the first locked member: three tries at most, as every job's
 /// passwords are. The same password then reads every locked member and
-/// locks those files again; plain files stay plain.
-fn unlock(
-    plan: &RewritePlan,
+/// locks those files again; plain files stay plain. With `whole` the
+/// member is read to its end, its checksum too: for a member the job does
+/// not read again, since ZipCrypto's own check lets one wrong password in
+/// 256 pass.
+pub(crate) fn unlock(
+    archive: &Place,
     id: u32,
+    whole: bool,
     password: Option<Secret>,
     env: &JobEnv<'_>,
 ) -> Result<Secret, VfsError> {
@@ -938,21 +1061,22 @@ fn unlock(
     let ctx = env.context(secrets.clone());
     let opened = env
         .archives
-        .open_archive(&plan.archive, &ctx, Allowances::all())
+        .open_archive(archive, &ctx, Allowances::all())
         .map_err(ArchiveError::into_vfs)?;
     secrets
         .with_tries(&ctx, |ctx| {
             let mut reader = env
                 .archives
                 .read_record(&opened, id, ctx, Allowances::all(), None)?;
-            let mut first = [0u8; 1];
-            reader
-                .read(&mut first)
-                .map_err(|e| ArchiveError::Vfs(crate::guard::from_io(e)))?;
-            Ok(())
+            let read = if whole {
+                std::io::copy(&mut reader, &mut std::io::sink()).map(drop)
+            } else {
+                reader.read(&mut [0u8; 1]).map(drop)
+            };
+            read.map_err(|e| ArchiveError::Vfs(crate::guard::from_io(e)))
         })
         .map_err(ArchiveError::into_vfs)?;
-    let request = SecretRequest::new(SecretKind::ArchivePassword, plan.archive_name());
+    let request = SecretRequest::new(SecretKind::ArchivePassword, opened.name());
     secrets
         .ask(&request, &ctx.cancel)
         .ok_or(VfsError::PasswordRequired)

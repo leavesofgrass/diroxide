@@ -221,6 +221,11 @@ pub(crate) struct SourceWalk<'a> {
     /// For a format that holds only files (xz): the refusal said, whole,
     /// at the first folder or link that would be stored. `None` takes all.
     pub(crate) files_only: Option<String>,
+    /// Whether the entries go into an old zip ([`crate::add`]). The
+    /// reasons are then in the words of an add, each entry's listing is
+    /// kept ([`Walked::entries`]), and a stored path met already is given
+    /// too, for the plan to settle.
+    pub(crate) adding: bool,
 }
 
 /// What a walk of sources found: `items` and `write_items` match by
@@ -234,6 +239,9 @@ pub(crate) struct Walked {
     pub(crate) write_items: Vec<WriteItem>,
     /// The entries left out, with the reason in words.
     pub(crate) left_out: Vec<(Place, String)>,
+    /// The same entries as listed, by the same number: only for an add
+    /// ([`SourceWalk::adding`]), empty for a new archive.
+    pub(crate) entries: Vec<Entry>,
 }
 
 /// Walks every source through its provider, a folder with all it holds,
@@ -250,7 +258,8 @@ pub(crate) struct Walked {
 /// - a device or another special entry, which holds no bytes to store;
 /// - a stored path met already, upper and lower case alike, since the two
 ///   would be one file on Windows; the first one met stays. Only the
-///   sources are compared, never what an old archive holds.
+///   sources are compared, never what an old archive holds. An add gets
+///   both, and settles them itself.
 ///
 /// Left out with no word at all, so a caller that must account for every
 /// entry has to look for them itself:
@@ -269,6 +278,7 @@ pub(crate) fn walk_sources(
     let mut items = Vec::new();
     let mut write_items = Vec::new();
     let mut left_out = Vec::new();
+    let mut entries = Vec::new();
     let mut names = HashSet::new();
     for source in sources {
         ctx.check()?;
@@ -278,8 +288,13 @@ pub(crate) fn walk_sources(
         let mut stack = vec![(source.clone(), entry, leaf.clone(), 0usize)];
         while let Some((place, entry, relative, depth)) = stack.pop() {
             ctx.check()?;
-            if place == *walk.destination {
-                left_out.push((place, "the archive being made".to_owned()));
+            if place == *walk.destination || (walk.adding && place.is_within(walk.destination)) {
+                let reason = if walk.adding {
+                    "the zip itself"
+                } else {
+                    "the archive being made"
+                };
+                left_out.push((place, reason.to_owned()));
                 continue;
             }
             let entry_name = place.name().unwrap_or(&leaf).to_owned();
@@ -303,7 +318,12 @@ pub(crate) fn walk_sources(
             match kind {
                 EntryKind::Folder => {
                     if depth >= MAX_DEPTH {
-                        left_out.push((place, "too deep to pack".to_owned()));
+                        let reason = if walk.adding {
+                            "too deep to add"
+                        } else {
+                            "too deep to pack"
+                        };
+                        left_out.push((place, reason.to_owned()));
                         continue;
                     }
                     let mut children = source_provider.list(&place, ctx)?;
@@ -326,7 +346,12 @@ pub(crate) fn walk_sources(
                     continue;
                 }
                 EntryKind::Special => {
-                    left_out.push((place, "device or special entry, not packed".to_owned()));
+                    let reason = if walk.adding {
+                        "device or special entry, not added"
+                    } else {
+                        "device or special entry, not packed"
+                    };
+                    left_out.push((place, reason.to_owned()));
                     continue;
                 }
                 _ => {}
@@ -336,7 +361,7 @@ pub(crate) fn walk_sources(
             {
                 return Err(ArchiveError::Refused(line.clone()));
             }
-            if !names.insert(stored.to_lowercase()) {
+            if !walk.adding && !names.insert(stored.to_lowercase()) {
                 left_out.push((place, format!("{stored} is in the archive already")));
                 continue;
             }
@@ -369,12 +394,16 @@ pub(crate) fn walk_sources(
                 kind,
                 size,
             });
+            if walk.adding {
+                entries.push(entry);
+            }
         }
     }
     Ok(Walked {
         items,
         write_items,
         left_out,
+        entries,
     })
 }
 
@@ -429,6 +458,7 @@ pub fn plan_pack(
         items: plan_items,
         mut write_items,
         left_out,
+        entries: _,
     } = walk_sources(
         registry,
         &request.sources,
@@ -439,6 +469,7 @@ pub fn plan_pack(
             keep_owner: request.keep_owner,
             files_only: (format == ArchiveFormat::Xz)
                 .then(|| refuse("xz holds one file. Use tar.xz.").to_string()),
+            adding: false,
         },
         ctx,
     )?;
