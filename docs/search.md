@@ -201,7 +201,7 @@ Selecting by file contents is not built yet. It says "Selecting by contents is n
 
 Find files searches names and contents in the folders below the one you are in, or in the entries you marked. The results are a list of real files, and every command that makes sense works on them.
 
-Press Ctrl+F, or choose Find files from the Search menu (F9, then R, then F) or the palette. Ctrl+F opens the Search dialog.
+Press Ctrl+F, or choose Find files from the Search menu (F9, S, Enter, then F in a terminal; F9, then R, then F in the window's menu bar) or the palette. Ctrl+F opens the Search dialog.
 
 ### The Search dialog
 
@@ -338,7 +338,7 @@ Newest files, in the Search menu and the palette, lists the files changed on the
 
 ## The Search menu
 
-F9, then R, opens the Search menu. Its letters: f Find files, r Search results, p Pause search, i Show in its folder, m Remove from results, h Search locked archives, s Save this search, v Saved searches, c Space list, k Space by kind, a Space by age, l Largest items below here, z Folder sizes, e Size every folder, n Newest files, d Earlier day, and o the Compare submenu ([Compare files](compare.md)). Only Find files has a key of its own, Ctrl+F. The Total Commander preset also has Alt+F7, and the Explorer and Finder preset Ctrl+E ([customizing keys](customizing-keys.md)).
+F9, S, Enter opens the Search menu in a terminal. In the window's menu bar it is F9, then R. Its letters: f Find files, r Search results, p Pause search, i Show in its folder, m Remove from results, h Search locked archives, s Save this search, v Saved searches, c Space list, k Space by kind, a Space by age, l Largest items below here, z Folder sizes, e Size every folder, n Newest files, d Earlier day, and o the Compare submenu ([Compare files](compare.md)). Only Find files has a key of its own, Ctrl+F. The Total Commander preset also has Alt+F7, and the Explorer and Finder preset Ctrl+E ([customizing keys](customizing-keys.md)).
 
 ## diro search
 

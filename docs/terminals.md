@@ -62,7 +62,7 @@ Unbinding Ctrl+V means Windows Terminal no longer pastes text on that key in any
 
 ### The menu is the sure way
 
-If you would rather change nothing, the menus always work. F9 opens the menu bar, and Alt plus a menu's first letter opens it directly: File, Edit, View, Go, Select, Tools, Plugins and Help. The Search menu is F9, then R. Every item shows its live key. Paste is in Edit, back, forward and the parent folder are in Go, and the palette on Ctrl+P finds any command by name.
+If you would rather change nothing, the menus always work. F9 opens the menu bar, and Alt plus a menu's first letter opens it directly: File, Edit, View, Go, Select, Tools, Plugins and Help. The Search menu is F9, S, Enter. Every item shows its live key. Paste is in Edit, back, forward and the parent folder are in Go, and the palette on Ctrl+P finds any command by name.
 
 ## The key test
 

@@ -14,6 +14,7 @@ Alpha 7 follows alpha 6 and is in the making, on the branch `alpha7`. This secti
 - Enter on a result that is a file inside an archive opens it in the viewer, as F3 does. Before, it was refused, since only files on this computer open in other programs.
 - Search locked archives, a new command in the Search menu, asks for the password of each locked archive the last search skipped, and adds what it finds there to the same results: "Opened, 3 more found: course.zip". A wrong password can be tried three times, and Escape skips one archive. For a 7z the question now names the archive, here and everywhere else it is asked: "Wrong password for a.7z, or damaged data. Try again?" The passwords are forgotten when the search is done with each archive. `diro search` still asks for none.
 - An archive over 64 MiB inside another archive is searched and opened even when the program's spool folder was never made. Before, it was counted as unreadable.
+- The guides give the keys that open the Search menu: F9, S, Enter in a terminal, and F9, then R in the window's menu bar. Before, they gave F9, then R for both, which does not open it in a terminal.
 - An archive labeled Skip in searches is not entered.
 - `diro search --archives` reads the `[archives]` table of the settings, and unpacks archives inside archives in the program's own spool folder.
 - Search inside archives now has tests with real zip, 7z and tar.gz files. The option stays off until you turn it on.
