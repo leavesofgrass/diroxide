@@ -76,11 +76,13 @@ fn run(
     run_rewrite(plan, None, &env)
 }
 
-fn names(bytes: &[u8]) -> Vec<String> {
+/// The names of a zip's members, in order.
+pub fn names(bytes: &[u8]) -> Vec<String> {
     read_zip(bytes).into_iter().map(|m| m.0).collect()
 }
 
-fn assert_fits(lines: &[String]) {
+/// Says that every line fits the 40-cell display whole.
+pub fn assert_fits(lines: &[String]) {
     for line in lines {
         assert!(line.chars().count() <= 40, "{line}");
     }
@@ -345,7 +347,7 @@ fn zipcrypto_members_are_written_with_aes() {
 }
 
 /// Reads a member with no password and says it is not locked.
-fn plain_member(bytes: &[u8], name: &str) -> Vec<u8> {
+pub fn plain_member(bytes: &[u8], name: &str) -> Vec<u8> {
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
     let mut file = zip
         .by_name(name)
@@ -357,7 +359,7 @@ fn plain_member(bytes: &[u8], name: &str) -> Vec<u8> {
 }
 
 /// Reads a member that needs `password` and does not open without it.
-fn locked_member(bytes: &[u8], name: &str, password: &str) -> Vec<u8> {
+pub fn locked_member(bytes: &[u8], name: &str, password: &str) -> Vec<u8> {
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
     assert!(zip.by_name(name).is_err(), "{name} needs its password");
     let mut file = zip.by_name_decrypt(name, password.as_bytes()).unwrap();
