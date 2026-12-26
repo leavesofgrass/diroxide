@@ -274,7 +274,7 @@ access = "c"
 [[menu.item]]
 command = "clipboard.paste"
 access = "p"
-when = "writable"
+when = "edits"
 
 [[menu.item]]
 command = "file.copy"

@@ -1,9 +1,10 @@
 //! The File menu inside a zip (alpha 4, lane AE; AW's request 1): Make
 //! folder, Rename, Move to trash and Delete for good show there, since
-//! the keys already reach them and diroxide rewrites the zip; the items a
-//! zip still refuses (Duplicate, Move, Cut, Paste) stay hidden, and a 7z
-//! keeps every change hidden. Every archive is made at test time in the
-//! test's own folder.
+//! the keys already reach them and diroxide rewrites the zip, and so does
+//! the Edit menu's Paste, which adds files to the zip (alpha 7); the items
+//! a zip still refuses (Duplicate, Move, Cut) stay hidden, and a 7z keeps
+//! every change hidden. Every archive is made at test time in the test's
+//! own folder.
 
 use std::fs;
 
@@ -56,7 +57,8 @@ fn inside_a_zip_the_file_menu_offers_what_the_rewrite_does() {
     }
     assert!(!file.contains(&"file.duplicate".to_owned()), "{file:?}");
     let edit = ids_of(&s, "edit");
-    for id in ["clipboard.cut", "clipboard.paste", "file.move"] {
+    assert!(edit.contains(&"clipboard.paste".to_owned()), "{edit:?}");
+    for id in ["clipboard.cut", "file.move"] {
         assert!(
             !edit.contains(&id.to_owned()),
             "{id} inside a zip: {edit:?}"
@@ -89,4 +91,6 @@ fn inside_a_7z_every_change_stays_hidden() {
     ] {
         assert!(!file.contains(&id.to_owned()), "{id} inside a 7z: {file:?}");
     }
+    let edit = ids_of(&s, "edit");
+    assert!(!edit.contains(&"clipboard.paste".to_owned()), "{edit:?}");
 }
