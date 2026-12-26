@@ -676,6 +676,23 @@ pub enum Request {
         /// The app's clock, for the date words.
         clock: SharedClock,
     },
+    /// Search the archives an ended search skipped as locked (alpha 7,
+    /// lane SA2), one at a time: each one's password is asked and proved,
+    /// then the archive is searched with the same query. Its hits come as
+    /// a search's do, each archive's end as
+    /// [`AppEvent::LockedSearched`](crate::AppEvent::LockedSearched), and
+    /// the last as [`AppEvent::LockedDone`](crate::AppEvent::LockedDone).
+    /// Stopping and pausing reach it as they reach a search.
+    SearchLocked {
+        /// The search's number.
+        search: u64,
+        /// The locked archives, in the order asked.
+        archives: Vec<Place>,
+        /// What the search looked for and where.
+        query: Box<diroxide_search::SearchQuery>,
+        /// The app's clock, for the date words.
+        clock: SharedClock,
+    },
     /// Look up a label's items for the results lister (W3a); answered as
     /// [`AppEvent::LabeledFound`](crate::AppEvent::LabeledFound).
     StatPlaces {

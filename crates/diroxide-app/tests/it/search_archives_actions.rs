@@ -91,19 +91,31 @@ fn view_opens_a_member_and_show_in_folder_opens_the_archive_there() {
 }
 
 #[test]
-fn enter_on_a_member_file_starts_nothing_and_says_why() {
+fn enter_on_a_member_file_opens_the_viewer_and_starts_nothing() {
     let dir = temp();
     let demo = demo(dir.path());
+    fs::write(demo.join("plain.txt"), "plain\n").unwrap();
     let (mut s, _, recorder) = session(dir.path(), &demo);
     search(&mut s, "a.txt", "", true);
+    let viewed = s.key("f3");
+    s.key("escape");
     let said = s.key("enter");
-    assert!(said.iter().any(|l| l == "Opening a.txt"), "{said:?}");
-    assert_eq!(
-        said.last().map(String::as_str),
-        Some("Could not open a.txt: only files on this computer open in other programs."),
+    assert_eq!(said, viewed, "Enter says what View says");
+    assert!(said.iter().any(|l| l.contains("a.txt")), "{said:?}");
+    assert!(!said.iter().any(|l| l.starts_with("Opening ")), "{said:?}");
+    assert!(!said.iter().any(|l| l.starts_with("Could not")), "{said:?}");
+    assert!(recorder.opened.lock().unwrap().is_empty());
+    let said = s.key("escape");
+    assert!(
+        said.iter().any(|l| l.starts_with("Back in the results")),
         "{said:?}"
     );
-    assert!(recorder.opened.lock().unwrap().is_empty());
+    s.key("escape");
+    // A plain file still opens with its program: the recorder's.
+    search(&mut s, "plain.txt", "", true);
+    let said = s.key("enter");
+    assert!(said.iter().any(|l| l == "Opening plain.txt"), "{said:?}");
+    assert_eq!(recorder.opened.lock().unwrap().len(), 1);
 }
 
 #[test]

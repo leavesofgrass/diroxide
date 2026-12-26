@@ -85,6 +85,8 @@ mod typing;
 mod duplicates;
 mod lists;
 mod renaming;
+// Search locked archives (alpha 7, lane SA2).
+mod locked;
 mod syncing;
 // Reserved for alpha 6's app lanes by the contract step (lane P6): saved
 // tasks and Save as script (KA), the folder tree (TA), the
@@ -1878,6 +1880,12 @@ impl Runtime {
                 query,
                 clock,
             } => self.start_search(search, *query, clock),
+            Request::SearchLocked {
+                search,
+                archives,
+                query,
+                clock,
+            } => self.search_locked(search, archives, *query, clock),
             Request::StatPlaces { search, places } => {
                 let registry = Arc::clone(&self.registry);
                 self.worker(move |shared| {
@@ -2251,20 +2259,8 @@ impl Runtime {
         query: diroxide_search::SearchQuery,
         clock: crate::request::SharedClock,
     ) {
-        use diroxide_search::{OnlineOnly, SearchControl, run_search};
-        if let Some((_, old)) = self.search.take() {
-            old.cancel();
-        }
-        let mut control = SearchControl::new();
-        if query.scope.online_only == OnlineOnly::Read {
-            let asker = OnlineAsker {
-                shared: Arc::clone(&self.shared),
-                cancel: control.cancel_token().clone(),
-                answer: Mutex::new(None),
-            };
-            control = control.with_guard(Arc::new(asker));
-        }
-        self.search = Some((search, control.clone()));
+        use diroxide_search::run_search;
+        let control = self.search_control(search, &query);
         let registry = Arc::clone(&self.registry);
         self.worker(move |shared| {
             let place = query

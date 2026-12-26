@@ -934,6 +934,10 @@ command = "search.remove-row"
 access = "m"
 
 [[menu.item]]
+command = "search.locked-archives"
+access = "h"
+
+[[menu.item]]
 command = "search.save"
 access = "s"
 

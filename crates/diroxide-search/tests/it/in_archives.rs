@@ -18,6 +18,15 @@ fn search(
     filter: &str,
     scope: impl Fn(Scope) -> Scope,
 ) -> (Vec<SearchHit>, SearchSummary) {
+    search_with(registry, filter, scope, &SearchControl::new())
+}
+
+fn search_with(
+    registry: &Registry,
+    filter: &str,
+    scope: impl Fn(Scope) -> Scope,
+    control: &SearchControl,
+) -> (Vec<SearchHit>, SearchSummary) {
     let root = Fake::place("/work");
     let query = SearchQuery::parse(root.clone(), filter)
         .unwrap()
@@ -25,7 +34,7 @@ fn search(
     let mut hits = Vec::new();
     let mut sink = FnSink(|hit| hits.push(hit));
     let clock = FixedClock::new(WHEN.plus_seconds(86_400), UtcOffset::from_hours(0));
-    let summary = run_search(&query, registry, &clock, &SearchControl::new(), &mut sink).unwrap();
+    let summary = run_search(&query, registry, &clock, control, &mut sink).unwrap();
     hits.sort_by_key(|hit| hit.place.to_string());
     (hits, summary)
 }
@@ -254,4 +263,63 @@ fn a_depth_the_person_set_is_not_counted_and_the_walks_own_is() {
     let (_, summary) = search(&registry, "name notes*", |s| s.with_archives(true));
     assert_eq!(skips(&summary), ["1 archive too deep, not entered."]);
     assert_eq!(summary.skipped.too_deep, 0);
+}
+
+/// Alpha 7, lane SA2: a search kept to one archive gives that archive's
+/// hits as the whole search does, places and depths alike, and counts
+/// nothing on the way to it.
+#[test]
+fn a_search_kept_to_one_archive_finds_what_the_whole_search_finds_there() {
+    let (fake, archives) = shelf();
+    fake.file("/work/.hidden", b"x");
+    let registry = archives.registry(&fake);
+    let (whole, _) = search(&registry, "size over 0 bytes", |s| s.with_archives(true));
+    for archive in [course(), outer(), inner()] {
+        let control = SearchControl::new().with_only_in(archive.clone());
+        let (hits, summary) = search_with(
+            &registry,
+            "size over 0 bytes",
+            |s| s.with_archives(true),
+            &control,
+        );
+        let inside = archive.clone().into_archive();
+        let expected: Vec<(String, u32)> = whole
+            .iter()
+            .filter(|hit| hit.place.is_within(&inside))
+            .map(|hit| (hit.place.to_string(), hit.depth))
+            .collect();
+        let found: Vec<(String, u32)> = hits
+            .iter()
+            .map(|hit| (hit.place.to_string(), hit.depth))
+            .collect();
+        assert!(!found.is_empty(), "{archive}");
+        assert_eq!(found, expected, "{archive}");
+        assert_eq!(summary.skipped.hidden, 0, "{summary:?}");
+    }
+}
+
+#[test]
+fn a_search_kept_to_one_archive_keeps_the_depth_limit_and_the_marks() {
+    let (fake, archives) = shelf();
+    let registry = archives.registry(&fake);
+    // The archive is at depth 1, week1 at 2, notes.txt at 3.
+    let only = || SearchControl::new().with_only_in(course());
+    for (depth, found) in [(1, 0), (2, 0), (3, 1)] {
+        let scope = |s: Scope| s.with_archives(true).with_max_depth(Some(depth));
+        let (hits, _) = search_with(&registry, "name notes*", scope, &only());
+        assert_eq!(hits.len(), found, "depth {depth}");
+    }
+    let scope = |s: Scope| s.with_archives(true).with_skip_places(vec![course()]);
+    let (hits, _) = search_with(&registry, "name notes*", scope, &only());
+    assert!(hits.is_empty());
+    // An archive outside the scope is not searched at all.
+    let control = SearchControl::new().with_only_in(Fake::place("/other/a.zip"));
+    let (hits, summary) = search_with(
+        &registry,
+        "size over 0 bytes",
+        |s| s.with_archives(true),
+        &control,
+    );
+    assert!(hits.is_empty());
+    assert_eq!(summary.folders, 0, "{summary:?}");
 }

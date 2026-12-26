@@ -489,6 +489,12 @@ pub fn run_search(
     let mut starts = Vec::new();
     let mut network = false;
     for place in places {
+        if let Some(only) = control.only_in()
+            && !only.holds(place)
+            && !only.leads_to(place)
+        {
+            continue;
+        }
         let provider = registry.resolve(place)?;
         let entry = match provider.stat(place, &ctx) {
             Ok(entry) => entry,

@@ -605,6 +605,9 @@ pub mod ids {
         SEARCH_SHOW_IN_FOLDER = "search.show-in-folder";
         /// Take the focused result out of the list, the file staying.
         SEARCH_REMOVE_ROW = "search.remove-row";
+        /// Search the archives the last search skipped as locked, each
+        /// one's password asked (alpha 7, lane SA2).
+        SEARCH_LOCKED = "search.locked-archives";
     }
 
     // Saved searches, the Space list, sizes and newest files (W3a, plan
@@ -992,7 +995,7 @@ const fn command(
 }
 
 /// Every built-in command, in the order the keyboard page lists them.
-pub static CATALOG: [CommandInfo; 353] = [
+pub static CATALOG: [CommandInfo; 354] = [
     command(
         ids::QUIT,
         "Quit",
@@ -2405,6 +2408,14 @@ pub static CATALOG: [CommandInfo; 353] = [
         ids::SEARCH_REMOVE_ROW,
         "Remove from results",
         "In the search results, takes the focused row out of the list; the file stays.",
+        List,
+        &[],
+        &[],
+    ),
+    command(
+        ids::SEARCH_LOCKED,
+        "Search locked archives",
+        "Asks the password of each locked archive the last search skipped, and adds what it finds there to the results.",
         List,
         &[],
         &[],

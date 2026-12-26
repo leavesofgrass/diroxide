@@ -15,6 +15,12 @@
 //! is counted with why; a folder on another drive, a snapshot folder, a
 //! marked place and a folder past the depth limit are not entered, each
 //! counted.
+//!
+//! A search kept to one archive ([`SearchControl::with_only_in`]) walks
+//! only the folders and archives that lead to it, hands over nothing on
+//! the way and counts nothing there but a folder that cannot be read.
+//!
+//! [`SearchControl::with_only_in`]: crate::SearchControl::with_only_in
 
 use std::collections::VecDeque;
 use std::ops::ControlFlow;
@@ -296,8 +302,16 @@ fn work<V: Visitor>(shared: &Shared<'_>, mut visitor: V) {
                 continue;
             }
         };
+        let only = plan.control.only_in();
+        // On the way to the one archive searched: its own counts are not
+        // the search's.
+        let on_the_way = only.is_some_and(|only| !only.holds(&job.place));
+        let mut aside = WalkStats::default();
+        let stats = if on_the_way { &mut aside } else { &mut stats };
         stats.folders += 1;
-        plan.live.folders.fetch_add(1, Ordering::Relaxed);
+        if !on_the_way {
+            plan.live.folders.fetch_add(1, Ordering::Relaxed);
+        }
         let ignores = if plan.ignore_files && job.provider.scheme() != "archive" {
             IgnoreLevel::read(
                 job.ignores.clone(),
@@ -340,17 +354,18 @@ fn work<V: Visitor>(shared: &Shared<'_>, mut visitor: V) {
                 stats.skips.odd_names += 1;
                 continue;
             };
+            if on_the_way && only.is_some_and(|only| !only.leads_to(&place)) {
+                continue;
+            }
             if is_folder && plan.skip_places.iter().any(|p| place.is_within(p)) {
                 stats.skips.marked += 1;
                 continue;
             }
             let depth = job.depth + 1;
             let next = match entry.kind {
-                EntryKind::Folder => enter_folder(shared, &job, &entry, &place, depth, &mut stats),
-                EntryKind::Link => enter_link(shared, &job, &entry, &place, depth, &mut stats),
-                EntryKind::Archive if plan.archives => {
-                    enter_archive(shared, &place, depth, &mut stats)
-                }
+                EntryKind::Folder => enter_folder(shared, &job, &entry, &place, depth, stats),
+                EntryKind::Link => enter_link(shared, &job, &entry, &place, depth, stats),
+                EntryKind::Archive if plan.archives => enter_archive(shared, &place, depth, stats),
                 _ => None,
             };
             let next = next.map(|(place, provider, real, id)| Job {
@@ -365,6 +380,10 @@ fn work<V: Visitor>(shared: &Shared<'_>, mut visitor: V) {
                     parent: Some(Arc::clone(&job.ancestry)),
                 }),
             });
+            if on_the_way {
+                children.extend(next);
+                continue;
+            }
             stats.entries += 1;
             let candidate = Candidate {
                 entry,

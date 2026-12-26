@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use diroxide_core::format::grouped;
 use diroxide_core::{Entry, Place};
-use diroxide_vfs::{CancelToken, OpContext};
+use diroxide_vfs::{CancelToken, OpContext, SecretSource};
 
 use crate::summary::counted;
 
@@ -74,6 +74,29 @@ impl Pause {
     }
 }
 
+/// The one archive a search is kept to: see
+/// [`SearchControl::with_only_in`].
+#[derive(Clone, Debug)]
+pub(crate) struct OnlyIn {
+    /// The archive file.
+    archive: Place,
+    /// Its root, as a folder.
+    inside: Place,
+}
+
+impl OnlyIn {
+    /// Whether a place is in the archive.
+    pub(crate) fn holds(&self, place: &Place) -> bool {
+        place.is_within(&self.inside)
+    }
+
+    /// Whether the walk has to go through a place to reach the archive: a
+    /// folder it lies in, an archive it lies in, or the archive itself.
+    pub(crate) fn leads_to(&self, place: &Place) -> bool {
+        self.archive.is_within(place) || self.archive.is_within(&place.clone().into_archive())
+    }
+}
+
 /// Stops, holds and resumes a running search from any thread. Clones
 /// share one search.
 #[derive(Clone, Default)]
@@ -81,6 +104,8 @@ pub struct SearchControl {
     cancel: CancelToken,
     pause: Pause,
     guard: Option<Arc<dyn OnlineGuard>>,
+    secrets: Option<Arc<dyn SecretSource>>,
+    only: Option<Arc<OnlyIn>>,
 }
 
 impl fmt::Debug for SearchControl {
@@ -89,6 +114,8 @@ impl fmt::Debug for SearchControl {
             .field("cancelled", &self.is_cancelled())
             .field("paused", &self.is_paused())
             .field("guard", &self.guard.is_some())
+            .field("secrets", &self.secrets.is_some())
+            .field("only", &self.only)
             .finish()
     }
 }
@@ -111,6 +138,32 @@ impl SearchControl {
     pub fn with_guard(mut self, guard: Arc<dyn OnlineGuard>) -> Self {
         self.guard = Some(guard);
         self
+    }
+
+    /// The same control, with `secrets` asked for the password of a
+    /// locked archive. Without one a search never asks: it skips what is
+    /// locked and counts it. The source is called on the search's threads,
+    /// so it should answer at once, with a password already known.
+    pub fn with_secrets(mut self, secrets: Arc<dyn SecretSource>) -> Self {
+        self.secrets = Some(secrets);
+        self
+    }
+
+    /// The same control for a search kept to one archive below the
+    /// scope's places: the walk goes straight to `archive`, the place of
+    /// the archive file, and only what is inside it is tested and counted.
+    /// Every rule of the scope holds as in the whole search (the depth,
+    /// the ignore files, the marked places), so a hit has the same place
+    /// and depth as it would there.
+    pub fn with_only_in(mut self, archive: Place) -> Self {
+        let inside = archive.clone().into_archive();
+        self.only = Some(Arc::new(OnlyIn { archive, inside }));
+        self
+    }
+
+    /// The archive the search is kept to.
+    pub(crate) fn only_in(&self) -> Option<&OnlyIn> {
+        self.only.as_deref()
     }
 
     /// Stops the search: Escape. Threads stop at their next entry; a read
@@ -145,9 +198,14 @@ impl SearchControl {
         &self.cancel
     }
 
-    /// The context for provider calls: this search's cancel token.
+    /// The context for provider calls: this search's cancel token, and
+    /// its passwords when it was given any.
     pub fn op_context(&self) -> OpContext {
-        OpContext::new().with_cancel(self.cancel.clone())
+        let ctx = OpContext::new().with_cancel(self.cancel.clone());
+        match &self.secrets {
+            Some(secrets) => ctx.with_secrets(Arc::clone(secrets)),
+            None => ctx,
+        }
     }
 
     /// Waits while the search is held; returns `true` when it was

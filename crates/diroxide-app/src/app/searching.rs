@@ -66,6 +66,44 @@ const DELETE_ONE_ARCHIVE: &str = "Delete members of one archive at a time.";
 /// Delete on members beside files outside archives.
 const DELETE_MIXED: &str = "Cannot delete members and files together.";
 
+/// Search locked archives when the last search skipped none.
+const NO_LOCKED: &str = "No locked archives in this search.";
+
+/// How one locked archive's search went (alpha 7, lane SA2).
+#[derive(Clone, Debug)]
+pub enum LockedOutcome {
+    /// It was opened and searched, or stopped partway.
+    Searched {
+        /// The summary of the archive's own search.
+        summary: Box<SearchSummary>,
+        /// Whether its names were locked, so the first search saw nothing
+        /// of it.
+        names_were_locked: bool,
+    },
+    /// It was skipped: no password was given, or none of the tries fit.
+    Skipped {
+        /// The wrong passwords given.
+        wrong_passwords: u32,
+    },
+    /// It could not be opened for another reason.
+    Failed(Message),
+}
+
+/// The search of the locked archives while it runs: what the results
+/// already list, so nothing is listed twice, and what is new since the
+/// last archive ended.
+#[derive(Clone, Debug)]
+struct Adding {
+    /// The search it adds to.
+    id: u64,
+    /// The rows already listed.
+    listed: HashSet<String>,
+    /// New hits in the archive searched now.
+    found: u64,
+    /// Those of them listed: fewer when the row cap is reached.
+    shown: u64,
+}
+
 /// The settings of a search, as its dialog shows them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SearchForm {
@@ -154,6 +192,11 @@ pub(super) struct SearchState {
     view_line: Option<u64>,
     /// The last search that can be saved, with the name offered for it.
     last: Option<(String, SearchQuery)>,
+    /// The query of the results on the screen, with their number, for
+    /// Search locked archives.
+    asked: Option<(u64, SearchQuery)>,
+    /// The search of the locked archives, while it runs.
+    adding: Option<Adding>,
     /// "Replaces the search results." was said once this session.
     replaced_said: bool,
     /// A list of places to open once the app starts (`diro -`): its
@@ -169,22 +212,25 @@ enum Do {
     Pause,
     ShowInFolder,
     Remove,
+    Locked,
 }
 
-const ROUTES: [(CommandId, Do); 5] = [
+const ROUTES: [(CommandId, Do); 6] = [
     (ids::FIND, Do::Find),
     (ids::SEARCH_RESULTS, Do::Results),
     (ids::SEARCH_PAUSE, Do::Pause),
     (ids::SEARCH_SHOW_IN_FOLDER, Do::ShowInFolder),
     (ids::SEARCH_REMOVE_ROW, Do::Remove),
+    (ids::SEARCH_LOCKED, Do::Locked),
 ];
 
 /// The commands that act on the list on the screen when the palette or a
 /// menu runs them over the results lister (alpha 5, lane AS).
-const LIST_COMMANDS: [CommandId; 3] = [
+const LIST_COMMANDS: [CommandId; 4] = [
     ids::SAVE_AS_COLLECTION,
     ids::COLLECT,
     ids::COLLECTION_REMOVE_MISSING,
+    ids::SEARCH_LOCKED,
 ];
 
 fn route(id: &CommandId) -> Option<Do> {
@@ -329,11 +375,21 @@ impl App {
             Do::Pause => self.pause_search(),
             Do::ShowInFolder if in_results => self.show_result_in_folder(),
             Do::Remove if in_results => self.remove_result_row(),
+            Do::Locked if in_results => self.search_locked(),
             _ if !self.dialogs.is_empty() => {
                 vec![self.say(Message::status("Close this dialog first."))]
             }
             Do::Find => self.find_files(),
             Do::Results => self.reopen_results(),
+            // From a panel: the results first, which take the new hits.
+            Do::Locked if self.locked_archives().is_empty() => {
+                vec![self.say(Message::status(NO_LOCKED))]
+            }
+            Do::Locked => {
+                let mut effects = self.reopen_results();
+                effects.extend(self.search_locked());
+                effects
+            }
             Do::ShowInFolder | Do::Remove => {
                 vec![self.say(Message::status("No search results are open."))]
             }
@@ -672,6 +728,7 @@ impl App {
         };
         let (start, title) = self.search_words(&form);
         self.keep_last_search(&title, &query);
+        self.searching.asked = Some((id, query.clone()));
         self.request(Request::Search {
             search: id,
             query: Box::new(query.clone()),
@@ -728,6 +785,7 @@ impl App {
         };
         self.keep_last_search(&title, &query);
         let id = self.begin_results(root, title);
+        self.searching.asked = Some((id, query.clone()));
         self.request(Request::Search {
             search: id,
             query: Box::new(query),
@@ -1068,13 +1126,25 @@ impl App {
     }
 
     /// Hits arrived: they join the list at its end, silently; the focus
-    /// stays where it is.
-    pub(super) fn search_found(&mut self, id: u64, hits: Vec<SearchHit>) -> Vec<Effect> {
+    /// stays where it is. Those of a locked archive searched again join
+    /// it when they are not listed yet.
+    pub(super) fn search_found(&mut self, id: u64, mut hits: Vec<SearchHit>) -> Vec<Effect> {
         let clock = Arc::clone(&self.clock);
         let Some(search) = self.searching.current.as_mut().filter(|s| s.id == id) else {
             return Vec::new();
         };
-        search.found += hits.len() as u64;
+        if let Some(adding) = self.searching.adding.as_mut().filter(|a| a.id == id) {
+            hits.retain(|hit| adding.listed.insert(hit.id()));
+            adding.found += hits.len() as u64;
+            search.found += hits.len() as u64;
+            let cap = search.summary.as_ref().and_then(|s| s.row_cap);
+            if let Some(cap) = cap.and_then(|cap| usize::try_from(cap).ok()) {
+                hits.truncate(cap.saturating_sub(search.hits.len()));
+            }
+            adding.shown += hits.len() as u64;
+        } else {
+            search.found += hits.len() as u64;
+        }
         let new_rows: Vec<ListRow> = hits
             .iter()
             .filter(|hit| Self::shows_hit(search, hit, clock.as_ref()))
@@ -1131,7 +1201,12 @@ impl App {
             return Vec::new();
         }
         search.said_at = Some(now);
-        let line = progress.line();
+        // A locked archive's own count would say fewer than are listed.
+        let line = if self.searching.adding.as_ref().is_some_and(|a| a.id == id) {
+            format!("Searching: {} found so far", grouped(search.found))
+        } else {
+            progress.line()
+        };
         vec![self.say(Message::progress(line))]
     }
 
@@ -1150,6 +1225,18 @@ impl App {
             Ok(summary) => summary,
             Err(message) => return vec![self.say(message)],
         };
+        let line = Self::summary_line(&summary);
+        search.summary = Some(summary);
+        let empty = search.hits.is_empty();
+        if empty && let Some(list) = self.results_list_mut() {
+            list.set_empty_text("Nothing found");
+        }
+        vec![Effect::Redraw(Redraw::All), self.say(Message::done(line))]
+    }
+
+    /// A summary as the search's end says it: the status line, then a
+    /// sentence for each thing skipped.
+    fn summary_line(summary: &SearchSummary) -> String {
         let mut line = if summary.cancelled {
             summary.status_line()
         } else {
@@ -1158,7 +1245,136 @@ impl App {
         for sentence in summary.skip_sentences() {
             line.push_str(&format!(" {sentence}"));
         }
-        search.summary = Some(summary);
+        line
+    }
+
+    /// The archives the results' search skipped as locked, when it can be
+    /// made again: a list that is not a search's has none.
+    fn locked_archives(&self) -> Vec<Place> {
+        let Some(search) = self.searching.current.as_ref() else {
+            return Vec::new();
+        };
+        let asked = self.searching.asked.as_ref();
+        if asked.is_none_or(|(id, _)| *id != search.id) {
+            return Vec::new();
+        }
+        search
+            .summary
+            .as_ref()
+            .map(|summary| summary.skipped.locked_archives.clone())
+            .unwrap_or_default()
+    }
+
+    /// Search locked archives (alpha 7, lane SA2, the owner's answer 192):
+    /// each locked archive's password is asked in turn, in the prompt an
+    /// archive opened in a panel has, and what is found there joins the
+    /// results. The results run again meanwhile, so Escape in the list
+    /// stops it, and Escape at a prompt skips that archive.
+    fn search_locked(&mut self) -> Vec<Effect> {
+        if self.searching.current.as_ref().is_some_and(|s| s.running) {
+            let line = "Still searching. Wait for the end, or press Escape.";
+            return vec![self.say(Message::status(line))];
+        }
+        let archives = self.locked_archives();
+        let asked = self.searching.asked.clone();
+        let now = self.now();
+        let (Some(search), Some((id, query)), false) =
+            (self.searching.current.as_mut(), asked, archives.is_empty())
+        else {
+            return vec![self.say(Message::status(NO_LOCKED))];
+        };
+        search.running = true;
+        search.paused = false;
+        search.said_at = Some(now);
+        self.searching.adding = Some(Adding {
+            id,
+            listed: search.hits.iter().map(SearchHit::id).collect(),
+            found: 0,
+            shown: 0,
+        });
+        if let Some(list) = self.results_list_mut() {
+            list.set_empty_text("Searching, nothing found yet");
+        }
+        let line = format!(
+            "Searching {}",
+            count(archives.len() as u64, "locked archive", "locked archives")
+        );
+        self.request(Request::SearchLocked {
+            search: id,
+            archives,
+            query: Box::new(query),
+            clock: SharedClock(Arc::clone(&self.clock)),
+        });
+        vec![Effect::Redraw(Redraw::All), self.say(Message::info(line))]
+    }
+
+    /// One locked archive is done with: what came of it is said, the
+    /// reason first and the name last, and the summary takes it in.
+    pub(super) fn locked_searched(
+        &mut self,
+        id: u64,
+        archive: &Place,
+        outcome: LockedOutcome,
+    ) -> Vec<Effect> {
+        let (Some(search), Some(adding)) = (
+            self.searching.current.as_mut().filter(|s| s.id == id),
+            self.searching.adding.as_mut().filter(|a| a.id == id),
+        ) else {
+            return Vec::new();
+        };
+        let found = std::mem::take(&mut adding.found);
+        let shown = std::mem::take(&mut adding.shown);
+        let name = place_leaf(archive);
+        let message = match outcome {
+            LockedOutcome::Searched {
+                summary,
+                names_were_locked,
+            } => {
+                if let Some(whole) = search.summary.as_mut() {
+                    whole.take_in(archive, &summary, names_were_locked, found, shown);
+                }
+                if summary.cancelled {
+                    return Vec::new();
+                }
+                match found {
+                    0 => Message::info(format!("Opened, nothing more found: {name}")),
+                    n => Message::info(format!("Opened, {} more found: {name}", grouped(n))),
+                }
+            }
+            LockedOutcome::Skipped { wrong_passwords: 0 } => {
+                Message::info(format!("Skipped, no password: {name}"))
+            }
+            LockedOutcome::Skipped { wrong_passwords } => {
+                let tries = count(
+                    u64::from(wrong_passwords),
+                    "wrong password",
+                    "wrong passwords",
+                );
+                Message::info(format!("Skipped, {tries}: {name}"))
+            }
+            LockedOutcome::Failed(message) => message,
+        };
+        vec![self.say(message)]
+    }
+
+    /// The locked archives are done with: the summary again, with the new
+    /// counts; after Escape it says it stopped.
+    pub(super) fn locked_done(&mut self, id: u64, stopped: bool) -> Vec<Effect> {
+        if self.searching.adding.as_ref().is_some_and(|a| a.id == id) {
+            self.searching.adding = None;
+        }
+        let Some(search) = self.searching.current.as_mut().filter(|s| s.id == id) else {
+            return Vec::new();
+        };
+        search.running = false;
+        search.paused = false;
+        let Some(mut summary) = search.summary.clone() else {
+            return Vec::new();
+        };
+        // The stop is this run's own: the first search's end stays as it
+        // was in the summary kept.
+        summary.cancelled |= stopped;
+        let line = Self::summary_line(&summary);
         let empty = search.hits.is_empty();
         if empty && let Some(list) = self.results_list_mut() {
             list.set_empty_text("Nothing found");
@@ -1336,6 +1552,9 @@ impl App {
             (ids::SAVE_AS_COLLECTION, "Save as collection"),
             (ids::COLLECT, "Collect"),
         ];
+        if !self.locked_archives().is_empty() {
+            actions.push((ids::SEARCH_LOCKED, "Search locked archives"));
+        }
         if self.list_collection().is_some() {
             actions.push((ids::COLLECTION_REMOVE_MISSING, "Remove missing items"));
         }
@@ -1380,6 +1599,7 @@ impl App {
             id if *id == ids::MOVE => self.result_job(JobKind::Move),
             id if *id == ids::TRASH => self.result_job(JobKind::Trash),
             id if *id == ids::FILTER => self.refine_prompt(),
+            id if *id == ids::SEARCH_LOCKED => self.search_locked(),
             // Save as collection, Collect and Remove missing items act on
             // the list on the screen, which is on top here.
             id if LIST_COMMANDS.contains(id) => self
@@ -1431,9 +1651,10 @@ impl App {
         effects
     }
 
-    /// Enter on a result: a file opens with its program, a folder opens in
-    /// the panel; a label's item goes to its folder, focused, as the
-    /// Labels list always did.
+    /// Enter on a result: a file opens with its program, one inside an
+    /// archive in the viewer, as the view key does (the owner's answer
+    /// 195), a folder opens in the panel; a label's item goes to its
+    /// folder, focused, as the Labels list always did.
     pub(super) fn open_result(&mut self) -> Vec<Effect> {
         if self.labeled_label().is_some() {
             return self.show_result_in_folder();
@@ -1452,6 +1673,9 @@ impl App {
             let mut effects = self.close_top();
             effects.extend(self.open(side, place, None));
             return effects;
+        }
+        if hit.place.archive().is_some() {
+            return self.view_result();
         }
         let text = format!("Opening {}", hit.entry.display_name());
         vec![
