@@ -236,6 +236,7 @@ fn the_only_target_gone_is_named_and_one_that_came_back_is_not_refused() {
             );
             f.nothing_done();
             assert_eq!(first_details(&f.s)[0].1, "changed");
+            f.s.clock.advance(2);
         }
         f.goes_on(key, 1);
         assert_ne!(first_details(&f.s)[0].1, "gone");

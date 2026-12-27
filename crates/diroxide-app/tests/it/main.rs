@@ -66,6 +66,7 @@ mod privacy;
 // Commands over the results from the palette, a menu and the Actions
 // list (alpha 7, lane RP0).
 mod results_commands;
+mod results_panel;
 // The check of an action's files just before it (alpha 7, lane RP1).
 mod result_targets;
 // Lane RP1b: a file changed since it was listed.

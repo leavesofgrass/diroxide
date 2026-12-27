@@ -605,6 +605,9 @@ pub mod ids {
         FIND = "search.find";
         /// The last search's results again.
         SEARCH_RESULTS = "search.results";
+        /// The current results as a list in the active panel (alpha 7,
+        /// lane RP3a).
+        SEARCH_RESULTS_HERE = "search.results-here";
         /// Hold the running search, or let it go on.
         SEARCH_PAUSE = "search.pause";
         /// Show the focused result in its folder.
@@ -1001,7 +1004,7 @@ const fn command(
 }
 
 /// Every built-in command, in the order the keyboard page lists them.
-pub static CATALOG: [CommandInfo; 356] = [
+pub static CATALOG: [CommandInfo; 357] = [
     command(
         ids::QUIT,
         "Quit",
@@ -2406,6 +2409,14 @@ pub static CATALOG: [CommandInfo; 356] = [
         ids::SEARCH_RESULTS,
         "Search results",
         "Opens the last search's results again.",
+        Panel,
+        &[],
+        &[],
+    ),
+    command(
+        ids::SEARCH_RESULTS_HERE,
+        "Results in this panel",
+        "Lists the search results inside the active panel, over its folder, which shows again when the list is left.",
         Panel,
         &[],
         &[],

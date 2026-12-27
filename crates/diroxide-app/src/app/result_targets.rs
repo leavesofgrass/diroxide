@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 
 use diroxide_core::format::{count, grouped};
-use diroxide_core::{CommandId, DialogId, JobKind, Place, Side};
+use diroxide_core::{CommandId, DialogId, JobKind, ListModel, Place, Side, Timestamp};
 use diroxide_search::{Freshness, SearchHit};
 
 /// Said when Escape stops a check: nothing was done.
@@ -90,19 +90,49 @@ pub(super) enum TargetAction {
     Edit,
 }
 
-/// Where the results stood when an action was asked for. The action goes
-/// on only when they stand the same: he acts only on what he heard.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Stand {
+/// What shows the results (alpha 7, lane RP3a).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Whereabouts {
     /// The results lister, by its dialog: one closed and opened again is
     /// another.
-    pub dialog: DialogId,
+    Dialog(DialogId),
+    /// A list in a panel, in the tab with this id.
+    Panel {
+        /// The panel.
+        side: Side,
+        /// Its tab.
+        tab: u64,
+    },
+}
+
+/// Where the results stand, for reading, and where they stood when an
+/// action was asked for. The action goes on only when they stand the same:
+/// he acts only on what he heard.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Stand {
+    /// What shows them.
+    pub at: Whereabouts,
+    /// The search or list the rows are of.
+    pub search: u64,
     /// The marked rows, or the focused one.
     pub rows: Vec<String>,
     /// The focused row.
     pub focused: Option<String>,
     /// How many rows are marked.
     pub marked: usize,
+}
+
+impl Stand {
+    /// Puts these marks and this focus on another list of the same rows.
+    pub(super) fn restore(&self, list: &mut ListModel) {
+        if self.marked > 0 {
+            let marked: HashSet<&str> = self.rows.iter().map(String::as_str).collect();
+            list.select_matching(|row| marked.contains(row.id.as_str()));
+        }
+        if let Some(focused) = &self.focused {
+            list.focus_id(focused);
+        }
+    }
 }
 
 /// The one action that waits for its targets' check.
@@ -142,16 +172,19 @@ pub(super) struct Heard {
     /// The files that changed or could not be checked, and which of the
     /// two.
     doubts: HashMap<Place, Freshness>,
+    /// When the line was said.
+    pub said_at: Timestamp,
 }
 
 impl Heard {
-    /// What the line for this action was about.
-    pub(super) fn new(waiting: &Waiting, checked: &CheckedTargets) -> Self {
+    /// What the line for this action, said now, is about.
+    pub(super) fn new(waiting: &Waiting, checked: &CheckedTargets, now: Timestamp) -> Self {
         Self {
             search: waiting.search,
             command: waiting.command.clone(),
             stand: waiting.stand.clone(),
             doubts: checked.doubts(),
+            said_at: now,
         }
     }
 

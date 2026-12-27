@@ -310,7 +310,25 @@ Copy, Move, Move to the trash and Delete for good check every file they are abou
 - A file that could not be checked, such as one on a network place that is offline, is said the same way: "Could not check: notes.txt. Press again to go on." or "2 of 5 could not be checked. Press again to go on. First: notes.txt." With both kinds, the changed ones come first and the line ends "2 more could not be checked."
 - The rows of those files say "changed" or "not checked" right after the name: "notes.txt, changed, in work".
 - The second press can come from the key, the Actions list, the palette or a menu. The files are checked once more: if another one changed meanwhile, you hear the line again, and if one is gone, nothing is done. Moving the focus, changing a mark, Escape or another command forgets the first press, so the line comes again. That includes moving to the other changed rows to hear their names. Say status, Help, and opening and closing the Actions list, the palette or a menu do not forget it.
+- The second press counts from a second and a half after the line. A press before that, or a key held down, does nothing and says nothing, and the line still stands.
 - Copy, View and Edit go on with a changed file, and with one that could not be checked, at the first press.
+
+### Results in a panel
+
+Results in this panel shows the results as a list inside the active panel, over its folder. It is in the Actions list on the results (Shift+F10), in the Search menu after Search results, and in the palette. It has no key of its own. From the results dialog it closes the dialog, and your marks and your place come along. You hear the count and the panel first: "Results, 4 found, left panel, name matches *.txt". While the search runs: "Results, searching, left panel".
+
+- Rows join at the end as they are found, without a word, and never move the focus or a mark. The first row is said once when the list was empty and you are in it.
+- The arrows, Home, End and the letters move. Space marks, Ctrl+A marks all, and rows found after that are not marked.
+- Ctrl+D, Say status, says the state first: "Searching, 4 found so far. 2 selected, on notes.txt, 1 of 4".
+- F2 pauses the search and goes on with it. Escape stops a running search and leaves the list open. The next Escape leaves the list.
+- Left, Backspace, Alt+Up, Back and Forward leave the list. A search still running stops: "Stopped at 12 found." Then you hear "Results list closed" and the folder, which is as it was, with its cursor and its marks.
+- Largest items below here and Newest files cannot be paused or stopped while they look. F2 says "This search cannot be paused." Leaving says "Still looking. Search results opens it."
+- Search results opens the results in the dialog again, with the marks. The same results are in one panel at a time: the command in the other panel moves them there.
+- The next search closes the list, in whichever panel it is.
+
+Files are not opened or changed from this list yet. Enter, View, Edit, Copy, Move, Move to the trash, Delete for good, Rename and labels are refused in words, such as "This row is a search result.", and so are refining, Show in its folder and Remove from results. Search results opens the dialog, where they work. A command for the folder beneath says "This panel shows a list. Open a folder first."
+
+Compared folders, recent files, flat views, collections, labels and duplicates do not go into a panel: "Not for this list yet."
 
 ### Searching file contents
 

@@ -368,14 +368,15 @@ pub fn panel_header(app: &App, side: Side) -> String {
 
 /// A number that changes when a panel shows another list: its place, its
 /// tab (two tabs on one folder are two lists, lane TB), or a list over
-/// it, a plugin's or a built-in one.
+/// it, a plugin's or a built-in one; the results of two searches are two
+/// lists.
 pub fn generation(app: &App, side: Side) -> u64 {
     let panel = app.panel(side);
     let mut hasher = DefaultHasher::new();
     panel.place().to_string().hash(&mut hasher);
     panel.tab_id().hash(&mut hasher);
     if let Some(shown) = panel.list_over() {
-        shown.key().hash(&mut hasher);
+        shown.numbered_key().hash(&mut hasher);
     }
     hasher.finish()
 }

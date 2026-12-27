@@ -183,7 +183,14 @@ fn acts_on_rows(id: &CommandId, action: Option<Action>) -> bool {
         None => {
             let space = id.as_str().split('.').next().unwrap_or_default();
             matches!(space, "file" | "label" | "type" | "rename")
-                || [ids::BOOKMARK_ITEM, ids::COMPARE_FILES, ids::REVIEW_PICTURES].contains(id)
+                || [
+                    ids::BOOKMARK_ITEM,
+                    ids::COMPARE_FILES,
+                    ids::REVIEW_PICTURES,
+                    ids::SEARCH_SHOW_IN_FOLDER,
+                    ids::SEARCH_REMOVE_ROW,
+                ]
+                .contains(id)
         }
     }
 }
@@ -218,6 +225,7 @@ fn passes(id: &CommandId) -> bool {
         ids::LABELS,
         ids::FIND,
         ids::SEARCH_RESULTS,
+        ids::SEARCH_RESULTS_HERE,
         ids::SEARCH_SAVED,
         ids::SEARCH_PAUSE,
         ids::SEARCH_LOCKED,
@@ -256,6 +264,11 @@ impl App {
             return built_in.map(|_| vec![self.say(Message::warning(THIS_SHOWS_LIST))]);
         }
         let on_rows = acts_on_rows(&command.id, action);
+        if built_in == Some(BuiltIn::Results)
+            && let Some(refused) = self.results_here_refuses(&command.id)
+        {
+            return Some(refused);
+        }
         let Some(action) = action else {
             return (!passes(&command.id)).then(|| self.list_refuses(side, on_rows));
         };
@@ -335,6 +348,13 @@ impl App {
         if let Some((local, selection)) = action {
             return Some(self.list_command(side, &local, selection != Selection::None));
         }
+        // Pause's key is another command's in a panel (F2 renames there).
+        if self.shows_built_in(side, BuiltIn::Results)
+            && matches!(self.keymap.lookup(&[Layer::List], key),
+                Lookup::Command(id) if id == ids::SEARCH_PAUSE)
+        {
+            return Some(self.results_here_pause(side));
+        }
         let layers = [Layer::Panel, Layer::List, Layer::Global];
         if matches!(self.keymap.lookup(&layers, key), Lookup::NoMatch)
             && self.settings.single_letters.types_ahead()
@@ -352,7 +372,7 @@ impl App {
     /// Why a list refuses a command: a plugin's row is not a file; a
     /// built-in list says what its row is, or that it hides the folder
     /// the command works in.
-    fn list_refuses(&mut self, side: Side, on_rows: bool) -> Vec<Effect> {
+    pub(super) fn list_refuses(&mut self, side: Side, on_rows: bool) -> Vec<Effect> {
         let Some(shown) = self.panel(side).built_in_list() else {
             return self.not_a_file();
         };
@@ -513,6 +533,11 @@ impl App {
     /// list's filter comes off, and with nothing else to cancel the list
     /// is left.
     fn list_cancel(&mut self, side: Side) -> Vec<Effect> {
+        if self.shows_built_in(side, BuiltIn::Results)
+            && let Some(stopped) = self.results_here_cancel(side)
+        {
+            return stopped;
+        }
         if self.jobs.front().is_some() {
             return self.cancel_front_job();
         }
@@ -533,6 +558,9 @@ impl App {
         let Some(shown) = self.panel(side).list_over() else {
             return Vec::new();
         };
+        if let Some(status) = self.results_here_status(side) {
+            return self.say_with_jobs(status);
+        }
         let list = shown.list();
         let selected = list.selected_count();
         let what = shown.title_and_count();
@@ -552,10 +580,16 @@ impl App {
         if let Some(sort) = shown.sort_words() {
             text.push_str(&format!(", {sort}"));
         }
-        let mut text = shown.with_source(text);
+        let text = shown.with_source(text);
+        self.say_with_jobs(text)
+    }
+
+    /// Says how a list stands, then each job.
+    fn say_with_jobs(&mut self, mut text: String) -> Vec<Effect> {
         for job in self.jobs.ids() {
             if let Some(detail) = self.jobs.detail(job) {
-                text.push_str(&format!(". {detail}"));
+                let after = if text.ends_with('.') { "" } else { "." };
+                text.push_str(&format!("{after} {detail}"));
             }
         }
         vec![self.say(Message::info(text))]
@@ -760,11 +794,12 @@ impl App {
     pub(super) fn built_in_opens(&mut self, side: Side, list: BuiltInList) -> Vec<Effect> {
         let list = ListOver::BuiltIn(Box::new(list));
         let line = list.landing_line(side);
-        if let Some(old) = self.panel_mut(side).show_list_over(list) {
-            self.tell_closed(&old);
-        }
+        let mut effects = match self.panel_mut(side).show_list_over(list) {
+            Some(old) => self.tell_closed(&old),
+            None => Vec::new(),
+        };
         self.quick = None;
-        let mut effects = self.leave_tree(false);
+        effects.extend(self.leave_tree(false));
         effects.push(Effect::Redraw(Redraw::All));
         effects.push(self.say(Message::info(line)));
         effects
@@ -848,24 +883,30 @@ impl App {
             line.push_str(". ");
             line.push_str(&capped);
         }
-        if let Some(old) = self.panel_mut(side).show_plugin_list(shown) {
-            self.tell_closed(&old);
-        }
+        let mut effects = match self.panel_mut(side).show_plugin_list(shown) {
+            Some(old) => self.tell_closed(&old),
+            None => Vec::new(),
+        };
         self.quick = None;
         self.active = side;
-        vec![Effect::Redraw(Redraw::All), self.say(Message::info(line))]
+        effects.extend([Effect::Redraw(Redraw::All), self.say(Message::info(line))]);
+        effects
     }
 
-    /// Tells a plugin that its list closed; a built-in list has nobody to
+    /// What a list's going brings, whatever took it away: a plugin is told
+    /// that its list closed, and a results list whose search runs stops it,
+    /// saying so ([`App::results_left`]). Any other list has nobody to
     /// tell.
-    pub(super) fn tell_closed(&mut self, old: &ListOver) {
-        let Some(old) = old.plugin() else {
-            return;
+    pub(super) fn tell_closed(&mut self, old: &ListOver) -> Vec<Effect> {
+        let old = match old {
+            ListOver::BuiltIn(old) => return self.results_left(old),
+            ListOver::Plugin(old) => old,
         };
         self.request(Request::Plugins(Box::new(PluginRequest::ListerClosed {
             plugin: old.plugin_id().to_owned(),
             lister: old.id().to_owned(),
         })));
+        Vec::new()
     }
 
     /// Takes a panel's list away, telling its plugin when it is one's
@@ -875,9 +916,9 @@ impl App {
         let Some(old) = self.panel_mut(side).take_list_over() else {
             return Vec::new();
         };
-        self.tell_closed(&old);
+        let mut effects = self.tell_closed(&old);
         self.quick = None;
-        let mut effects = vec![Effect::Redraw(Redraw::Panel(side))];
+        effects.push(Effect::Redraw(Redraw::Panel(side)));
         if side == self.active {
             effects.push(Effect::Redraw(Redraw::TitleLine));
         }

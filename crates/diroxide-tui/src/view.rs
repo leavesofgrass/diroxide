@@ -144,8 +144,9 @@ enum ScrollKey {
 #[derive(Clone, Debug)]
 struct Frozen {
     place: Place,
-    /// The list drawn over the place, by its key.
-    list: Option<(String, String)>,
+    /// The list drawn over the place, by its key, with the number of the
+    /// search a results list is of.
+    list: Option<(String, String, Option<u64>)>,
     complete: bool,
     area: (u16, u16, u16),
     lines: Vec<Line>,
@@ -374,8 +375,8 @@ fn panel_region(
     let shown = panel.loading_place().unwrap_or(panel.place()).clone();
     let over = panel.list_over();
     let list_key = over.map(|over| {
-        let (owner, id) = over.key();
-        (owner.to_owned(), id.to_owned())
+        let (owner, id, search) = over.numbered_key();
+        (owner.to_owned(), id.to_owned(), search)
     });
     let frozen_ok = memory.freeze && !active;
     if frozen_ok

@@ -40,8 +40,8 @@ use diroxide_search::{
 
 use super::archive_jobs::members_of;
 use super::result_targets::{
-    CHECK_STOPPED, CheckedTargets, Heard, Hits, Stand, TargetAction, Waiting, checking_line,
-    places_once, state_word,
+    CHECK_STOPPED, CheckedTargets, Heard, Hits, Stand, TargetAction, Waiting, Whereabouts,
+    checking_line, places_once, state_word,
 };
 use super::{App, Open, Purpose, Then};
 use crate::commands::ids;
@@ -49,9 +49,14 @@ use crate::dialog::Dialog;
 use crate::entry::{CompletionSource, EntryField};
 use crate::jobs::{SIGHTED_INTERVAL_MS, millis_between};
 use crate::keymap::Lookup as KeyLookup;
+use crate::list_over::BuiltIn;
 use crate::panel::place_leaf;
 use crate::request::{Request, SharedClock, SpawnKind};
 use crate::state;
+
+mod in_panel;
+
+use in_panel::NO_SEARCH_YET;
 
 /// The history key of the search dialog's expression field.
 const EXPRESSION_HISTORY: &str = "search";
@@ -61,6 +66,10 @@ const CONTENT_HISTORY: &str = "search-content";
 const PLACE_HISTORY: &str = "search-place";
 /// How long the focus rests on a result before its file is checked.
 const STALE_PAUSE_MS: u64 = 300;
+/// How long after "Press again to go on." was said the same command goes
+/// on: time to hear it, so a held key or a quick double press does not
+/// (alpha 7, lane RP3a).
+const PRESS_AGAIN_AFTER_MS: u64 = 1_500;
 /// Copy on results that are members of two archives, or of one beside
 /// files outside it: an unpack reads one archive.
 const COPY_ONE_ARCHIVE: &str = "Copy members of one archive at a time.";
@@ -170,6 +179,12 @@ pub(super) struct Search {
     /// Words said after a row's name, by the row's id: a duplicate's
     /// "oldest", a compare's status.
     notes: HashMap<String, String>,
+    /// The results were moved into a panel ([`in_panel`]): the progress
+    /// and the end are said only while that list is on the screen.
+    in_panel: bool,
+    /// Their list in a panel was left while the search ran: what the
+    /// search still says is not said.
+    left: bool,
 }
 
 /// The results lister taken off the dialog stack while the viewer shows
@@ -226,15 +241,17 @@ pub(super) struct SearchState {
 enum Do {
     Find,
     Results,
+    ResultsHere,
     Pause,
     ShowInFolder,
     Remove,
     Locked,
 }
 
-const ROUTES: [(CommandId, Do); 6] = [
+const ROUTES: [(CommandId, Do); 7] = [
     (ids::FIND, Do::Find),
     (ids::SEARCH_RESULTS, Do::Results),
+    (ids::SEARCH_RESULTS_HERE, Do::ResultsHere),
     (ids::SEARCH_PAUSE, Do::Pause),
     (ids::SEARCH_SHOW_IN_FOLDER, Do::ShowInFolder),
     (ids::SEARCH_REMOVE_ROW, Do::Remove),
@@ -253,7 +270,7 @@ const LIST_COMMANDS: [CommandId; 4] = [
 /// The other commands that work over the results lister when the palette
 /// or a menu runs them (alpha 7, lane RP0): each does what its key does
 /// there. What is on neither list, nor on [`BESIDE_RESULTS`], is refused.
-const RESULTS_COMMANDS: [CommandId; 21] = [
+const RESULTS_COMMANDS: [CommandId; 22] = [
     ids::VIEW,
     ids::EDIT,
     ids::COPY,
@@ -270,6 +287,7 @@ const RESULTS_COMMANDS: [CommandId; 21] = [
     ids::SEARCH_SHOW_IN_FOLDER,
     ids::SEARCH_REMOVE_ROW,
     ids::SEARCH_PAUSE,
+    ids::SEARCH_RESULTS_HERE,
     ids::FIND,
     ids::SEARCH_SAVE,
     ids::EARLIER_DAY,
@@ -477,15 +495,23 @@ impl App {
                 effects.extend(self.find_files());
                 effects
             }
+            Do::Pause
+                if self.dialogs.is_empty()
+                    && self.shows_built_in(self.active, BuiltIn::Results) =>
+            {
+                self.results_here_pause(self.active)
+            }
             Do::Pause => self.pause_search(),
             Do::ShowInFolder if in_results => self.show_result_in_folder(),
             Do::Remove if in_results => self.remove_result_row(),
             Do::Locked if in_results => self.search_locked(),
+            Do::ResultsHere if in_results => self.results_here(),
             _ if !self.dialogs.is_empty() => {
                 vec![self.say(Message::status("Close this dialog first."))]
             }
             Do::Find => self.find_files(),
             Do::Results => self.reopen_results(),
+            Do::ResultsHere => self.results_here(),
             // From a panel: the results first, which take the new hits.
             Do::Locked if self.locked_archives().is_empty() => {
                 vec![self.say(Message::status(NO_LOCKED))]
@@ -839,6 +865,7 @@ impl App {
             query: Box::new(query.clone()),
             clock: SharedClock(Arc::clone(&self.clock)),
         });
+        self.close_results_lists();
         self.searching.current = Some(Box::new(Search {
             id,
             root,
@@ -857,6 +884,8 @@ impl App {
             kind: ListKind::Search,
             owner: Some((self.active, self.panel(self.active).tab_id())),
             notes: HashMap::new(),
+            in_panel: false,
+            left: false,
         }));
         self.searching.parked.clear();
         let list = self.results_model();
@@ -904,6 +933,7 @@ impl App {
     pub(super) fn begin_results(&mut self, root: Option<Place>, title: String) -> u64 {
         self.searching.next += 1;
         let id = self.searching.next;
+        self.close_results_lists();
         self.searching.current = Some(Box::new(Search {
             id,
             root,
@@ -922,6 +952,8 @@ impl App {
             kind: ListKind::Search,
             owner: Some((self.active, self.panel(self.active).tab_id())),
             notes: HashMap::new(),
+            in_panel: false,
+            left: false,
         }));
         self.searching.parked.clear();
         id
@@ -965,16 +997,24 @@ impl App {
             Some(search) => self.result_rows(search),
             None => Vec::new(),
         };
-        if let Some(list) = self.results_list_mut() {
-            list.set_rows(rows);
-            list.set_title(title);
-            list.set_empty_text("Nothing found");
+        let quiet = self.end_is_quiet();
+        let first = self.first_row_wanted();
+        let held_back = self.refine_holds_back();
+        if let Some(mut sink) = self.results_sink() {
+            sink.reset_rows(rows);
+            sink.retitle(title);
+            sink.held_back(held_back);
+            sink.running(false);
         }
         self.searching.stale_at = Some(self.now());
-        vec![Effect::Redraw(Redraw::All), self.say(Message::done(line))]
+        let mut effects = vec![Effect::Redraw(Redraw::All)];
+        if !quiet {
+            effects.push(self.say(Message::done(line)));
+        }
+        effects.extend(self.first_row_said(first));
+        effects
     }
 
-    /// A walk for the results failed: it is said, and the list stays.
     /// A list that streamed ended with its own line (alpha 5, lane AS):
     /// "Flat view on, 3 files in 3 folders." The list stops running and
     /// the line is said; an empty list says "Nothing found". A line for
@@ -985,19 +1025,24 @@ impl App {
         };
         search.running = false;
         search.paused = false;
-        let empty = search.hits.is_empty();
-        if empty && let Some(list) = self.results_list_mut() {
-            list.set_empty_text("Nothing found");
+        if let Some(mut sink) = self.results_sink() {
+            sink.running(false);
         }
         vec![Effect::Redraw(Redraw::All), self.say(line)]
     }
 
+    /// A walk for the results failed: it is said, and the list stays. The
+    /// failure of a search that was left or replaced changes no list.
     pub(super) fn finish_results_failed(&mut self, id: u64, message: Message) -> Vec<Effect> {
-        if let Some(search) = self.searching.current.as_mut().filter(|s| s.id == id) {
-            search.running = false;
+        let Some(search) = self.searching.current.as_mut().filter(|s| s.id == id) else {
+            return vec![self.say(message)];
+        };
+        search.running = false;
+        if search.left {
+            return Vec::new();
         }
-        if let Some(list) = self.results_list_mut() {
-            list.set_empty_text("Nothing found");
+        if let Some(mut sink) = self.results_sink() {
+            sink.running(false);
         }
         vec![Effect::Redraw(Redraw::All), self.say(message)]
     }
@@ -1040,6 +1085,7 @@ impl App {
             search: id,
             places: places.clone(),
         });
+        self.close_results_lists();
         self.searching.current = Some(Box::new(Search {
             id,
             root: None,
@@ -1058,6 +1104,8 @@ impl App {
             kind: ListKind::Labels,
             owner: Some((self.active, self.panel(self.active).tab_id())),
             notes: HashMap::new(),
+            in_panel: false,
+            left: false,
         }));
         self.searching.parked.clear();
         let list = self.results_model();
@@ -1263,23 +1311,26 @@ impl App {
             .map(|hit| Self::result_row(search, hit))
             .collect();
         search.hits.extend(hits);
+        let held_back = self.refine_holds_back();
+        let say_first = self.first_row_wanted();
+        let Some(mut sink) = self.results_sink() else {
+            return Vec::new();
+        };
+        sink.held_back(held_back);
         if new_rows.is_empty() {
             return Vec::new();
         }
-        let first = self.results_list_mut().is_some_and(|l| l.is_empty());
-        if let Some(list) = self.results_list_mut() {
-            let mut rows = list.rows().to_vec();
-            rows.extend(new_rows);
-            list.set_rows(rows);
-        }
+        let first = sink.is_empty();
+        sink.append(new_rows);
         if first {
             self.searching.stale_at = Some(self.now());
         }
         if self.results_on_top() {
-            vec![Effect::Redraw(Redraw::All)]
-        } else {
-            Vec::new()
+            return vec![Effect::Redraw(Redraw::All)];
         }
+        let mut effects = self.results_panel_redraw();
+        effects.extend(self.first_row_said(say_first));
+        effects
     }
 
     /// The pace of the progress line: the progress interval in
@@ -1300,10 +1351,11 @@ impl App {
     pub(super) fn search_progress(&mut self, id: u64, progress: &SearchProgress) -> Vec<Effect> {
         let now = self.now();
         let pace = self.progress_pace_ms();
+        let quiet = self.end_is_quiet();
         let Some(search) = self.searching.current.as_mut().filter(|s| s.id == id) else {
             return Vec::new();
         };
-        if !search.running || search.paused {
+        if !search.running || search.paused || quiet {
             return Vec::new();
         }
         let due = search
@@ -1328,22 +1380,36 @@ impl App {
         id: u64,
         result: Result<SearchSummary, Message>,
     ) -> Vec<Effect> {
+        let quiet = self.end_is_quiet();
         let Some(search) = self.searching.current.as_mut().filter(|s| s.id == id) else {
             return Vec::new();
         };
         search.running = false;
         search.paused = false;
+        let left = search.left;
         let summary = match result {
             Ok(summary) => summary,
-            Err(message) => return vec![self.say(message)],
+            Err(message) => {
+                self.results_panel_ended();
+                // A failure is said wherever the list is, unless the
+                // owner left the search.
+                return if left {
+                    Vec::new()
+                } else {
+                    vec![self.say(message)]
+                };
+            }
         };
         let line = Self::summary_line(&summary);
         search.summary = Some(summary);
-        let empty = search.hits.is_empty();
-        if empty && let Some(list) = self.results_list_mut() {
-            list.set_empty_text("Nothing found");
+        if let Some(mut sink) = self.results_sink() {
+            sink.running(false);
         }
-        vec![Effect::Redraw(Redraw::All), self.say(Message::done(line))]
+        let mut effects = vec![Effect::Redraw(Redraw::All)];
+        if !quiet {
+            effects.push(self.say(Message::done(line)));
+        }
+        effects
     }
 
     /// A summary as the search's end says it: the status line, then a
@@ -1404,8 +1470,8 @@ impl App {
             found: 0,
             shown: 0,
         });
-        if let Some(list) = self.results_list_mut() {
-            list.set_empty_text("Searching, nothing found yet");
+        if let Some(mut sink) = self.results_sink() {
+            sink.running(true);
         }
         let line = format!(
             "Searching {}",
@@ -1428,6 +1494,7 @@ impl App {
         archive: &Place,
         outcome: LockedOutcome,
     ) -> Vec<Effect> {
+        let quiet = self.end_is_quiet();
         let (Some(search), Some(adding)) = (
             self.searching.current.as_mut().filter(|s| s.id == id),
             self.searching.adding.as_mut().filter(|a| a.id == id),
@@ -1466,6 +1533,9 @@ impl App {
             }
             LockedOutcome::Failed(message) => message,
         };
+        if quiet {
+            return Vec::new();
+        }
         vec![self.say(message)]
     }
 
@@ -1475,6 +1545,7 @@ impl App {
         if self.searching.adding.as_ref().is_some_and(|a| a.id == id) {
             self.searching.adding = None;
         }
+        let quiet = self.end_is_quiet();
         let Some(search) = self.searching.current.as_mut().filter(|s| s.id == id) else {
             return Vec::new();
         };
@@ -1487,15 +1558,18 @@ impl App {
         // was in the summary kept.
         summary.cancelled |= stopped;
         let line = Self::summary_line(&summary);
-        let empty = search.hits.is_empty();
-        if empty && let Some(list) = self.results_list_mut() {
-            list.set_empty_text("Nothing found");
+        if let Some(mut sink) = self.results_sink() {
+            sink.running(false);
         }
-        vec![Effect::Redraw(Redraw::All), self.say(Message::done(line))]
+        let mut effects = vec![Effect::Redraw(Redraw::All)];
+        if !quiet {
+            effects.push(self.say(Message::done(line)));
+        }
+        effects
     }
 
     /// Pause search: the walk holds, and resumes on the same command.
-    fn pause_search(&mut self) -> Vec<Effect> {
+    pub(super) fn pause_search(&mut self) -> Vec<Effect> {
         let Some(search) = self.searching.current.as_mut().filter(|s| s.running) else {
             return vec![self.say(Message::status("No search is running."))];
         };
@@ -1514,10 +1588,18 @@ impl App {
     /// Search results: the last results again.
     fn reopen_results(&mut self) -> Vec<Effect> {
         if self.searching.current.is_none() {
-            return vec![self.say(Message::status("No search yet. Find files starts one."))];
+            return vec![self.say(Message::status(NO_SEARCH_YET))];
         }
+        // Never both: a list in a panel closes, its marks and its focus
+        // come along, and the search goes on (lane RP3a).
+        let stand = self.results_stand();
+        self.close_results_lists();
+        self.results_belong(false);
         self.searching.parked.clear();
-        let list = self.results_model();
+        let mut list = self.results_model();
+        if let Some(stand) = &stand {
+            stand.restore(&mut list);
+        }
         let line = match self.searching.current.as_ref() {
             Some(search) if search.running => {
                 format!(
@@ -1589,18 +1671,28 @@ impl App {
         }
     }
 
-    /// Where the results lister on top stands: its marked rows, or the
-    /// focused one, and its focus. `None` when it is not on top.
+    /// Where the results stand, for reading: in the lister on top, or in
+    /// a panel's list with nothing over it (lane RP3a): the marked rows,
+    /// or the focused one, and the focus. `None` when neither shows them.
     fn results_stand(&self) -> Option<Stand> {
-        if !self.results_on_top() {
-            return None;
-        }
-        let Some((dialog, Dialog::Choose { list, .. })) = self.dialogs.last() else {
-            return None;
+        let search = self.searching.current.as_ref()?.id;
+        let (at, list) = if self.results_on_top() {
+            let Some((dialog, Dialog::Choose { list, .. })) = self.dialogs.last() else {
+                return None;
+            };
+            (Whereabouts::Dialog(*dialog), list)
+        } else {
+            let side = self
+                .results_side()
+                .filter(|_| self.dialogs.is_empty() && self.viewing.is_none())?;
+            let panel = self.panel(side);
+            let tab = panel.tab_id();
+            (Whereabouts::Panel { side, tab }, panel.shown_list())
         };
         let frozen = list.freeze();
         Some(Stand {
-            dialog: *dialog,
+            at,
+            search,
             rows: frozen.ids,
             focused: frozen.focused_id,
             marked: list.selected_count(),
@@ -1689,6 +1781,9 @@ impl App {
     /// did: other rows, another focus or another list. While the Actions
     /// list, the palette or a menu is over them, nothing is compared.
     fn forget_moved_heard(&mut self) {
+        if !self.results_on_top() {
+            return;
+        }
         let Some(heard) = self.searching.heard.as_ref() else {
             return;
         };
@@ -1718,6 +1813,17 @@ impl App {
         {
             self.forget_heard();
         }
+    }
+
+    /// Whether this is the press that would go on, too soon after "Press
+    /// again to go on." was said for the owner to have heard it: a held key
+    /// or a quick double press. It does nothing, and the line stands.
+    fn pressed_too_soon(&self, id: &CommandId) -> bool {
+        self.searching.heard.as_ref().is_some_and(|heard| {
+            heard.command == *id
+                && millis_between(heard.said_at, self.now()) < PRESS_AGAIN_AFTER_MS
+                && self.results_stand().as_ref() == Some(&heard.stand)
+        })
     }
 
     /// The check of the waiting action takes long: said once, so the wait
@@ -1770,7 +1876,8 @@ impl App {
         let mut effects = self.note_checked(&checked, doubt.is_some());
         if let Some(line) = doubt {
             effects.push(self.say(Message::warning(line)));
-            self.searching.heard = Some(Heard::new(&waiting, &checked));
+            let now = self.now();
+            self.searching.heard = Some(Heard::new(&waiting, &checked, now));
             return effects;
         }
         let focused = waiting.stand.focused.and_then(|row| self.hit_of(&row));
@@ -1885,6 +1992,7 @@ impl App {
             .waiting
             .as_ref()
             .is_some_and(|w| w.command == *id)
+            || self.pressed_too_soon(id)
         {
             return Some(Vec::new());
         }
@@ -1929,6 +2037,7 @@ impl App {
             (ids::FILTER, "Refine results"),
             (ids::SEARCH_REMOVE_ROW, "Remove from results"),
             (ids::SEARCH_PAUSE, "Pause or resume search"),
+            (ids::SEARCH_RESULTS_HERE, "Results in this panel"),
             (ids::SAVE_AS_COLLECTION, "Save as collection"),
             (ids::COLLECT, "Collect"),
         ];
@@ -2727,6 +2836,7 @@ impl App {
             .map(|(place, note)| (place.to_string(), note))
             .collect();
         let found = hits.len() as u64;
+        self.close_results_lists();
         self.searching.current = Some(Box::new(Search {
             id,
             root: open.root,
@@ -2745,6 +2855,8 @@ impl App {
             kind: open.kind,
             owner: Some((open.side, self.panel(open.side).tab_id())),
             notes,
+            in_panel: false,
+            left: false,
         }));
         self.searching.parked.clear();
         if !open.streaming {

@@ -79,6 +79,11 @@ impl Fixture {
         fs::write(path, bytes).unwrap();
     }
 
+    /// Time for the owner to hear "Press again to go on."
+    fn hear(&self) {
+        self.s.clock.advance(2);
+    }
+
     /// Nothing went anywhere: no job, no question.
     fn nothing_done(&self) {
         assert!(self.s.app.results_shown());
@@ -196,6 +201,7 @@ fn changed_files_are_counted_at_the_first_press_and_the_next_goes_on() {
         assert_eq!(list(&f.s).selected_count(), 4);
         assert_eq!(list(&f.s).focused().unwrap().id, focused);
         // Still changed, and heard: no third press.
+        f.hear();
         let said = f.s.key(key);
         assert!(asks(&f.s), "{key}: {said:?}");
         assert!(!said.iter().any(|l| l.contains("Press again")), "{said:?}");
@@ -219,6 +225,7 @@ fn the_only_changed_target_is_named_and_not_said_twice() {
             rest(&mut f.s).is_empty(),
             "the row's own check adds nothing"
         );
+        f.hear();
         f.s.key(key);
         assert!(asks(&f.s), "{key}");
     }
@@ -245,6 +252,7 @@ fn with_the_question_turned_off_the_second_press_does_the_job() {
         assert_eq!(f.s.key(key), [LINE], "{key}");
         f.nothing_done();
         assert!(f.work.join("notes.txt").exists());
+        f.hear();
         f.s.key(key);
         assert!(!f.work.join("notes.txt").exists(), "{key}");
         let moved = f.dir.path().join("out").join("notes.txt").exists();
@@ -252,6 +260,45 @@ fn with_the_question_turned_off_the_second_press_does_the_job() {
             (moved, f.trash.count()),
             (key == "f6", usize::from(key != "f6"))
         );
+    }
+}
+
+/// A held key or a quick double press is not a second press: he has not
+/// heard the line yet (lane RP3a).
+#[test]
+fn a_press_before_the_line_was_heard_does_nothing_and_the_line_stands() {
+    type Way = fn(&mut Session, &str) -> Vec<String>;
+    let from_the_actions: Way = |s, _| {
+        let mut said = through_actions(s, &ids::TRASH);
+        said.retain(|line| line.contains("Press again"));
+        said
+    };
+    let by_key: Way = |s, key| s.key(key);
+    for (key, press) in [
+        ("f6", by_key),
+        ("delete", by_key),
+        ("delete", from_the_actions),
+    ] {
+        let mut settings = settings();
+        settings.confirm.move_items = false;
+        settings.confirm.trash = false;
+        let mut f = open_with(settings);
+        search(&mut f.s, "notes*");
+        f.change("notes.txt");
+        assert_eq!(f.s.key(key), [LINE], "{key}");
+        for _ in 0..3 {
+            assert!(press(&mut f.s, key).is_empty(), "{key}");
+            f.nothing_done();
+            assert!(f.work.join("notes.txt").exists(), "{key}");
+        }
+        f.s.clock.advance(1);
+        assert!(press(&mut f.s, key).is_empty(), "{key}: one second");
+        f.nothing_done();
+        assert!(f.work.join("notes.txt").exists(), "{key}");
+        // The first line still stands: no third line, the job runs.
+        f.s.clock.advance(1);
+        press(&mut f.s, key);
+        assert!(!f.work.join("notes.txt").exists(), "{key}");
     }
 }
 
@@ -285,6 +332,7 @@ fn a_gone_file_still_stops_the_job_and_nothing_is_remembered() {
         f.change("notes.txt");
         let line = "1 of 4 changed since listed. Press again to go on. First: notes.txt.";
         assert_eq!(f.s.key(key), [line], "{key}");
+        f.hear();
         let raccoon = f.work.join("raccoon \u{1f99d}.txt");
         let away = f.dir.path().join("away.txt");
         fs::rename(&raccoon, &away).unwrap();
@@ -306,6 +354,7 @@ fn a_file_that_changed_between_the_two_presses_is_said_first() {
     f.change("notes.txt");
     let one = "1 of 4 changed since listed. Press again to go on. First: notes.txt.";
     assert_eq!(f.s.key("delete"), [one]);
+    f.hear();
     f.change("raccoon \u{1f99d}.txt");
     let first = first_of(&f.s, &["notes.txt", "raccoon \u{1f99d}.txt"]);
     let two = format!("2 of 4 changed since listed. Press again to go on. First: {first}.");
@@ -315,6 +364,7 @@ fn a_file_that_changed_between_the_two_presses_is_said_first() {
         rows_saying(&f.s, "changed"),
         ["notes.txt", "raccoon \u{1f99d}.txt"]
     );
+    f.hear();
     f.s.key("delete");
     assert!(asks(&f.s));
 }
@@ -331,9 +381,11 @@ fn files_that_could_not_be_checked_ask_for_another_press_too() {
         f.nothing_done();
         assert_eq!(rows_saying(&f.s, "not checked"), ["notes.txt"]);
         // It could be read now, and changed: he did not hear that.
+        f.hear();
         let said = press_answered(&mut f.s, key, &[("notes.txt", Changed)]);
         assert_eq!(said, [LINE], "{key}");
         assert_eq!(rows_saying(&f.s, "changed"), ["notes.txt"]);
+        f.hear();
         press_answered(&mut f.s, key, &[("notes.txt", Changed)]);
         assert!(asks(&f.s), "{key}");
     }
@@ -345,6 +397,7 @@ fn files_that_could_not_be_checked_ask_for_another_press_too() {
     let line = format!("2 of 4 could not be checked. Press again to go on. First: {first}.");
     assert_eq!(press_answered(&mut f.s, "delete", &two), [line]);
     // One more changed: the changed line, with the others counted.
+    f.hear();
     let three = [two[0], two[1], ("R\u{e9}sum\u{e9}.txt", Changed)];
     let line = "1 of 4 changed since listed. Press again to go on. \
                 First: R\u{e9}sum\u{e9}.txt. 2 more could not be checked.";
@@ -352,6 +405,7 @@ fn files_that_could_not_be_checked_ask_for_another_press_too() {
     f.nothing_done();
     // One of them back as listed: nothing new, so it goes on, and the
     // row loses its word.
+    f.hear();
     press_answered(&mut f.s, "delete", &three[1..]);
     assert!(asks(&f.s));
     f.s.key("n");
@@ -380,6 +434,7 @@ fn the_second_press_may_come_from_the_actions_list_the_palette_or_a_menu() {
             let said = press(&mut f.s);
             assert_eq!(said.last().map(String::as_str), Some(LINE), "{first}");
             f.nothing_done();
+            f.hear();
             let said = again(&mut f.s);
             assert!(asks(&f.s), "{first}, then {second}: {said:?}");
         }
@@ -425,6 +480,7 @@ fn what_only_says_something_or_opens_a_list_does_not_forget() {
         assert_eq!(f.s.key("delete"), [LINE], "{what}");
         act(&mut f.s);
         assert!(f.s.app.results_shown(), "{what}");
+        f.hear();
         let said = f.s.key("delete");
         assert!(asks(&f.s), "{what}: {said:?}");
     }
@@ -502,6 +558,7 @@ fn anything_else_he_does_between_the_presses_forgets() {
             through_palette(s, &ids::RENAME);
         }),
         ("Escape while the second check runs", |s| {
+            s.clock.advance(2);
             s.key_quiet("delete");
             assert_eq!(s.key("escape"), ["Check stopped. Nothing was done."]);
         }),
@@ -550,6 +607,7 @@ fn in_a_collections_and_a_labels_list_the_trash_key_never_asks_twice() {
             assert_eq!(f.s.key(key), [line], "{key}");
             f.nothing_done();
             assert_eq!(rows_saying(&f.s, "changed"), ["notes.txt"]);
+            f.hear();
             f.s.key(key);
             assert!(asks(&f.s), "{key}");
             f.s.key("n");
