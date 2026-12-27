@@ -490,14 +490,16 @@ impl BuiltInList {
             self.rows.retain(|row| !gone.contains(row.id.as_str()));
             self.rebuild();
         }
-        let focus = match next {
+        if let Some(id) = &next {
+            self.list.focus_id(id);
+        }
+        // Read from the list, never assumed: a row replaced under a filter
+        // can be hidden now.
+        let focus = match self.focused_id() {
             _ if self.rows.is_empty() => FocusAfter::Empty,
             None => FocusAfter::AllHidden,
-            Some(id) if before.as_deref() == Some(id.as_str()) => FocusAfter::Stayed,
-            Some(id) => {
-                self.list.focus_id(&id);
-                FocusAfter::Moved(id)
-            }
+            now if now == before.as_deref() => FocusAfter::Stayed,
+            Some(id) => FocusAfter::Moved(id.to_owned()),
         };
         RowsRemoved { removed, focus }
     }
@@ -1390,6 +1392,17 @@ mod tests {
         assert_eq!(removed.removed, 3);
         assert_eq!(removed.focus, FocusAfter::Empty);
         assert!(built_in(&mut list).has_nothing());
+
+        // The next row was replaced and the filter hides it now: the row
+        // said is the one the focus is on.
+        let mut list = results(&["w1", "w2", "w3"]);
+        list.set_filter(Some("work".to_owned()));
+        let mut missing = hit("w2");
+        missing.details = vec!["missing".to_owned()];
+        assert!(built_in(&mut list).replace_row(missing));
+        let removed = built_in(&mut list).remove_ids(&gone(&["w1"]));
+        assert_eq!(removed.focus, FocusAfter::Moved("id-w3".to_owned()));
+        assert_eq!(built_in(&mut list).focused_id(), Some("id-w3"));
 
         // A sorted list keeps its sort.
         let mut list = trash();
