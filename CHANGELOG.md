@@ -102,6 +102,11 @@ These are for people who build diroxide; the program itself does not change.
 - In those two lists the trash key acts on the marked items, or on the focused one when none is marked. Before, it ignored the marks. The row now focused is said after the count, or "List is empty." One Undo puts a label back on every item it was taken off.
 - Copy, Move, Move to the trash and Delete for good on search results check every file first. When one is gone, nothing is done to any of them: "3 of 5 are gone. Nothing was done. First: notes.txt." For the only one: "Gone: notes.txt. Nothing was done." Before, a gone file you had not rested on was found only by the job, and one you had rested on was left out with no word. The same holds for a collection's list and a label's list, where the trash key still takes gone items out.
 - The rows of gone files say "gone" right after the name, and your marks and the focus stay.
+- Move, Move to the trash and Delete for good on search results name a file that changed since it was listed, and do nothing at the first press: "Changed since listed: notes.txt. Press again to go on." For several: "2 of 5 changed since listed. Press again to go on. First: notes.txt." The next press of the same key goes on to the usual question. If another file changed in between, you hear the line again. Copy, View and Edit go on at once, as before.
+- The same holds for a file that could not be checked: "Could not check: notes.txt. Press again to go on."
+- The rows of those files say "changed" or "not checked" right after the name.
+- A folder in the results no longer says it changed when something inside it did, or when Windows listed an old time for it.
+- Move on results when the other panel shows an archive is refused before the files are checked.
 - View and Edit on a result check its file first too.
 - A check that takes about a second says "Checking 500 files. Escape stops." Escape then stops the check and not the list: "Check stopped. Nothing was done."
 

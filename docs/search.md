@@ -298,7 +298,7 @@ The keys in the results:
 
 Rename and labels do not work from the results list. Show the result in its folder first.
 
-A row's file is checked when the focus has rested on it for 300 milliseconds. A file that is not there says "notes.txt, gone since this list was made". A changed file says "changed since this list was made".
+A row's file is checked when the focus has rested on it for 300 milliseconds. A file that is not there says "notes.txt, gone since this list was made". A changed file says "notes.txt, changed since this list was made". A folder is only looked for: it says so when it is gone or is no longer a folder, and not when something inside it changed.
 
 Copy, Move, Move to the trash and Delete for good check every file they are about to act on, just before they act, whether or not the focus was ever on its row. A file with a row for each matching line counts as one file.
 
@@ -306,7 +306,11 @@ Copy, Move, Move to the trash and Delete for good check every file they are abou
 - The rows of those files then say "gone" right after the name: "notes.txt, gone, in work". Your marks and the focus stay. Take the gone rows out with Remove from results, or clear their marks, and press the key again. The files are checked again each time, so one that came back is not refused.
 - View and Edit check the focused file the same way: "notes.txt, gone since this list was made. Nothing was done."
 - A check that takes about a second says so once: "Checking 500 files. Escape stops." Escape then stops the check and leaves the list open: "Check stopped. Nothing was done." Moving the focus, changing a mark or using another command while the check runs also lets the action go. The same key pressed twice acts once.
-- A changed file is not refused.
+- When none is gone but a file changed since it was listed, Move, Move to the trash and Delete for good do nothing at the first press: "Changed since listed: notes.txt. Press again to go on." For several: "2 of 5 changed since listed. Press again to go on. First: notes.txt." Press the same key again and the usual question comes. Where you turned the question off, the second press does the job at once. Delete for good always asks.
+- A file that could not be checked, such as one on a network place that is offline, is said the same way: "Could not check: notes.txt. Press again to go on." or "2 of 5 could not be checked. Press again to go on. First: notes.txt." With both kinds, the changed ones come first and the line ends "2 more could not be checked."
+- The rows of those files say "changed" or "not checked" right after the name: "notes.txt, changed, in work".
+- The second press can come from the key, the Actions list, the palette or a menu. The files are checked once more: if another one changed meanwhile, you hear the line again, and if one is gone, nothing is done. Moving the focus, changing a mark, Escape or another command forgets the first press, so the line comes again. That includes moving to the other changed rows to hear their names. Say status, Help, and opening and closing the Actions list, the palette or a menu do not forget it.
+- Copy, View and Edit go on with a changed file, and with one that could not be checked, at the first press.
 
 ### Searching file contents
 
