@@ -298,7 +298,15 @@ The keys in the results:
 
 Rename and labels do not work from the results list. Show the result in its folder first.
 
-A row's file is checked when the focus has rested on it for 300 milliseconds, and before an action. A file that is not there says "notes.txt, gone since this list was made", and the action is refused in words. A changed file says "changed since this list was made".
+A row's file is checked when the focus has rested on it for 300 milliseconds. A file that is not there says "notes.txt, gone since this list was made". A changed file says "changed since this list was made".
+
+Copy, Move, Move to the trash and Delete for good check every file they are about to act on, just before they act, whether or not the focus was ever on its row. A file with a row for each matching line counts as one file.
+
+- When one of the files is gone, nothing is done to any of them. The line says how many, and names the first: "3 of 5 are gone. Nothing was done. First: notes.txt." or "1 of 5 is gone. Nothing was done. First: notes.txt." When the only file is gone: "Gone: notes.txt. Nothing was done."
+- The rows of those files then say "gone" right after the name: "notes.txt, gone, in work". Your marks and the focus stay. Take the gone rows out with Remove from results, or clear their marks, and press the key again. The files are checked again each time, so one that came back is not refused.
+- View and Edit check the focused file the same way: "notes.txt, gone since this list was made. Nothing was done."
+- A check that takes about a second says so once: "Checking 500 files. Escape stops." Escape then stops the check and leaves the list open: "Check stopped. Nothing was done." Moving the focus, changing a mark or using another command while the check runs also lets the action go. The same key pressed twice acts once.
+- A changed file is not refused.
 
 ### Searching file contents
 
