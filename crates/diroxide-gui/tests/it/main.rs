@@ -53,6 +53,7 @@ mod picture;
 mod plugins;
 #[cfg(feature = "gui")]
 mod quick_view;
+mod results_panel;
 #[cfg(feature = "gui")]
 mod rig;
 #[cfg(feature = "gui")]
