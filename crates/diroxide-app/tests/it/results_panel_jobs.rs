@@ -722,6 +722,16 @@ fn the_last_row_gone_puts_the_focus_before_it_and_an_empty_list_says_so() {
 }
 
 #[test]
+fn a_row_gone_from_the_middle_puts_the_focus_on_the_one_after_it() {
+    let mut f = listed(unasked(), "*.txt");
+    let all = labels(&f.s);
+    go(&mut f.s, &all[1]);
+    let said = f.s.key("delete");
+    assert_eq!(on(&f.s), all[2], "{said:?}");
+    assert!(said.last().unwrap().ends_with("2 of 3"), "{said:?}");
+}
+
+#[test]
 fn a_row_he_went_to_meanwhile_keeps_the_focus() {
     let mut f = listed(settings(), "*.txt");
     let all = labels(&f.s);
@@ -914,6 +924,49 @@ fn files_with_no_trash_ask_to_be_deleted_and_their_rows_leave_too() {
     f.s.key("n");
     assert!(f.work.join(&next).exists());
     assert!(labels(&f.s).contains(&next));
+}
+
+/// The question for files with no trash comes before any other: the list
+/// is looked at before it, too.
+#[test]
+fn files_with_no_trash_are_not_asked_about_once_the_list_is_left() {
+    let mut f = listed(unasked(), "*.txt");
+    f.trash.none_in(&f.work);
+    go(&mut f.s, "notes.txt");
+    let check = waiting(&mut f.s, "delete");
+    let effects = f.s.app.handle(answer_event(&check, &[]));
+    f.s.run_quiet(effects);
+    let said = f.s.command(ids::SWITCH_PANEL);
+    assert!(said.contains(&STOPPED.to_owned()), "{said:?}");
+    assert_eq!(f.s.dialog(), None);
+    f.no_file_touched();
+}
+
+/// A marked folder and a marked file in it, moved or trashed together.
+#[test]
+fn a_folder_and_a_file_in_it_go_together_and_nothing_is_lost() {
+    for key in KEYS {
+        let mut f = listed(unasked(), "name Photos or name crow.jpg");
+        assert_eq!(list(&f.s).len(), 2, "{:?}", labels(&f.s));
+        let crow = fs::read(f.work.join("Photos").join("crow.jpg")).unwrap();
+        f.s.key("ctrl+a");
+        let mut said = f.s.key(key);
+        if f.s.dialog().is_some() {
+            said.extend(f.s.key("escape"));
+        }
+        let there = f.dir.path().join("out").join("Photos").join("crow.jpg");
+        match key {
+            "delete" => assert!(f.trash.count() >= 1, "{said:?}"),
+            _ => assert_eq!(fs::read(there).unwrap(), crow, "{key}: {said:?}"),
+        }
+        let here = f.work.join("Photos").join("crow.jpg").exists();
+        assert_eq!(here, key == "f5", "{key}: {said:?}");
+        // The file went with its folder, so its own step fails in words,
+        // and both rows stay (docs/known-limits.md).
+        assert_eq!(list(&f.s).len(), 2, "{key}: {said:?}");
+        let failed = said.last().unwrap().contains(" had 1 failure: 1 done.");
+        assert_eq!(failed, key != "f5", "{key}: {said:?}");
+    }
 }
 
 // ---- Where a copy goes ----
