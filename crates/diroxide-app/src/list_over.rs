@@ -14,10 +14,11 @@
 //! Enter; everything else here and in the app serves it as it is.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use diroxide_core::format::count;
 use diroxide_core::{ListModel, ListRow, Side, Timestamp};
+use thiserror::Error;
 
 use crate::panel::natural_cmp;
 use crate::plugins::lister::PanelList;
@@ -33,6 +34,9 @@ pub enum BuiltIn {
     Trash,
     /// The drives, mounts, connected storages and devices.
     Volumes,
+    /// What a search found, in the order it was found
+    /// ([`BuiltInList::results`]).
+    Results,
 }
 
 /// A column of a built-in list: what it is said by, and how it sorts.
@@ -53,6 +57,7 @@ impl BuiltIn {
         match self {
             BuiltIn::Trash => "trash",
             BuiltIn::Volumes => "volumes",
+            BuiltIn::Results => "results",
         }
     }
 
@@ -61,6 +66,7 @@ impl BuiltIn {
         match self {
             BuiltIn::Trash => "Trash",
             BuiltIn::Volumes => "Volumes",
+            BuiltIn::Results => "Results",
         }
     }
 
@@ -69,6 +75,7 @@ impl BuiltIn {
         match self {
             BuiltIn::Trash => "Trash is empty",
             BuiltIn::Volumes => "No volumes",
+            BuiltIn::Results => "Nothing found",
         }
     }
 
@@ -77,6 +84,7 @@ impl BuiltIn {
         match self {
             BuiltIn::Trash => "This row is in the trash. Restore it first.",
             BuiltIn::Volumes => "This row is a volume. Enter for actions.",
+            BuiltIn::Results => "This row is a search result.",
         }
     }
 
@@ -85,6 +93,7 @@ impl BuiltIn {
         match self {
             BuiltIn::Trash => "in the trash",
             BuiltIn::Volumes => "a volume",
+            BuiltIn::Results => "a search result",
         }
     }
 
@@ -92,8 +101,18 @@ impl BuiltIn {
     /// for a list whose rows are.
     pub fn no_marks(self) -> Option<&'static str> {
         match self {
-            BuiltIn::Trash => None,
+            BuiltIn::Trash | BuiltIn::Results => None,
             BuiltIn::Volumes => Some("Volumes are not marked."),
+        }
+    }
+
+    /// Why its rows are not sorted, said by the Sort commands; `None` for
+    /// a list that sorts. Rows that are not sorted keep the order they
+    /// arrived in.
+    pub fn no_sort(self) -> Option<&'static str> {
+        match self {
+            BuiltIn::Trash | BuiltIn::Volumes => None,
+            BuiltIn::Results => Some("Results are not sorted."),
         }
     }
 
@@ -101,16 +120,17 @@ impl BuiltIn {
     /// where every row starts with its state.
     pub fn jumps_by_letter(self) -> bool {
         match self {
-            BuiltIn::Trash => true,
+            BuiltIn::Trash | BuiltIn::Results => true,
             BuiltIn::Volumes => false,
         }
     }
 
     /// Whether its rows fill in while they show, so they stay where they
-    /// are until the owner sorts or reads them again.
+    /// are until the owner sorts or reads them again. Not asked of a list
+    /// that never sorts ([`BuiltIn::no_sort`]).
     fn keeps_order(self) -> bool {
         match self {
-            BuiltIn::Trash => false,
+            BuiltIn::Trash | BuiltIn::Results => false,
             BuiltIn::Volumes => true,
         }
     }
@@ -124,6 +144,7 @@ impl BuiltIn {
                 .map(str::to_owned)
                 .collect(),
             BuiltIn::Volumes => ["State", "Name", "Kind", "Free"].map(str::to_owned).into(),
+            BuiltIn::Results => Vec::new(),
         }
     }
 
@@ -154,14 +175,17 @@ impl BuiltIn {
                     choice: "Free space",
                 },
             ],
+            BuiltIn::Results => &[],
         }
     }
 
-    /// The column it is sorted by when it opens.
+    /// The column it is sorted by when it opens; none for a list that
+    /// never sorts.
     fn first_sort(self) -> &'static str {
         match self {
             BuiltIn::Trash => "deleted",
             BuiltIn::Volumes => "name",
+            BuiltIn::Results => "",
         }
     }
 }
@@ -198,6 +222,69 @@ impl BuiltInRow {
     fn sorts_as(&self) -> &str {
         self.sort_name.as_deref().unwrap_or(&self.name)
     }
+
+    /// Whether a filter's text, in lower case, is in its name or details.
+    fn holds(&self, wanted: &str) -> bool {
+        self.name.to_lowercase().contains(wanted)
+            || self
+                .details
+                .iter()
+                .any(|detail| detail.to_lowercase().contains(wanted))
+    }
+
+    /// The row as the panel shows it.
+    fn shown(&self) -> ListRow {
+        ListRow::new(self.id.clone(), self.name.clone()).with_details(self.details.clone())
+    }
+}
+
+/// What a results list knows of its search; empty for the other lists.
+#[derive(Clone, Debug, Default)]
+struct OfSearch {
+    /// The search's number.
+    number: Option<u64>,
+    /// The search in words, said after the panel.
+    words: String,
+    /// Whether it is still running.
+    running: bool,
+    /// Whether the caller keeps some of what was found out of the rows.
+    held_back: bool,
+}
+
+/// A results list that is not of the search asked about: another search
+/// took its place, and its rows must not be looked up among the new hits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("These results were replaced.")]
+pub struct ResultsReplaced {
+    /// The search the list's rows belong to; `None` for a list that is not
+    /// of a search.
+    pub held: Option<u64>,
+    /// The search that was asked about.
+    pub asked: u64,
+}
+
+/// Where the focus is after rows were removed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FocusAfter {
+    /// On the row it was on.
+    Stayed,
+    /// Its row is gone, and it is now on the row with this id: the next
+    /// one left below, or the last one when none is. The caller says it
+    /// ([`ListModel::announce_focus`]).
+    Moved(String),
+    /// Rows are left, and the filter hides them all.
+    AllHidden,
+    /// No row is left: the caller says "List is empty."
+    Empty,
+}
+
+/// What removing rows did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowsRemoved {
+    /// How many rows were removed.
+    pub removed: usize,
+    /// Where the focus is now.
+    pub focus: FocusAfter,
 }
 
 /// One of diroxide's own lists in a panel: its rows, its sort and its
@@ -211,6 +298,7 @@ pub struct BuiltInList {
     column: String,
     reversed: bool,
     filter: Option<String>,
+    of_search: OfSearch,
     list: ListModel,
 }
 
@@ -233,10 +321,33 @@ impl BuiltInList {
             column: kind.first_sort().to_owned(),
             reversed: false,
             filter: None,
+            of_search: OfSearch::default(),
             list,
         };
         shown.sort();
         shown.rebuild();
+        shown
+    }
+
+    /// The results of a search that is running, in the order found:
+    /// `search` is its number and `words` what it looks for ("name matches
+    /// *.txt"), said last on landing. The caller says when it ends
+    /// ([`Self::set_running`]).
+    pub fn results(
+        search: u64,
+        words: impl Into<String>,
+        rows: Vec<BuiltInRow>,
+        help: impl Into<String>,
+        page_size: usize,
+    ) -> Self {
+        let mut shown = Self::new(BuiltIn::Results, rows, help, page_size);
+        shown.of_search = OfSearch {
+            number: Some(search),
+            words: words.into(),
+            running: true,
+            held_back: false,
+        };
+        shown.word_empty();
         shown
     }
 
@@ -253,6 +364,144 @@ impl BuiltInList {
     /// Whether it holds no rows at all, filtered or not.
     pub fn has_nothing(&self) -> bool {
         self.rows.is_empty()
+    }
+
+    /// The number of the search its rows belong to; `None` for a list
+    /// that is not of a search.
+    pub fn search(&self) -> Option<u64> {
+        self.of_search.number
+    }
+
+    /// Whether its rows are still those of this search. Every action on a
+    /// results list asks first: the same id can be in both searches.
+    ///
+    /// # Errors
+    ///
+    /// [`ResultsReplaced`], which names both searches and reads "These
+    /// results were replaced."
+    pub fn still_of(&self, search: u64) -> Result<(), ResultsReplaced> {
+        if self.of_search.number == Some(search) {
+            Ok(())
+        } else {
+            Err(ResultsReplaced {
+                held: self.of_search.number,
+                asked: search,
+            })
+        }
+    }
+
+    /// Whether its search is still running.
+    pub fn is_running(&self) -> bool {
+        self.of_search.running
+    }
+
+    /// Says whether its search is still running, which words an empty
+    /// list: "Searching, nothing found yet" or "Nothing found".
+    pub fn set_running(&mut self, running: bool) {
+        self.of_search.running = running;
+        self.word_empty();
+    }
+
+    /// Says whether the caller's own filter keeps some of what was found
+    /// out of the rows it gave, so a list with no rows never says that
+    /// nothing was found.
+    pub fn set_held_back(&mut self, held_back: bool) {
+        self.of_search.held_back = held_back;
+        self.word_empty();
+    }
+
+    /// The id of the row under the cursor, with no walk over the rows.
+    pub fn focused_id(&self) -> Option<&str> {
+        self.list.focused().map(|row| row.id.as_str())
+    }
+
+    /// The ids of the marked rows that show, in the order of the list.
+    pub fn marked_ids(&self) -> Vec<&str> {
+        self.list.selected_ids()
+    }
+
+    /// Adds rows at the end, for rows that arrive in batches: the ones
+    /// there are not built again, the focus and the marks stay, and
+    /// nothing is said. The filter holds for the new rows too. Their ids
+    /// must be new to the list. How many of them show.
+    pub fn append(&mut self, rows: Vec<BuiltInRow>) -> usize {
+        let wanted = self.wanted();
+        let shown: Vec<ListRow> = rows
+            .iter()
+            .filter(|row| wanted.as_ref().is_none_or(|wanted| row.holds(wanted)))
+            .map(BuiltInRow::shown)
+            .collect();
+        let added = shown.len();
+        let first = self.rows.len();
+        self.order.extend(first..first + rows.len());
+        self.rows.extend(rows);
+        self.list.extend_rows(shown);
+        self.word_empty();
+        added
+    }
+
+    /// Puts a row in the place of the one with its id, where it stands,
+    /// its mark and the focus kept: a result found to be gone or changed.
+    /// A row that shows goes on showing whatever the filter, so none goes
+    /// from under the owner's fingers. Whether the id is in the list.
+    pub fn replace_row(&mut self, row: BuiltInRow) -> bool {
+        let Some(held) = self.rows.iter_mut().find(|held| held.id == row.id) else {
+            return false;
+        };
+        let place = self.list.rows().iter().position(|r| r.id == row.id);
+        if let Some(place) = place {
+            self.list.set_row(place, row.shown());
+        }
+        *held = row;
+        true
+    }
+
+    /// Takes the rows with these ids away, whether they show or not. The
+    /// focus stays on its row, or goes to the next one left when that row
+    /// is among them, and the answer says which, so the caller can say it.
+    pub fn remove_ids(&mut self, ids: &[String]) -> RowsRemoved {
+        let gone: HashSet<&str> = ids.iter().map(String::as_str).collect();
+        let before = self.focused_id().map(str::to_owned);
+        let rows = self.list.rows();
+        let (above, below) = rows.split_at(self.list.focus_index().unwrap_or(0));
+        let next = below
+            .iter()
+            .chain(above.iter().rev())
+            .find(|row| !gone.contains(row.id.as_str()))
+            .map(|row| row.id.clone());
+        let mut kept = 0;
+        let places: Vec<Option<usize>> = self
+            .rows
+            .iter()
+            .map(|row| {
+                (!gone.contains(row.id.as_str())).then(|| {
+                    kept += 1;
+                    kept - 1
+                })
+            })
+            .collect();
+        let removed = self.rows.len() - kept;
+        if removed > 0 {
+            self.order = self
+                .order
+                .iter()
+                .filter_map(|&index| places.get(index).copied().flatten())
+                .collect();
+            self.rows.retain(|row| !gone.contains(row.id.as_str()));
+            self.rebuild();
+        }
+        if let Some(id) = &next {
+            self.list.focus_id(id);
+        }
+        // Read from the list, never assumed: a row replaced under a filter
+        // can be hidden now.
+        let focus = match self.focused_id() {
+            _ if self.rows.is_empty() => FocusAfter::Empty,
+            None => FocusAfter::AllHidden,
+            now if now == before.as_deref() => FocusAfter::Stayed,
+            Some(id) => FocusAfter::Moved(id.to_owned()),
+        };
+        RowsRemoved { removed, focus }
     }
 
     /// Takes the rows as they are now and sorts them, the focus and the
@@ -305,8 +554,13 @@ impl BuiltInList {
         self.list.freeze().ids
     }
 
-    /// Puts the rows in the order of the sort.
+    /// Puts the rows in the order of the sort, or in the order they came
+    /// in where the list has none.
     fn sort(&mut self) {
+        if self.kind.no_sort().is_some() {
+            self.order = (0..self.rows.len()).collect();
+            return;
+        }
         let index = self
             .kind
             .columns()
@@ -335,31 +589,51 @@ impl BuiltInList {
 
     /// Shows the rows the filter lets through, in the order they have.
     fn rebuild(&mut self) {
-        let wanted = self.filter.as_ref().map(|text| text.to_lowercase());
+        let wanted = self.wanted();
         let rows = self
             .order
             .iter()
             .filter_map(|&index| self.rows.get(index))
-            .filter(|row| {
-                wanted.as_ref().is_none_or(|wanted| {
-                    row.name.to_lowercase().contains(wanted)
-                        || row
-                            .details
-                            .iter()
-                            .any(|detail| detail.to_lowercase().contains(wanted))
-                })
-            })
-            .map(|row| {
-                ListRow::new(row.id.clone(), row.name.clone()).with_details(row.details.clone())
-            })
+            .filter(|row| wanted.as_ref().is_none_or(|wanted| row.holds(wanted)))
+            .map(BuiltInRow::shown)
             .collect();
         self.list.set_rows(rows);
+        self.word_empty();
+    }
+
+    /// The filter's text in lower case, as [`BuiltInRow::holds`] takes it.
+    fn wanted(&self) -> Option<String> {
+        self.filter.as_ref().map(|text| text.to_lowercase())
+    }
+
+    /// Says what the list says when no row shows.
+    fn word_empty(&mut self) {
+        let hidden = self.filter.is_some() && !self.rows.is_empty();
         self.list
-            .set_empty_text(if self.filter.is_some() && !self.rows.is_empty() {
+            .set_empty_text(if hidden || self.of_search.held_back {
                 "No item matches the filter"
+            } else if self.of_search.running {
+                "Searching, nothing found yet"
             } else {
                 self.kind.empty_text()
             });
+    }
+
+    /// A results list's title and count: the rows that show, or why none
+    /// does. "Results, 4 found", "Results, searching", "Results, none
+    /// found".
+    fn found(&self) -> String {
+        let title = self.kind.title();
+        let shown = self.list.len();
+        if shown > 0 {
+            format!("{title}, {shown} found")
+        } else if !self.rows.is_empty() || self.of_search.held_back {
+            format!("{title}, none shown")
+        } else if self.of_search.running {
+            format!("{title}, searching")
+        } else {
+            format!("{title}, none found")
+        }
     }
 
     fn choice_of(&self, column: &str) -> &'static str {
@@ -379,6 +653,9 @@ impl BuiltInList {
     }
 
     fn sort_by(&mut self, column: &str) {
+        if self.kind.no_sort().is_some() {
+            return;
+        }
         self.reversed = self.column == column && !self.reversed;
         self.column = column.to_owned();
         self.sort();
@@ -479,6 +756,15 @@ impl ListOver {
         }
     }
 
+    /// The key with the number of the search a results list is of, which
+    /// tells one results list from the next: for a frontend that keeps
+    /// something of a list (the window's generation, the terminal's
+    /// frozen lines).
+    pub fn numbered_key(&self) -> (&str, &str, Option<u64>) {
+        let (owner, id) = self.key();
+        (owner, id, self.built_in().and_then(BuiltInList::search))
+    }
+
     /// The title alone: "Changed files", "Trash".
     pub fn bare_title(&self) -> String {
         match self {
@@ -497,8 +783,13 @@ impl ListOver {
     }
 
     /// The title and the count: "Changed files, 2 rows", "Trash, 12
-    /// items", "Trash is empty".
+    /// items", "Trash is empty", "Results, 4 found".
     pub fn title_and_count(&self) -> String {
+        if let ListOver::BuiltIn(shown) = self
+            && shown.kind == BuiltIn::Results
+        {
+            return shown.found();
+        }
         if let ListOver::BuiltIn(shown) = self
             && shown.has_nothing()
         {
@@ -514,8 +805,17 @@ impl ListOver {
 
     /// The line said when the list opens or its panel is landed in:
     /// "Changed files, 2 rows, left panel (Changed files)", "Trash, 12
-    /// items, left panel".
+    /// items, left panel", "Results, 4 found, left panel, name matches
+    /// *.txt". Results with no rows leave the search's words out.
     pub fn landing_line(&self, side: Side) -> String {
+        if let ListOver::BuiltIn(shown) = self
+            && shown.kind == BuiltIn::Results
+            && !shown.list.is_empty()
+            && !shown.of_search.words.is_empty()
+        {
+            let words = &shown.of_search.words;
+            return format!("{}, {} panel, {words}", shown.found(), side.word());
+        }
         self.with_source(format!("{}, {} panel", self.title_and_count(), side.word()))
     }
 
@@ -591,17 +891,22 @@ impl ListOver {
     }
 
     /// Its sort in words: "sorted by lines, reversed"; `None` in the
-    /// plugin's own order.
+    /// plugin's own order and in a list that never sorts.
     pub fn sort_words(&self) -> Option<String> {
         match self {
             ListOver::Plugin(shown) => shown.lister().sort_words(),
-            ListOver::BuiltIn(shown) => Some(shown.sort_words()),
+            ListOver::BuiltIn(shown) => shown.kind.no_sort().is_none().then(|| shown.sort_words()),
         }
     }
 
     /// Sorts by a column, the same one again reversed, and says it:
-    /// "Sorted by deleted time, reversed".
+    /// "Sorted by deleted time, reversed". A list that never sorts stays
+    /// as it is and says so, with no period, as the other sentences here:
+    /// "Results are not sorted".
     pub fn sort_by(&mut self, column: &str) -> String {
+        if let Some(why) = self.no_sort() {
+            return why.trim_end_matches('.').to_owned();
+        }
         match self {
             ListOver::Plugin(shown) => shown.change(|lister| lister.sort_by(column)),
             ListOver::BuiltIn(shown) => {
@@ -609,6 +914,12 @@ impl ListOver {
                 shown.sort_words().replacen("sorted", "Sorted", 1)
             }
         }
+    }
+
+    /// Why its rows are not sorted ([`BuiltIn::no_sort`]); `None` for a
+    /// list that sorts, a plugin's always.
+    pub fn no_sort(&self) -> Option<&'static str> {
+        self.built_in().and_then(|shown| shown.kind.no_sort())
     }
 
     /// The choices of its Sort list, the current one marked.
@@ -813,5 +1124,291 @@ mod tests {
         assert!(within_cells(refusal, refusal));
         let marks = BuiltIn::Volumes.no_marks().unwrap();
         assert!(within_cells(marks, marks));
+    }
+
+    fn hit(name: &str) -> BuiltInRow {
+        BuiltInRow {
+            id: format!("id-{name}"),
+            name: name.to_owned(),
+            sort_name: None,
+            details: vec!["in work".to_owned()],
+            keys: Vec::new(),
+        }
+    }
+
+    fn hits(names: &[&str]) -> Vec<BuiltInRow> {
+        names.iter().map(|name| hit(name)).collect()
+    }
+
+    fn results(names: &[&str]) -> ListOver {
+        let list = BuiltInList::results(7, "name matches *.txt", hits(names), "help", 10);
+        ListOver::BuiltIn(Box::new(list))
+    }
+
+    fn gone(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| format!("id-{name}")).collect()
+    }
+
+    /// Every line of a results list, whole, and its meaning in the first
+    /// 40 cells.
+    #[test]
+    fn results_say_their_count_then_the_panel_then_the_search() {
+        let mut list = results(&["d", "a", "c", "b"]);
+        assert_eq!(list.bare_title(), "Results");
+        assert_eq!(list.list().title(), "Results");
+        assert_eq!(list.title_and_count(), "Results, 4 found");
+        let line = list.landing_line(Side::Left);
+        assert_eq!(line, "Results, 4 found, left panel, name matches *.txt");
+        assert!(within_cells(&line, "Results, 4 found, left panel"));
+        // The end of the search changes no count.
+        built_in(&mut list).set_running(false);
+        assert_eq!(list.title_and_count(), "Results, 4 found");
+        assert_eq!(results(&["a"]).title_and_count(), "Results, 1 found");
+        // A great count still fits, on the longer side.
+        let mut many = results(&[]);
+        let rows = (0..100_000).map(|n| hit(&n.to_string())).collect();
+        assert_eq!(built_in(&mut many).append(rows), 100_000);
+        let line = many.landing_line(Side::Right);
+        assert!(within_cells(&line, "Results, 100000 found, right panel"));
+        // No words, no loose comma.
+        let plain = BuiltInList::results(1, "", hits(&["a"]), "help", 10);
+        let plain = ListOver::BuiltIn(Box::new(plain));
+        assert_eq!(
+            plain.landing_line(Side::Left),
+            "Results, 1 found, left panel"
+        );
+        let refusal = BuiltIn::Results.row_refusal();
+        assert_eq!(refusal, "This row is a search result.");
+        assert!(within_cells(refusal, refusal));
+        assert_eq!(BuiltIn::Results.row_words(), "a search result");
+        assert!(list.has_marks());
+        assert!(BuiltIn::Results.jumps_by_letter());
+        assert!(list.headers().is_empty());
+        assert!(list.said_columns().is_empty());
+    }
+
+    #[test]
+    fn results_with_no_rows_say_whether_the_search_still_runs() {
+        let mut list = results(&[]);
+        assert!(built_in(&mut list).is_running());
+        let line = list.landing_line(Side::Left);
+        assert_eq!(line, "Results, searching, left panel");
+        assert!(within_cells(&line, &line));
+        assert_eq!(list.list().empty_text(), "Searching, nothing found yet");
+        built_in(&mut list).set_running(false);
+        assert!(!built_in(&mut list).is_running());
+        let line = list.landing_line(Side::Left);
+        assert_eq!(line, "Results, none found, left panel");
+        assert!(within_cells(&line, &line));
+        assert_eq!(list.list().empty_text(), "Nothing found");
+        // Found, and all of it held back by the caller's own filter.
+        built_in(&mut list).set_held_back(true);
+        let line = list.landing_line(Side::Right);
+        assert_eq!(line, "Results, none shown, right panel");
+        assert!(within_cells(&line, &line));
+        assert_eq!(list.list().empty_text(), "No item matches the filter");
+        built_in(&mut list).set_held_back(false);
+        assert_eq!(list.title_and_count(), "Results, none found");
+        // The list's own filter hides them all.
+        let mut list = results(&["a", "b"]);
+        list.set_filter(Some("zz".to_owned()));
+        assert_eq!(list.title_and_count(), "Results, none shown");
+        assert_eq!(list.list().empty_text(), "No item matches the filter");
+    }
+
+    #[test]
+    fn results_keep_the_order_they_came_in_and_refuse_a_sort() {
+        let refusal = BuiltIn::Results.no_sort().unwrap();
+        assert_eq!(refusal, "Results are not sorted.");
+        assert!(within_cells(refusal, refusal));
+        assert_eq!(BuiltIn::Trash.no_sort(), None);
+        assert_eq!(BuiltIn::Volumes.no_sort(), None);
+        assert_eq!(trash().no_sort(), None);
+
+        let mut list = results(&["d", "a"]);
+        assert_eq!(list.no_sort(), Some(refusal));
+        assert_eq!(list.sort_words(), None);
+        built_in(&mut list).append(hits(&["c", "b"]));
+        assert_eq!(names(&list), ["d", "a", "c", "b"]);
+        for column in ["name", "", "name"] {
+            assert_eq!(list.sort_by(column), "Results are not sorted");
+            assert_eq!(names(&list), ["d", "a", "c", "b"]);
+        }
+        list.set_filter(Some("work".to_owned()));
+        list.set_filter(None);
+        assert_eq!(names(&list), ["d", "a", "c", "b"]);
+        assert!(built_in(&mut list).set_rows(hits(&["z", "b", "a"])));
+        assert_eq!(names(&list), ["z", "b", "a"]);
+    }
+
+    /// 256,000 rows in batches. The rows there first are the same strings
+    /// in memory at the end, so no batch built or cloned them again.
+    #[test]
+    fn batches_join_at_the_end_and_move_nothing() {
+        let mut list = results(&["first", "second", "third"]);
+        list.list_mut().focus_id("id-second");
+        list.list_mut().toggle_selected();
+        list.list_mut().focus_id("id-third");
+        let pointers = |list: &ListOver| {
+            let shown = list.list().rows()[..3].iter();
+            let held = list.built_in().unwrap().rows[..3].iter();
+            shown
+                .map(|row| (row.id.as_ptr(), row.label.as_ptr()))
+                .chain(held.map(|row| (row.id.as_ptr(), row.name.as_ptr())))
+                .collect::<Vec<_>>()
+        };
+        let before = pointers(&list);
+        for batch in 0..1_000 {
+            let rows = (0..256).map(|n| hit(&format!("{batch}-{n}"))).collect();
+            assert_eq!(built_in(&mut list).append(rows), 256);
+            assert_eq!(list.list().focus_index(), Some(2));
+        }
+        assert_eq!(pointers(&list), before);
+        assert_eq!(list.title_and_count(), "Results, 256003 found");
+        assert_eq!(list.list().rows()[256_002].id, "id-999-255");
+        let shown = built_in(&mut list);
+        assert_eq!(shown.focused_id(), Some("id-third"));
+        assert_eq!(shown.marked_ids(), ["id-second"]);
+    }
+
+    #[test]
+    fn a_batch_goes_through_the_filter_and_the_first_one_takes_the_focus() {
+        let mut list = results(&[]);
+        list.set_filter(Some("KEEP".to_owned()));
+        assert_eq!(built_in(&mut list).append(hits(&["no", "keep-1"])), 1);
+        assert_eq!(built_in(&mut list).append(hits(&["other"])), 0);
+        assert_eq!(built_in(&mut list).focused_id(), Some("id-keep-1"));
+        assert_eq!(list.title_and_count(), "Results, 1 found");
+        list.set_filter(None);
+        assert_eq!(names(&list), ["no", "keep-1", "other"]);
+    }
+
+    #[test]
+    fn a_results_list_knows_its_search() {
+        let mut list = results(&["a"]);
+        let shown = built_in(&mut list);
+        assert_eq!(shown.search(), Some(7));
+        assert_eq!(shown.still_of(7), Ok(()));
+        let replaced = shown.still_of(8).unwrap_err();
+        assert_eq!(
+            replaced,
+            ResultsReplaced {
+                held: Some(7),
+                asked: 8
+            }
+        );
+        let line = replaced.to_string();
+        assert_eq!(line, "These results were replaced.");
+        assert!(within_cells(&line, &line));
+        // The next search's list has the same key and another number.
+        let next = BuiltInList::results(8, "", hits(&["a"]), "help", 10);
+        let next = ListOver::BuiltIn(Box::new(next));
+        assert_eq!(list.key(), ("", "results"));
+        assert_eq!(list.key(), next.key());
+        assert_eq!(list.numbered_key(), ("", "results", Some(7)));
+        assert_ne!(list.numbered_key(), next.numbered_key());
+        // A list of no search is of none.
+        let mut trash = trash();
+        assert_eq!(trash.numbered_key(), ("", "trash", None));
+        assert!(built_in(&mut trash).still_of(7).is_err());
+    }
+
+    #[test]
+    fn one_row_is_replaced_where_it_stands() {
+        let mut list = results(&["a", "b", "c"]);
+        list.list_mut().focus_id("id-b");
+        list.list_mut().toggle_selected();
+        let mut missing = hit("b");
+        missing.details = vec!["missing".to_owned()];
+        assert!(built_in(&mut list).replace_row(missing.clone()));
+        assert_eq!(list.list().announce_focus(), "b, selected, missing, 2 of 3");
+        assert!(!built_in(&mut list).replace_row(hit("nowhere")));
+        // Under a filter: a row that shows stays, a hidden one is held,
+        // and both have their new words when the filter goes.
+        list.set_filter(Some("missing".to_owned()));
+        assert!(built_in(&mut list).replace_row(hit("b")));
+        let mut changed = hit("c");
+        changed.details = vec!["changed".to_owned()];
+        assert!(built_in(&mut list).replace_row(changed));
+        assert_eq!(list.list().announce_focus(), "b, selected, in work, 1 of 1");
+        list.set_filter(None);
+        let said: Vec<String> = list.list().rows().iter().map(ListRow::spoken).collect();
+        assert_eq!(said, ["a, in work", "b, selected, in work", "c, changed"]);
+    }
+
+    /// Removes these from a b c d e with the focus on `focus`: what it
+    /// says of the focus, and the row the focus is on.
+    fn removed(focus: &str, ids: &[&str]) -> (RowsRemoved, Option<String>) {
+        let mut list = results(&["a", "b", "c", "d", "e"]);
+        list.list_mut().focus_id(&format!("id-{focus}"));
+        let shown = built_in(&mut list);
+        let removed = shown.remove_ids(&gone(ids));
+        (removed, shown.focused_id().map(str::to_owned))
+    }
+
+    #[test]
+    fn removing_rows_puts_the_focus_on_the_next_one_left() {
+        let moved = |id: &str| FocusAfter::Moved(format!("id-{id}"));
+        for (focus, ids, count, after, on) in [
+            // At the start, in the middle and at the end.
+            ("a", vec!["a"], 1, moved("b"), "b"),
+            ("b", vec!["a", "b"], 2, moved("c"), "c"),
+            ("c", vec!["c", "d"], 2, moved("e"), "e"),
+            ("e", vec!["e"], 1, moved("d"), "d"),
+            ("d", vec!["c", "d", "e"], 3, moved("b"), "b"),
+            // Another row's removal leaves the focus on its own.
+            ("c", vec!["a", "e"], 2, FocusAfter::Stayed, "c"),
+            ("c", vec!["nowhere"], 0, FocusAfter::Stayed, "c"),
+            ("c", vec![], 0, FocusAfter::Stayed, "c"),
+        ] {
+            let (removed, focused) = removed(focus, &ids);
+            assert_eq!(removed.removed, count, "{focus} {ids:?}");
+            assert_eq!(removed.focus, after, "{focus} {ids:?}");
+            assert_eq!(focused, Some(format!("id-{on}")), "{focus} {ids:?}");
+        }
+        let (all, focused) = removed("c", &["e", "d", "c", "b", "a"]);
+        assert_eq!(all.removed, 5);
+        assert_eq!(all.focus, FocusAfter::Empty);
+        assert_eq!(focused, None);
+    }
+
+    #[test]
+    fn removing_rows_keeps_the_order_the_marks_and_what_the_filter_hides() {
+        let mut list = results(&["d", "a", "c", "b"]);
+        list.list_mut().focus_id("id-c");
+        list.list_mut().toggle_selected();
+        built_in(&mut list).remove_ids(&gone(&["a"]));
+        built_in(&mut list).append(hits(&["a2"]));
+        assert_eq!(names(&list), ["d", "c", "b", "a2"]);
+        assert_eq!(built_in(&mut list).marked_ids(), ["id-c"]);
+        assert_eq!(list.title_and_count(), "Results, 4 found");
+        // Every row that shows is removed, and others are hidden.
+        list.set_filter(Some("a2".to_owned()));
+        let removed = built_in(&mut list).remove_ids(&gone(&["a2"]));
+        assert_eq!(removed.focus, FocusAfter::AllHidden);
+        assert_eq!(list.title_and_count(), "Results, none shown");
+        // The hidden ones too.
+        let removed = built_in(&mut list).remove_ids(&gone(&["d", "c", "b"]));
+        assert_eq!(removed.removed, 3);
+        assert_eq!(removed.focus, FocusAfter::Empty);
+        assert!(built_in(&mut list).has_nothing());
+
+        // The next row was replaced and the filter hides it now: the row
+        // said is the one the focus is on.
+        let mut list = results(&["w1", "w2", "w3"]);
+        list.set_filter(Some("work".to_owned()));
+        let mut missing = hit("w2");
+        missing.details = vec!["missing".to_owned()];
+        assert!(built_in(&mut list).replace_row(missing));
+        let removed = built_in(&mut list).remove_ids(&gone(&["w1"]));
+        assert_eq!(removed.focus, FocusAfter::Moved("id-w3".to_owned()));
+        assert_eq!(built_in(&mut list).focused_id(), Some("id-w3"));
+
+        // A sorted list keeps its sort.
+        let mut list = trash();
+        list.list_mut().focus_id("id-b9.txt");
+        let removed = built_in(&mut list).remove_ids(&gone(&["b9.txt"]));
+        assert_eq!(removed.focus, FocusAfter::Moved("id-b10.txt".to_owned()));
+        assert_eq!(names(&list), ["b10.txt", "lost.txt"]);
     }
 }

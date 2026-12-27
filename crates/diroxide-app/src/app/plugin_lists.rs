@@ -284,6 +284,9 @@ impl App {
             Action::Enter => match built_in {
                 Some(BuiltIn::Trash) => self.trash_here_enter(side),
                 Some(BuiltIn::Volumes) => self.volumes_here_enter(side),
+                Some(BuiltIn::Results) => {
+                    vec![self.say(Message::info("Enter does nothing here."))]
+                }
                 None => self.list_activate(side),
             },
             Action::Trash | Action::DeletePermanently if built_in == Some(BuiltIn::Trash) => {
@@ -297,9 +300,15 @@ impl App {
             Action::Reload => match built_in {
                 Some(BuiltIn::Trash) => self.trash_here(),
                 Some(BuiltIn::Volumes) => self.volumes_here(),
+                Some(BuiltIn::Results) => {
+                    vec![self.say(Message::info("Results are not read again here."))]
+                }
                 None => self.list_reload(side),
             },
-            Action::Sort | Action::SortList => self.list_sort_choices(side),
+            Action::Sort | Action::SortList => match built_in.and_then(BuiltIn::no_sort) {
+                Some(why) => vec![self.say(Message::info(why))],
+                None => self.list_sort_choices(side),
+            },
             Action::Filter => self.list_filter_prompt(side),
             Action::FilterClear => self.list_filter_off(side),
             Action::Cancel => self.list_cancel(side),
@@ -1226,6 +1235,104 @@ mod tests {
             ids::FLAT_VIEW,
         ] {
             assert!(!rows(id.clone()), "{id}");
+        }
+    }
+
+    /// An app whose left panel shows two results over its folder. Nothing
+    /// is read or run: what the app asks for is only looked at.
+    fn with_results(folder: &std::path::Path) -> App {
+        let here = Place::parse(&folder.to_string_lossy()).unwrap();
+        let mut app = App::new(super::super::AppOptions::new(here.clone(), here));
+        let row = |name: &str| crate::list_over::BuiltInRow {
+            id: name.to_owned(),
+            name: name.to_owned(),
+            sort_name: None,
+            details: Vec::new(),
+            keys: Vec::new(),
+        };
+        let rows = vec![row("b.txt"), row("a.txt")];
+        let list = BuiltInList::results(1, "name matches *.txt", rows, "help", 10);
+        let opened = app.built_in_opens(Side::Left, list);
+        assert_eq!(
+            said(&opened),
+            ["Results, 2 found, left panel, name matches *.txt"]
+        );
+        let _ = app.take_requests();
+        app
+    }
+
+    fn said(effects: &[Effect]) -> Vec<&str> {
+        effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::Announce(message) => Some(message.text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// One command over the results: it says this line, opens nothing,
+    /// asks for nothing, and the list stays as it was.
+    fn only_says(app: &mut App, id: &CommandId, line: &str) {
+        let effects = app.dispatch(&Command::new(id.clone()));
+        assert_eq!(said(&effects), [line], "{id}");
+        assert!(app.dialogs.is_empty(), "{id}: no dialog");
+        let requests = app.take_requests();
+        assert!(requests.is_empty(), "{id}: {requests:?}");
+        assert!(app.shows_built_in(Side::Left, BuiltIn::Results), "{id}");
+        let list = app.panel(Side::Left).shown_list();
+        let order: Vec<&str> = list.rows().iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(order, ["b.txt", "a.txt"], "{id}");
+        assert_eq!(list.focus_index(), Some(0), "{id}");
+    }
+
+    /// Every command for files, and those for the folder beneath, is
+    /// refused over results in words.
+    #[test]
+    fn no_file_command_over_results_reaches_the_folder_beneath() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = with_results(folder.path());
+        let routed = super::super::ROUTES
+            .into_iter()
+            .filter(|(_, action)| acts_on_files(*action))
+            .map(|(id, action)| (id, Some(action)));
+        let others = [
+            ids::CHECKSUM,
+            ids::LABEL_SET,
+            ids::OPEN_WITH,
+            ids::TYPE_USER_1,
+            ids::COMPARE_FOLDERS,
+            ids::WATCH_FOLDER,
+            ids::SELECT_BY_KIND,
+        ]
+        .map(|id| (id, None));
+        let mut refused = 0;
+        for (id, action) in routed.chain(others) {
+            let line = if acts_on_rows(&id, action) {
+                "This row is a search result."
+            } else {
+                THIS_SHOWS_LIST
+            };
+            only_says(&mut app, &id, line);
+            refused += 1;
+        }
+        assert!(refused > 35, "{refused} commands asked");
+        only_says(&mut app, &ids::SHELL_HERE, THIS_SHOWS_LIST);
+    }
+
+    #[test]
+    fn enter_reload_and_sort_over_results_are_refused_in_words() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = with_results(folder.path());
+        for (id, line) in [
+            (ids::ENTER, "Enter does nothing here."),
+            (ids::RELOAD, "Results are not read again here."),
+            (ids::SORT_NAME, "Results are not sorted."),
+            (ids::SORT_SIZE, "Results are not sorted."),
+            (ids::SORT_LIST, "Results are not sorted."),
+        ] {
+            only_says(&mut app, &id, line);
+            assert!(diroxide_core::format::within_cells(line, line), "{line}");
         }
     }
 }
