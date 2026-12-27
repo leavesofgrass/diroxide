@@ -800,6 +800,99 @@ fn a_file_that_failed_or_was_skipped_keeps_its_row() {
     assert_eq!((after.1, after.2), (before.1, before.2), "nothing marked");
 }
 
+/// Photos and notes.txt marked, the cursor on Photos, and their Move asked
+/// for and not carried out.
+fn moving_a_folder() -> (Fixture, JobReport) {
+    let mut f = listed(settings(), "name Photos or name notes.txt");
+    mark(&mut f.s, &["notes.txt", "Photos"]);
+    go(&mut f.s, "Photos");
+    f.s.key("f6");
+    f.s.key_quiet("y");
+    let job = ran(&mut f.s);
+    (f, JobReport::new(job, JobKind::Move))
+}
+
+/// A Move cut short: its end line alone is said, and every row, mark and
+/// the cursor stay.
+fn every_row_stays(f: &mut Fixture, report: JobReport, line: &str) {
+    let (rows, beneath) = (labels(&f.s), f.beneath());
+    let effects = f.s.app.handle(AppEvent::JobFinished(Box::new(report)));
+    let said = f.s.run(effects);
+    assert_eq!(labels(&f.s), rows, "{said:?}");
+    assert_eq!(said, [line]);
+    assert_eq!(on(&f.s), "Photos");
+    assert_eq!(list(&f.s).selected_count(), 2);
+    let after = f.beneath();
+    assert_eq!((after.1, after.2), (beneath.1, beneath.2));
+}
+
+/// A folder that goes to another drive, or onto a folder of its name, is
+/// first made there, and that step says the folder is done. Cancelled
+/// then, the folder is still in its place, so its row stays.
+#[test]
+fn a_cancelled_move_keeps_every_row() {
+    let (mut f, mut report) = moving_a_folder();
+    report.done = vec![place(&f.work.join("Photos"))];
+    report.cancelled = true;
+    every_row_stays(&mut f, report, "Move cancelled: 1 done.");
+    f.no_file_touched();
+}
+
+#[test]
+fn a_move_stopped_at_its_first_failure_keeps_every_row() {
+    let (mut f, mut report) = moving_a_folder();
+    report.done = vec![place(&f.work.join("Photos"))];
+    let notes = place(&f.work.join("notes.txt"));
+    report.failed = vec![(notes, "another program has it open".to_owned())];
+    report.stopped = true;
+    let line = "Move stopped at the first error: 1 done.";
+    every_row_stays(&mut f, report, line);
+    f.no_file_touched();
+}
+
+/// A file that did go before the cancel keeps its row and its mark: the
+/// next command names it, and goes on once it is unmarked.
+#[test]
+fn a_file_that_went_before_the_cancel_is_named_by_the_next_command() {
+    let (mut f, mut report) = moving_a_folder();
+    let to = f.dir.path().join("out").join("notes.txt");
+    fs::rename(f.work.join("notes.txt"), to).unwrap();
+    report.done = ["notes.txt", "Photos"]
+        .map(|n| place(&f.work.join(n)))
+        .into();
+    report.cancelled = true;
+    every_row_stays(&mut f, report, "Move cancelled: 2 done.");
+    let line = "1 of 2 is gone. Nothing was done. First: notes.txt.";
+    assert_eq!(f.s.key("f6"), [line]);
+    assert!(f.work.join("Photos").exists());
+    go(&mut f.s, "notes.txt");
+    f.s.key("space");
+    f.s.key("f6");
+    let (text, _) = question(&f.s).expect("a question");
+    assert!(text.starts_with("Move 1 item to out"), "{text}");
+}
+
+/// A trash step is done only when its file is in the trash, so what went
+/// before the cancel leaves the list, and the rest stays.
+#[test]
+fn a_cancelled_trash_takes_only_the_rows_of_what_went() {
+    let mut f = listed(settings(), "*.txt");
+    let all = labels(&f.s);
+    f.s.key("ctrl+a");
+    f.s.key("delete");
+    f.s.key_quiet("y");
+    let job = ran(&mut f.s);
+    let mut report = JobReport::new(job, JobKind::Trash);
+    report.done = all[..2].iter().map(|n| place(&f.work.join(n))).collect();
+    report.cancelled = true;
+    let effects = f.s.app.handle(AppEvent::JobFinished(Box::new(report)));
+    let said = f.s.run(effects);
+    assert_eq!(labels(&f.s), all[2..], "{said:?}");
+    assert_eq!(said.len(), 1, "{said:?}");
+    let line = format!("Move to the trash cancelled: 2 done. {}, ", all[2]);
+    assert!(said[0].starts_with(&line), "{said:?}");
+}
+
 /// The failed file is in the folder beneath, whose marks a job clears and
 /// sets when it began there: never one that began on the list, though he
 /// left the list meanwhile.

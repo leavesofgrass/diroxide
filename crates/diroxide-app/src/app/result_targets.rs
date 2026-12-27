@@ -198,7 +198,8 @@ pub(super) struct ListJob {
 impl ListJob {
     /// The files whose rows leave the list now that the job ended: moved
     /// or trashed, by the command he pressed. A file that failed or was
-    /// skipped stays, and so does a folder that still holds one.
+    /// skipped stays, and so does a folder that still holds one. After a
+    /// Move that was cancelled or stopped, every row stays.
     pub(super) fn gone(&self, report: &JobReport) -> HashSet<Place> {
         if !matches!(self.kind, JobKind::Move | JobKind::Trash) {
             return HashSet::new();
@@ -212,6 +213,13 @@ impl ListJob {
             } else {
                 HashSet::new()
             };
+        }
+        // A folder moved item by item is "done" as soon as its target is
+        // made, before anything in it went. Cut short, the report does not
+        // tell it from one that is gone. A trash or a delete says "done"
+        // only of what is gone.
+        if self.kind == JobKind::Move && (report.cancelled || report.stopped) {
+            return HashSet::new();
         }
         let done: HashSet<&Place> = report.done.iter().collect();
         let mut stays: HashSet<Place> = HashSet::new();
