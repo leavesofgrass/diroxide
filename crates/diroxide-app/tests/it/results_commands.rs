@@ -13,6 +13,7 @@ use diroxide_app::commands::ids;
 use diroxide_config::Paths;
 use diroxide_core::format::within_cells;
 use diroxide_core::{CommandId, ListModel, Side};
+use diroxide_search::Collections;
 
 use crate::support::{Session, TestTrash, fixture, place, registry_with_trash, settings, temp};
 
@@ -22,6 +23,7 @@ const REFUSED: &str = "Not over the results. Escape closes them.";
 struct Fixture {
     _dir: tempfile::TempDir,
     work: PathBuf,
+    state: PathBuf,
     trash: Arc<TestTrash>,
     s: Session,
 }
@@ -44,6 +46,7 @@ fn open() -> Fixture {
     Fixture {
         _dir: dir,
         work,
+        state,
         trash,
         s,
     }
@@ -84,6 +87,11 @@ fn through_menu(s: &mut Session, menu: CommandId, id: &CommandId) -> Vec<String>
     choose(s, id)
 }
 
+fn through_actions(s: &mut Session, id: &CommandId) -> Vec<String> {
+    s.key("shift+f10");
+    choose(s, id)
+}
+
 /// Yes to the question on top, when there is one.
 fn yes(s: &mut Session) {
     if matches!(s.dialog(), Some(Dialog::Confirm { .. })) {
@@ -113,9 +121,45 @@ fn focused_id(s: &Session) -> String {
     top_list(s).focused().unwrap().id.clone()
 }
 
+fn labels_of(s: &Session) -> Vec<String> {
+    top_list(s).rows().iter().map(|r| r.label.clone()).collect()
+}
+
 fn marks(s: &Session) -> Vec<String> {
     let list = s.app.panel(Side::Left).list();
     list.selected_ids().into_iter().map(str::to_owned).collect()
+}
+
+/// Opens the items of the label Urgent, set on these names.
+fn open_label(f: &mut Fixture, names: &[&str]) {
+    for name in names {
+        f.s.focus(name);
+        f.s.key("ctrl+1");
+    }
+    list_label(f);
+}
+
+fn list_label(f: &mut Fixture) {
+    f.s.command(ids::LABELS);
+    f.s.key("enter");
+    assert!(f.s.app.results_shown());
+}
+
+/// Opens a collection Trip photos of these names.
+fn open_collection(f: &mut Fixture, names: &[&str]) {
+    let places: Vec<_> = names.iter().map(|n| place(&f.work.join(n))).collect();
+    Collections::in_state_folder(&f.state)
+        .add("Trip photos", places, f.s.clock.as_ref())
+        .unwrap();
+    f.s.command(ids::COLLECTIONS);
+    f.s.key("enter");
+    assert!(f.s.app.results_shown());
+}
+
+/// How many items the collection's file holds.
+fn collected(f: &Fixture) -> usize {
+    let listed = Collections::in_state_folder(&f.state).find("Trip photos");
+    listed.unwrap().saved.items.len()
 }
 
 #[test]
@@ -239,4 +283,67 @@ fn flat_view_from_the_palette_still_turns_the_flat_view_off() {
     let said = through_palette(&mut f.s, &ids::FLAT_VIEW);
     assert_eq!(said, ["Flat view off. work."]);
     assert_eq!(f.s.dialog(), None);
+}
+
+/// The ways to the trash command that are not its key.
+const WAYS: [fn(&mut Session) -> Vec<String>; 3] = [
+    |s| through_actions(s, &ids::TRASH),
+    |s| through_palette(s, &ids::TRASH),
+    |s| through_menu(s, ids::MENU_FILE, &ids::TRASH),
+];
+
+#[test]
+fn in_a_collections_list_no_way_to_the_trash_command_touches_the_file() {
+    for way in WAYS {
+        let mut f = open();
+        open_collection(&mut f, &["report.pdf", "notes.txt"]);
+        let said = way(&mut f.s);
+        yes(&mut f.s);
+        assert_eq!(f.trash.count(), 0, "{said:?}");
+        assert!(f.work.join("report.pdf").exists());
+        assert_eq!(collected(&f), 1);
+        assert_eq!(labels_of(&f.s), ["notes.txt"]);
+        assert!(
+            said[0].starts_with("Removed 1 from Trip photos. The file was not touched."),
+            "{said:?}"
+        );
+    }
+}
+
+#[test]
+fn in_a_labels_list_no_way_to_the_trash_command_touches_the_file() {
+    for way in WAYS {
+        let mut f = open();
+        open_label(&mut f, &["notes.txt", "report.pdf"]);
+        let first = top_list(&f.s).focused().unwrap().label.clone();
+        let said = way(&mut f.s);
+        yes(&mut f.s);
+        assert_eq!(f.trash.count(), 0, "{said:?}");
+        let file = f.work.join(&first);
+        assert!(file.exists());
+        assert!(f.s.app.labels().labels_of(&place(&file)).is_empty());
+        assert_eq!(top_list(&f.s).len(), 1);
+        let start = format!("Label urgent removed from {first}");
+        assert!(said[0].starts_with(&start), "{said:?}");
+    }
+}
+
+#[test]
+fn the_actions_list_names_what_the_trash_command_does_in_each_list() {
+    let name = |s: &mut Session| {
+        s.key("shift+f10");
+        let rows = top_list(s).rows();
+        let row = rows.iter().find(|r| r.id == ids::TRASH.as_str()).unwrap();
+        assert!(row.label.chars().count() <= 40);
+        row.label.clone()
+    };
+    let mut f = open();
+    search(&mut f.s, "*.txt");
+    assert_eq!(name(&mut f.s), "Move to the trash");
+    let mut f = open();
+    open_collection(&mut f, &["report.pdf"]);
+    assert_eq!(name(&mut f.s), "Remove from collection");
+    let mut f = open();
+    open_label(&mut f, &["report.pdf"]);
+    assert_eq!(name(&mut f.s), "Take the label off");
 }

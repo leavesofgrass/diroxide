@@ -1618,13 +1618,20 @@ impl App {
     /// The actions on the results, as a list (the context menu's key):
     /// each runs on the marked results, or the focused one.
     fn results_menu(&mut self) -> Vec<Effect> {
+        // Where the trash command takes an item out of the list's store,
+        // its row says so (alpha 7, lane RP0).
+        let trash = match self.list_kind() {
+            Some(ListKind::Collection(_)) => "Remove from collection",
+            Some(ListKind::Labels) => "Take the label off",
+            _ => "Move to the trash",
+        };
         let mut actions: Vec<(CommandId, &str)> = vec![
             (ids::VIEW, "View at the match"),
             (ids::EDIT, "Edit at the line"),
             (ids::SEARCH_SHOW_IN_FOLDER, "Show in its folder"),
             (ids::COPY, "Copy to other panel"),
             (ids::MOVE, "Move to other panel"),
-            (ids::TRASH, "Move to the trash"),
+            (ids::TRASH, trash),
             (ids::FILTER, "Refine results"),
             (ids::SEARCH_REMOVE_ROW, "Remove from results"),
             (ids::SEARCH_PAUSE, "Pause or resume search"),

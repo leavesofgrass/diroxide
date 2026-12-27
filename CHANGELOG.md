@@ -98,6 +98,7 @@ These are for people who build diroxide; the program itself does not change.
 ### Commands over the search results
 
 - A command chosen in the palette or a menu over a results list acts on the results, as its key does. Before, it closed the results and ran on the panel beneath, so Move to trash could act on a file you had not heard. A command that is not for the results is refused, and the list stays: "Not over the results. Escape closes them."
+- In a collection's list and a label's list, the Actions list's trash row does what the trash key does, and says so: "Remove from collection" and "Take the label off". Before, it moved the real file to the trash.
 
 ## 0.1.0-alpha.6
 
