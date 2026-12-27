@@ -236,6 +236,7 @@ Results arrive in the order they are found and never move under your cursor. The
 - diroxide says what it is doing once: "Searching work for *.txt", or "Searching work for *.txt, containing total due".
 - The status line counts: "Searching: 214 found, 3,120 folders". In screen-reader mode it is spoken at the progress interval, every ten seconds by default (`progress_interval_seconds`), not on every change.
 - Escape stops the search: "Stopped at 214 found." F2 pauses: "Paused at 214 found." F2 again: "Searching again, 214 found so far." In another list, F2 says "No search is running."
+- Largest items below here, Newest files, a label's items and a script's list come all at once at their end, so their lines have no count. F2 says "Paused.", and again "Searching again." Escape says "Stopped. Nothing was listed." and the list stays open and empty. Say status says "Searching, nothing listed yet." or "Paused, nothing listed yet."
 - A folder blocked on a dead share cannot be interrupted. The stop message then says "1 folder is still being read." and the search lets go of it.
 - When it ends: "Done: 4 found in 3 folders." The skips follow in words: "Hidden files skipped."
 - The list holds at most 100,000 rows (the `search_row_cap` setting, 1,000 to 10,000,000). Past it: "Showing the first 100,000. Narrow the search." The count keeps counting.
@@ -322,10 +323,10 @@ Results in this panel shows the results as a list inside the active panel, over 
 - Ctrl+D, Say status, says the state first: "Searching, 4 found so far. 2 selected, on notes.txt, 1 of 4".
 - F2 pauses the search and goes on with it. Escape stops a running search and leaves the list open. The next Escape leaves the list.
 - Left, Backspace, Alt+Up, Back and Forward leave the list. A search still running stops: "Stopped at 12 found." Then you hear "Results list closed" and the folder, which is as it was, with its cursor and its marks.
-- Largest items below here and Newest files cannot be paused or stopped while they look. F2 says "This search cannot be paused." Leaving says "Still looking. Search results opens it."
+- Largest items below here and Newest files pause and stop in the same way, without a count: "Paused.", "Searching again." and "Stopped. Nothing was listed." Leaving the list while they look stops them. Search results then opens the empty list, which says that it was stopped. Start the command again to look again.
 - Enter opens a file with its program, and the list stays. Enter on a folder or an archive opens it in this panel, and the list closes. A file inside an archive opens in the viewer.
 - F3 views the file at the match. When you close the viewer you are back on the list, and hear the row you left. Next file and Previous file in the viewer go through the results, and the list's cursor stays where it was.
-- Shift+F10 lists the actions that work here: View, Show in its folder, Refine, Clear refine, Remove from results, Pause or Go on, and Search results. Clear refine is there only while a refine is on, and Pause only while a search runs that can be paused.
+- Shift+F10 lists the actions that work here: View, Show in its folder, Refine, Clear refine, Remove from results, Pause or Go on, and Search results. Clear refine is there only while a refine is on, and Pause only while a search runs.
 - Ctrl+S refines the results: "Refined: 2 of 4 shown." and then the row you are on. When no row fits: "No item matches the filter." Clear filter, in the View menu and the palette, takes the refine off: "Refine off. 4 shown." With none on: "No refine to clear." Say status counts both: "4 found, refine shows 2. 1 selected, on notes.txt, 1 of 2". Leaving the list keeps the refine, as in the dialog.
 - Show in its folder, in the Actions list, the Search menu and the palette, closes the list and goes to the file in its folder. In the viewer, Show in folder does the same.
 - Remove from results works as in the dialog. The files stay.
