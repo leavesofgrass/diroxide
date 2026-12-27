@@ -166,7 +166,7 @@ fn save_as_collection_then_open_it_and_the_trash_key_keeps_the_file() {
 
     // The trash key takes the item out; the file stays.
     let said = press(&mut app, &mut runtime, "delete");
-    let words = "Removed 1 from Trip photos. The file was not touched.";
+    let words = "Removed 1 from Trip photos. The file was not touched. List is empty.";
     assert_eq!(said, [words]);
     assert_eq!(cells("Removed 1 from Trip photos."), 27);
     assert!(exists(&fixture, "a.txt"));
@@ -198,10 +198,11 @@ fn a_missing_item_is_said_and_remove_missing_takes_it_out() {
     assert_eq!(rows[1].details.first().map(String::as_str), Some("missing"));
 
     let said = run(&mut app, &mut runtime, ids::COLLECTION_REMOVE_MISSING);
-    assert_eq!(
-        said,
-        ["Removed 1 from Trip photos. The file was not touched."]
-    );
+    // The row now focused, after the count.
+    let row = app.dialog().unwrap().1.focus_line();
+    assert!(row.starts_with("a.txt, "), "{row}");
+    let line = format!("Removed 1 from Trip photos. The file was not touched. {row}");
+    assert_eq!(said, [line]);
     assert_eq!(top_rows(&app).len(), 1);
     let said = run(&mut app, &mut runtime, ids::COLLECTION_REMOVE_MISSING);
     assert_eq!(said, ["Nothing missing in Trip photos."]);
@@ -857,7 +858,7 @@ fn the_palette_saves_collects_and_removes_missing_over_an_open_list() {
     let effects = app.accept();
     settle(&mut app, &mut runtime, effects);
     let said = through_palette(&mut app, &mut runtime, &ids::COLLECTION_REMOVE_MISSING);
-    let line = "Removed 1 from Trip photos. The file was not touched.";
+    let line = "Removed 1 from Trip photos. The file was not touched. List is empty.";
     assert_eq!(said, [line]);
     assert!(app.results_shown());
     assert!(top_rows(&app).is_empty());

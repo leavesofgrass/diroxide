@@ -95,6 +95,12 @@ These are for people who build diroxide; the program itself does not change.
 - Commands that use the other panel's folder with no such question are refused while a list covers it: "Other panel shows a list. Open a folder there first." These are Compare files, Compare properties, Select the differences, New task, Run and Dry run of a task over the panels, and a tool action with `{other}` or `{dest}`.
 - Shell here, This in other panel, New task, Save as script, and Run and Dry run of a task over the panels are refused while a list covers this panel's folder: "This panel shows a list. Open a folder first."
 
+### Commands over the search results
+
+- A command chosen in the palette or a menu over a results list acts on the results, as its key does. Before, it closed the results and ran on the panel beneath, so Move to trash could act on a file you had not heard. A command that is not for the results is refused, and the list stays: "Not over the results. Escape closes them."
+- In a collection's list and a label's list, the Actions list's trash row does what the trash key does, and says so: "Remove from collection" and "Take the label off". Before, it moved the real file to the trash.
+- In those two lists the trash key acts on the marked items, or on the focused one when none is marked. Before, it ignored the marks. The row now focused is said after the count, or "List is empty." One Undo puts a label back on every item it was taken off.
+
 ## 0.1.0-alpha.6
 
 Alpha 6 follows alpha 5 and was released on Wednesday, December 16, 2026: saved tasks, scripts saved from a plan, the folder tree, extended attributes, music tags, rename by a file's details, duplicates replaced by links or deleted for good, new disk images, GitHub commands in the git plugin, phones over USB, and the follow-ups to alpha 5. No real phone, no real GitHub account and no real scheduler took part in the checks.

@@ -56,7 +56,7 @@ The last two rows are "Rename a collection" and "Remove a collection".
 
 A collection's list has one row for each item, the name first and the folder after it. The items are checked in batches as the list opens, so it opens at once with no rows and fills in. It says "Trip photos, checking 3 items" as it opens, and with the last batch "Trip photos, collection, 2 items, 1 missing." Escape stops the checking and says the count so far; a long collection ends with "Big: stopped, 50 of 2,000 items checked." A file that is gone says so after its name: "report.pdf, gone since this list was made". The title says how many are gone: "1 of 2 items gone from Trip photos."
 
-- Delete, the trash key, takes the item out of the collection and never touches the file: "Removed 1 from Trip photos. The file was not touched." For several: "Removed 3 from Trip photos. The files were not touched."
+- Delete, the trash key, takes the marked items out of the collection, or the focused one when none is marked, and never touches a file: "Removed 1 from Trip photos. The file was not touched." For several: "Removed 3 from Trip photos. The files were not touched." The row now focused is said after it, or "List is empty." The Actions list calls it "Remove from collection", and Move to trash in the palette or the File menu does the same here.
 - Remove missing items takes out every item whose file is gone. "Nothing missing in Trip photos." when there are none. It is in the palette, the menus and the list's Actions, and no file is touched.
 - Open a collection first: when you use Remove missing items outside one, "Open a collection first: Collections, in the Go menu."
 

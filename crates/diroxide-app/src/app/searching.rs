@@ -236,6 +236,75 @@ const LIST_COMMANDS: [CommandId; 4] = [
     ids::SEARCH_LOCKED,
 ];
 
+/// The other commands that work over the results lister when the palette
+/// or a menu runs them (alpha 7, lane RP0): each does what its key does
+/// there. What is on neither list, nor on [`BESIDE_RESULTS`], is refused.
+const RESULTS_COMMANDS: [CommandId; 21] = [
+    ids::VIEW,
+    ids::EDIT,
+    ids::COPY,
+    ids::MOVE,
+    ids::TRASH,
+    ids::DELETE_PERMANENTLY,
+    ids::SELECT_TOGGLE,
+    ids::SELECT_ALL,
+    ids::SELECT_NONE,
+    ids::SELECT_INVERT,
+    ids::FILTER,
+    ids::UP,
+    ids::CONTEXT_MENU,
+    ids::SEARCH_SHOW_IN_FOLDER,
+    ids::SEARCH_REMOVE_ROW,
+    ids::SEARCH_PAUSE,
+    ids::FIND,
+    ids::SEARCH_SAVE,
+    ids::EARLIER_DAY,
+    ids::SAY_STATUS,
+    ids::HELP,
+];
+
+/// The commands that touch no panel and no result: they close the
+/// results and run, as from anywhere (alpha 7, lane RP0).
+const BESIDE_RESULTS: [CommandId; 34] = [
+    ids::PALETTE,
+    ids::MENU,
+    ids::MENU_FILE,
+    ids::MENU_EDIT,
+    ids::MENU_VIEW,
+    ids::MENU_GO,
+    ids::MENU_SELECT,
+    ids::MENU_TOOLS,
+    ids::MENU_PLUGINS,
+    ids::MENU_HELP,
+    ids::SETTINGS,
+    ids::KEY_TEST,
+    ids::QUIT,
+    ids::QUIT_TO_FOLDER,
+    ids::QUIT_KEEP_FOLDER,
+    ids::CANCEL,
+    ids::JOB_HISTORY,
+    ids::JOBS_LIST,
+    ids::JOBS_PAUSE_QUEUE,
+    ids::JOBS_RESUME_QUEUE,
+    ids::JOBS_PAUSE_ALL,
+    ids::JOBS_RESUME_ALL,
+    ids::JOBS_SPEED_LIMIT,
+    ids::JOBS_RETRY_FAILED,
+    ids::KEYS_LIST,
+    ids::KEYS_CHANGE,
+    ids::KEYS_PRESET,
+    ids::KEYS_RESET_ALL,
+    ids::KEYS_SINGLE_LETTERS,
+    ids::PLUGINS,
+    ids::PLUGINS_EXAMPLES,
+    ids::COMPONENTS_MANAGE,
+    ids::COMPONENTS_FIRST_RUN,
+    ids::SEARCH_RESULTS,
+];
+
+/// Said for a command that is not for the results.
+const NOT_OVER_RESULTS: &str = "Not over the results. Escape closes them.";
+
 fn route(id: &CommandId) -> Option<Do> {
     ROUTES
         .iter()
@@ -1518,22 +1587,29 @@ impl App {
             KeyLookup::Command(id) => id,
             KeyLookup::NoMatch => return None,
         };
-        let effects = match command {
-            id if id == ids::VIEW => self.view_result(),
-            id if id == ids::EDIT => self.edit_result(),
-            id if id == ids::COPY => self.result_job(JobKind::Copy),
-            id if id == ids::MOVE => self.result_job(JobKind::Move),
-            id if id == ids::TRASH && self.labeled_label().is_some() => self.unlabel_result(),
-            id if id == ids::TRASH && self.list_collection().is_some() => self.uncollect_result(),
-            id if id == ids::TRASH => self.result_job(JobKind::Trash),
-            id if id == ids::DELETE_PERMANENTLY => self.result_job(JobKind::DeletePermanently),
-            id if id == ids::SELECT_TOGGLE => self.toggle_result_mark(),
-            id if id == ids::SELECT_ALL || id == ids::SELECT_NONE || id == ids::SELECT_INVERT => {
-                self.mark_all_results(&id)
+        self.results_command(&command)
+    }
+
+    /// What a panel's command does on the results, one meaning however it
+    /// was asked for: by its key, from the Actions list, the palette or a
+    /// menu (alpha 7, lane RP0). `None` when it has no meaning there.
+    fn results_command(&mut self, id: &CommandId) -> Option<Vec<Effect>> {
+        let effects = match id {
+            id if *id == ids::VIEW => self.view_result(),
+            id if *id == ids::EDIT => self.edit_result(),
+            id if *id == ids::COPY => self.result_job(JobKind::Copy),
+            id if *id == ids::MOVE => self.result_job(JobKind::Move),
+            id if *id == ids::TRASH && self.labeled_label().is_some() => self.unlabel_result(),
+            id if *id == ids::TRASH && self.list_collection().is_some() => self.uncollect_result(),
+            id if *id == ids::TRASH => self.result_job(JobKind::Trash),
+            id if *id == ids::DELETE_PERMANENTLY => self.result_job(JobKind::DeletePermanently),
+            id if *id == ids::SELECT_TOGGLE => self.toggle_result_mark(),
+            id if [ids::SELECT_ALL, ids::SELECT_NONE, ids::SELECT_INVERT].contains(id) => {
+                self.mark_all_results(id)
             }
-            id if id == ids::FILTER => self.refine_prompt(),
-            id if id == ids::UP => self.show_result_in_folder(),
-            id if id == ids::CONTEXT_MENU => self.results_menu(),
+            id if *id == ids::FILTER => self.refine_prompt(),
+            id if *id == ids::UP => self.show_result_in_folder(),
+            id if *id == ids::CONTEXT_MENU => self.results_menu(),
             _ => return None,
         };
         Some(effects)
@@ -1542,13 +1618,20 @@ impl App {
     /// The actions on the results, as a list (the context menu's key):
     /// each runs on the marked results, or the focused one.
     fn results_menu(&mut self) -> Vec<Effect> {
+        // Where the trash command takes an item out of the list's store,
+        // its row says so (alpha 7, lane RP0).
+        let trash = match self.list_kind() {
+            Some(ListKind::Collection(_)) => "Remove from collection",
+            Some(ListKind::Labels) => "Take the label off",
+            _ => "Move to the trash",
+        };
         let mut actions: Vec<(CommandId, &str)> = vec![
             (ids::VIEW, "View at the match"),
             (ids::EDIT, "Edit at the line"),
             (ids::SEARCH_SHOW_IN_FOLDER, "Show in its folder"),
             (ids::COPY, "Copy to other panel"),
             (ids::MOVE, "Move to other panel"),
-            (ids::TRASH, "Move to the trash"),
+            (ids::TRASH, trash),
             (ids::FILTER, "Refine results"),
             (ids::SEARCH_REMOVE_ROW, "Remove from results"),
             (ids::SEARCH_PAUSE, "Pause or resume search"),
@@ -1589,19 +1672,16 @@ impl App {
         )
     }
 
-    /// An action chosen from the results' list, with the results on top
-    /// again.
+    /// An action chosen from the results' list, or a command from the
+    /// palette or a menu over them, with the results on top again.
     pub(super) fn results_action(&mut self, id: &CommandId) -> Vec<Effect> {
         if !self.results_on_top() {
             return Vec::new();
         }
+        if let Some(effects) = self.results_command(id) {
+            return effects;
+        }
         match id {
-            id if *id == ids::VIEW => self.view_result(),
-            id if *id == ids::EDIT => self.edit_result(),
-            id if *id == ids::COPY => self.result_job(JobKind::Copy),
-            id if *id == ids::MOVE => self.result_job(JobKind::Move),
-            id if *id == ids::TRASH => self.result_job(JobKind::Trash),
-            id if *id == ids::FILTER => self.refine_prompt(),
             id if *id == ids::SEARCH_LOCKED => self.search_locked(),
             // Save as collection, Collect and Remove missing items act on
             // the list on the screen, which is on top here.
@@ -1617,28 +1697,79 @@ impl App {
         self.searching.current.as_ref()?.label.clone()
     }
 
-    /// The trash key in a label's results: the label comes off the
-    /// focused item, which leaves the list.
+    /// The rows the trash command takes out of a label's or a
+    /// collection's list: the marked ones, or the focused one. A row
+    /// whose file is gone is taken out too: only the list's store
+    /// changes, and no file is touched.
+    fn rows_to_take_out(&self) -> Vec<SearchHit> {
+        let Some((_, Dialog::Choose { list, .. })) = self.dialogs.last() else {
+            return Vec::new();
+        };
+        let ids = list.freeze().ids;
+        ids.iter().filter_map(|id| self.hit_of(id)).collect()
+    }
+
+    /// The places of some rows, each once, in the list's order.
+    fn places_once(hits: &[SearchHit]) -> Vec<Place> {
+        let mut places: Vec<Place> = Vec::new();
+        for hit in hits {
+            if !places.contains(&hit.place) {
+                places.push(hit.place.clone());
+            }
+        }
+        places
+    }
+
+    /// A sentence about rows that left the list, then the row now
+    /// focused, or that none is left: one message, the count first. The
+    /// sentence alone when the list is not on top.
+    pub(super) fn then_focused_row(&self, sentence: &str) -> String {
+        if !self.results_on_top() {
+            return sentence.to_owned();
+        }
+        let row = match self.dialogs.last() {
+            Some((_, Dialog::Choose { list, .. })) if list.is_empty() => {
+                "List is empty.".to_owned()
+            }
+            Some((_, dialog)) => dialog.focus_line(),
+            None => return sentence.to_owned(),
+        };
+        format!("{}. {row}", sentence.trim_end_matches('.'))
+    }
+
+    /// The trash command in a label's results: the label comes off the
+    /// marked items, or the focused one, which leave the list. One undo
+    /// step puts it back on them all.
     fn unlabel_result(&mut self) -> Vec<Effect> {
         let Some(label) = self.labeled_label() else {
             return Vec::new();
         };
-        let Some(row) = self.top_row_id() else {
-            return Vec::new();
+        let hits = self.rows_to_take_out();
+        let one = match hits.as_slice() {
+            [] => return Vec::new(),
+            [hit] => Some(hit.entry.display_name().into_owned()),
+            _ => None,
         };
-        let Some(hit) = self.hit_of(&row) else {
-            return Vec::new();
-        };
-        let one = Some(hit.entry.display_name().into_owned());
         let side = self.active;
         let mut effects = self.change_labels(
             side,
             crate::labels::LabelChange::Remove(label),
-            vec![hit.place],
+            Self::places_once(&hits),
             one,
         );
+        // Its sentence is said below, with the row now focused after it.
+        let said = match effects.pop() {
+            Some(Effect::Announce(message)) => {
+                self.status_log.pop();
+                Some(message)
+            }
+            other => {
+                effects.extend(other);
+                None
+            }
+        };
         if let Some(search) = self.searching.current.as_mut() {
-            search.removed.insert(row);
+            search.removed.extend(hits.iter().map(SearchHit::id));
         }
         let rows = match self.searching.current.as_ref() {
             Some(search) => self.result_rows(search),
@@ -1651,6 +1782,10 @@ impl App {
         let labels = self.labels_list_model();
         self.replace_open_list(|w| matches!(w, super::organize::Wants::Labels), labels);
         effects.push(Effect::Redraw(Redraw::All));
+        if let Some(mut message) = said {
+            message.text = self.then_focused_row(&message.text);
+            effects.push(self.say(message));
+        }
         effects
     }
 
@@ -2364,25 +2499,40 @@ impl App {
         places
     }
 
-    /// A command chosen in the palette or a menu over the results lister
-    /// that acts on the list (Save as collection, Collect, Remove missing
-    /// items): the dialogs above the lister close, the lister stays, and
-    /// the command runs on it through [`App::results_action`]. `None` for
-    /// any other command, or when no lister is open under the dialog.
+    /// A command chosen in the palette or a menu over the results lister.
+    /// The dialogs above the lister close and the lister stays: a command
+    /// for the results runs on them through [`App::results_action`], and
+    /// any other is refused in words, so nothing acts on the panel the
+    /// results cover (alpha 7, lane RP0). `None` when no lister is open
+    /// under the dialog, or for a command that touches neither.
     pub(super) fn list_command_over(&mut self, id: &CommandId) -> Option<Vec<Effect>> {
-        if !LIST_COMMANDS.contains(id) {
-            return None;
-        }
         let index = self
             .opens
             .iter()
             .rposition(|o| matches!(o.purpose, Purpose::Results))?;
+        if BESIDE_RESULTS.contains(id) {
+            return None;
+        }
         let mut effects = Vec::new();
         while self.opens.len() > index + 1 && !self.dialogs.is_empty() {
             effects.extend(self.close_top());
         }
-        effects.extend(self.results_action(id));
+        if self.is_for_results(id) {
+            effects.extend(self.results_action(id));
+        } else {
+            effects.push(self.say(Message::warning(NOT_OVER_RESULTS)));
+        }
         Some(effects)
+    }
+
+    /// Whether a command works over the list on the screen. The flat
+    /// view's switch and Clear recent files belong to their own lists.
+    fn is_for_results(&self, id: &CommandId) -> bool {
+        match id {
+            id if *id == ids::FLAT_VIEW => self.list_kind() == Some(&ListKind::Flat),
+            id if *id == ids::RECENT_CLEAR => self.list_kind() == Some(&ListKind::Recent),
+            id => LIST_COMMANDS.contains(id) || RESULTS_COMMANDS.contains(id),
+        }
     }
 
     /// The collection whose items the list shows, when it is one.
@@ -2393,20 +2543,19 @@ impl App {
         }
     }
 
-    /// The trash key in a collection's list: the focused item leaves the
-    /// collection through lane LA's [`App::collection_remove_items`], and
-    /// its row leaves the list once that says so. No file is touched.
+    /// The trash command in a collection's list: the marked items, or the
+    /// focused one, leave the collection through lane LA's
+    /// [`App::collection_remove_items`], and their rows leave the list
+    /// once that says so. No file is touched.
     fn uncollect_result(&mut self) -> Vec<Effect> {
         let Some(name) = self.list_collection() else {
             return Vec::new();
         };
-        let Some(row) = self.top_row_id() else {
+        let places = Self::places_once(&self.rows_to_take_out());
+        if places.is_empty() {
             return Vec::new();
-        };
-        let Some(hit) = self.hit_of(&row) else {
-            return Vec::new();
-        };
-        self.collection_remove_items(&name, vec![hit.place])
+        }
+        self.collection_remove_items(&name, places)
     }
 
     /// Takes rows out of the list on the screen by their places, as Remove
