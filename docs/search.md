@@ -293,6 +293,7 @@ The keys in the results:
 - Ctrl+S refines the results with a filter, without searching again: "Refined: 4 of 9 shown". Refining by file contents is not built yet: "Refining by contents is not built yet. Search again with Contains text."
 - Remove from results, in the Search menu, takes the focused row out of the list and leaves the file: "Removed notes.txt from the results. The file stays."
 - Shift+F10 lists the actions on the results, each with its key.
+- The palette and the menus open over the results too. A command that has a key here does the same as its key, on the marked results or the focused one. Say status and Help say what their keys say. Settings, the jobs, the keys and the plugins close the results and open as they always do. Any other command is refused, and nothing changes: "Not over the results. Escape closes them."
 - Escape closes the list once the search has ended: "Results closed. Search results opens them again." Search results, in the Search menu, opens them again. Find files in the list starts a new search.
 
 Rename and labels do not work from the results list. Show the result in its folder first.

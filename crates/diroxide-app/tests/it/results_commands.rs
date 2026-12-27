@@ -1,0 +1,242 @@
+//! Commands over the results lister (alpha 7, lane RP0): one chosen in
+//! the palette or a menu acts on the results as its key does, or is
+//! refused in words; in a label's list and a collection's list the trash
+//! command takes the items out, marked or focused, and no file is
+//! touched. Every trash here is a folder of the test's own.
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use diroxide_app::Dialog;
+use diroxide_app::commands::ids;
+use diroxide_config::Paths;
+use diroxide_core::format::within_cells;
+use diroxide_core::{CommandId, ListModel, Side};
+
+use crate::support::{Session, TestTrash, fixture, place, registry_with_trash, settings, temp};
+
+/// Said for a command that is not for the results.
+const REFUSED: &str = "Not over the results. Escape closes them.";
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    work: PathBuf,
+    trash: Arc<TestTrash>,
+    s: Session,
+}
+
+fn open() -> Fixture {
+    let dir = temp();
+    let work = fixture(dir.path());
+    let out = dir.path().join("out");
+    fs::create_dir_all(&out).unwrap();
+    let state = dir.path().join("state");
+    let paths = Paths::new(dir.path().join("config"), state.clone());
+    let (registry, trash) = registry_with_trash(&dir.path().join("bin"));
+    let s = Session::start(
+        place(&work),
+        place(&out),
+        registry,
+        Some(&paths),
+        settings(),
+    );
+    Fixture {
+        _dir: dir,
+        work,
+        trash,
+        s,
+    }
+}
+
+/// The list of the dialog on top: its rows, or a field's candidates.
+fn top_list(s: &Session) -> &ListModel {
+    match s.dialog() {
+        Some(
+            Dialog::Choose { list, .. }
+            | Dialog::Edit {
+                candidates: Some(list),
+                ..
+            },
+        ) => list,
+        other => panic!("no list on top: {other:?}"),
+    }
+}
+
+/// Focuses the row of a command in the dialog on top and presses Enter.
+fn choose(s: &mut Session, id: &CommandId) -> Vec<String> {
+    let at = top_list(s)
+        .rows()
+        .iter()
+        .position(|row| row.id == id.as_str())
+        .unwrap_or_else(|| panic!("no row for {id:?}"));
+    assert!(s.app.focus_dialog_row(at));
+    s.key("enter")
+}
+
+fn through_palette(s: &mut Session, id: &CommandId) -> Vec<String> {
+    s.command(ids::PALETTE);
+    choose(s, id)
+}
+
+fn through_menu(s: &mut Session, menu: CommandId, id: &CommandId) -> Vec<String> {
+    s.command(menu);
+    choose(s, id)
+}
+
+/// Yes to the question on top, when there is one.
+fn yes(s: &mut Session) {
+    if matches!(s.dialog(), Some(Dialog::Confirm { .. })) {
+        s.key("y");
+    }
+}
+
+fn search(s: &mut Session, expression: &str) {
+    s.key("ctrl+f");
+    s.type_text(expression);
+    s.key("enter");
+    assert!(s.app.results_shown());
+}
+
+/// Searches the whole folder, then marks a file in the panel and brings
+/// the results back over it: Find files looks only in marked entries.
+fn search_then_mark(s: &mut Session, expression: &str, name: &str) {
+    search(s, expression);
+    s.key("escape");
+    s.focus(name);
+    s.key("space");
+    s.command(ids::SEARCH_RESULTS);
+    assert!(s.app.results_shown());
+}
+
+fn focused_id(s: &Session) -> String {
+    top_list(s).focused().unwrap().id.clone()
+}
+
+fn marks(s: &Session) -> Vec<String> {
+    let list = s.app.panel(Side::Left).list();
+    list.selected_ids().into_iter().map(str::to_owned).collect()
+}
+
+#[test]
+fn trash_from_the_palette_or_a_menu_takes_the_result_not_the_panels_file() {
+    for menu in [false, true] {
+        let mut f = open();
+        search_then_mark(&mut f.s, "ext pdf", "budget.xlsx");
+        let target = PathBuf::from(focused_id(&f.s));
+        assert!(target.exists(), "{target:?}");
+        let asked = if menu {
+            through_menu(&mut f.s, ids::MENU_FILE, &ids::TRASH)
+        } else {
+            through_palette(&mut f.s, &ids::TRASH)
+        };
+        assert_eq!(marks(&f.s), ["budget.xlsx"], "{asked:?}");
+        yes(&mut f.s);
+        assert!(f.work.join("budget.xlsx").exists(), "the panel's marked");
+        assert!(f.work.join("notes.txt").exists(), "the panel's focused");
+        assert!(!target.exists(), "the result went to the trash");
+        assert_eq!(f.trash.count(), 1);
+        assert!(f.s.app.results_shown(), "the results stay");
+    }
+}
+
+#[test]
+fn a_command_that_is_not_for_the_results_is_refused_in_words() {
+    let mut f = open();
+    search_then_mark(&mut f.s, "*.txt", "budget.xlsx");
+    let cursor = f.s.focused();
+    f.s.key("down");
+    let row = focused_id(&f.s);
+    let names = f.s.names(Side::Left);
+    let here = f.s.app.panel(Side::Left).place().clone();
+    for id in [
+        ids::RENAME,
+        ids::COPY_PATH,
+        ids::UNDO,
+        ids::LIST_DOWN,
+        ids::ENTER,
+        ids::TOGGLE_HIDDEN,
+        ids::SELECT_PATTERN,
+        ids::LABEL_SET,
+        ids::GO_PATH,
+        ids::SWITCH_PANEL,
+        ids::TAB_NEW,
+        ids::FLAT_VIEW,
+        ids::COLLECTIONS,
+        ids::RECENT_CLEAR,
+    ] {
+        let said = through_palette(&mut f.s, &id);
+        assert_eq!(said, [REFUSED], "{id:?}");
+        assert!(f.s.app.results_shown(), "{id:?}");
+        assert_eq!(focused_id(&f.s), row, "{id:?}");
+        assert_eq!(f.s.focused(), cursor, "{id:?}");
+        assert_eq!(marks(&f.s), ["budget.xlsx"], "{id:?}");
+        assert_eq!(f.s.names(Side::Left), names, "{id:?}");
+        assert_eq!(f.s.app.panel(Side::Left).place(), &here, "{id:?}");
+    }
+    let said = through_menu(&mut f.s, ids::MENU_VIEW, &ids::TOGGLE_HIDDEN);
+    assert_eq!(said, [REFUSED]);
+    assert!(f.s.app.results_shown());
+    assert!(within_cells(REFUSED, "Not over the results. Escape closes"));
+}
+
+#[test]
+fn say_status_and_help_keep_the_results_open_and_say_what_their_keys_say() {
+    let mut f = open();
+    search(&mut f.s, "*.txt");
+    for (id, key) in [(ids::SAY_STATUS, "ctrl+d"), (ids::HELP, "shift+f1")] {
+        let by_key = f.s.key(key);
+        assert_eq!(by_key.len(), 1, "{by_key:?}");
+        assert_eq!(through_palette(&mut f.s, &id), by_key);
+        assert!(f.s.app.results_shown(), "{id:?}");
+    }
+}
+
+#[test]
+fn a_command_that_touches_no_panel_closes_the_results_and_runs_as_before() {
+    let mut f = open();
+    search(&mut f.s, "*.txt");
+    through_palette(&mut f.s, &ids::SETTINGS);
+    assert_eq!(f.s.app.dialog_purpose(), Some("Settings"));
+    f.s.key("escape");
+    assert_eq!(f.s.dialog(), None);
+    // Search results brings the same list back, from the list itself too.
+    f.s.command(ids::SEARCH_RESULTS);
+    through_palette(&mut f.s, &ids::SEARCH_RESULTS);
+    assert!(f.s.app.results_shown());
+}
+
+#[test]
+fn the_marks_the_filter_and_remove_work_on_the_results_from_the_menus() {
+    let mut f = open();
+    search(&mut f.s, "*.txt");
+    let said = through_palette(&mut f.s, &ids::SELECT_ALL);
+    assert_eq!(said, ["4 items selected"]);
+    assert!(marks(&f.s).is_empty(), "the panel's marks are its own");
+    let said = through_palette(&mut f.s, &ids::SELECT_NONE);
+    assert_eq!(said, ["Nothing selected"]);
+    let said = through_palette(&mut f.s, &ids::FILTER);
+    assert_eq!(said, ["Refine results, empty"]);
+    f.s.key("escape");
+    assert!(f.s.app.results_shown());
+    // Remove from results, in the Search menu.
+    let label = top_list(&f.s).focused().unwrap().label.clone();
+    f.s.key("f9");
+    f.s.key("s");
+    f.s.key("enter");
+    let said = choose(&mut f.s, &ids::SEARCH_REMOVE_ROW);
+    let line = format!("Removed {label} from the results. The file stays.");
+    assert_eq!(said, [line]);
+    assert_eq!(top_list(&f.s).len(), 3);
+}
+
+#[test]
+fn flat_view_from_the_palette_still_turns_the_flat_view_off() {
+    let mut f = open();
+    f.s.command(ids::FLAT_VIEW);
+    f.s.key("enter");
+    assert!(f.s.app.results_shown());
+    let said = through_palette(&mut f.s, &ids::FLAT_VIEW);
+    assert_eq!(said, ["Flat view off. work."]);
+    assert_eq!(f.s.dialog(), None);
+}
