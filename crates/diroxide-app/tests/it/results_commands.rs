@@ -347,3 +347,90 @@ fn the_actions_list_names_what_the_trash_command_does_in_each_list() {
     open_label(&mut f, &["report.pdf"]);
     assert_eq!(name(&mut f.s), "Take the label off");
 }
+
+/// The delete key, or the Actions list.
+const KEY_AND_ACTIONS: [fn(&mut Session) -> Vec<String>; 2] =
+    [|s| s.key("delete"), |s| through_actions(s, &ids::TRASH)];
+
+#[test]
+fn in_a_collections_list_the_marked_items_go_and_the_focused_one_stays() {
+    for way in KEY_AND_ACTIONS {
+        let mut f = open();
+        // One of the three marked is gone from the disk: it goes too.
+        open_collection(
+            &mut f,
+            &["report.pdf", "gone.txt", "notes.txt", "budget.xlsx"],
+        );
+        for _ in 0..3 {
+            f.s.key("space");
+        }
+        assert!(focused_id(&f.s).ends_with("budget.xlsx"));
+        f.s.app.take_status_lines();
+        let said = way(&mut f.s);
+        assert_eq!(labels_of(&f.s), ["budget.xlsx"], "{said:?}");
+        assert_eq!(collected(&f), 1);
+        assert_eq!(f.trash.count(), 0);
+        let row = f.s.dialog().unwrap().focus_line();
+        let line = format!("Removed 3 from Trip photos. The files were not touched. {row}");
+        assert_eq!(said, [line.as_str()]);
+        assert!(within_cells(&line, "Removed 3 from Trip photos."));
+        let lines = f.s.app.take_status_lines();
+        assert_eq!(lines.iter().filter(|l| **l == line).count(), 1);
+        // None marked: the focused one goes, and nothing is left.
+        let said = way(&mut f.s);
+        let line = "Removed 1 from Trip photos. The file was not touched. List is empty.";
+        assert_eq!(said, [line]);
+        assert_eq!(collected(&f), 0);
+    }
+}
+
+#[test]
+fn in_a_labels_list_the_marked_items_go_and_the_focused_one_stays() {
+    for way in KEY_AND_ACTIONS {
+        let mut f = open();
+        let names = [
+            "budget.xlsx",
+            "notes.txt",
+            "raccoon \u{1f99d}.txt",
+            "report.pdf",
+        ];
+        for name in names {
+            f.s.focus(name);
+            f.s.key("ctrl+1");
+        }
+        // One of the three marked is gone from the disk: it goes too.
+        fs::remove_file(f.work.join("budget.xlsx")).unwrap();
+        list_label(&mut f);
+        let stays = top_list(&f.s).focused().unwrap().label.clone();
+        assert_ne!(stays, "budget.xlsx");
+        f.s.key("down");
+        for _ in 0..3 {
+            f.s.key("space");
+        }
+        f.s.key("home");
+        f.s.app.take_status_lines();
+        let said = way(&mut f.s);
+        assert_eq!(labels_of(&f.s), [stays.as_str()], "{said:?}");
+        assert_eq!(f.trash.count(), 0);
+        let row = f.s.dialog().unwrap().focus_line();
+        let line = format!("Label urgent removed from 3 items. {row}");
+        assert_eq!(said, [line.as_str()]);
+        assert!(within_cells(&line, "Label urgent removed from 3 items."));
+        // Said once: the count is not a status line of its own.
+        let lines = f.s.app.take_status_lines();
+        let counted = lines.iter().filter(|l| l.contains("removed from"));
+        assert_eq!(counted.count(), 1, "{lines:?}");
+        // None marked: the focused one goes, and nothing is left.
+        let said = way(&mut f.s);
+        let line = format!("Label urgent removed from {stays}. List is empty.");
+        assert_eq!(said, [line]);
+        // One undo a removal, and the three come back together.
+        f.s.key("escape");
+        f.s.key("escape");
+        assert_eq!(f.s.dialog(), None);
+        let said = f.s.key("ctrl+z");
+        assert_eq!(said, [format!("Undid label urgent on {stays}")]);
+        let said = f.s.key("ctrl+z");
+        assert_eq!(said, ["Undid label urgent on 3 items"]);
+    }
+}

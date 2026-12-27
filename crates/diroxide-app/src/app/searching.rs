@@ -1697,28 +1697,79 @@ impl App {
         self.searching.current.as_ref()?.label.clone()
     }
 
-    /// The trash key in a label's results: the label comes off the
-    /// focused item, which leaves the list.
+    /// The rows the trash command takes out of a label's or a
+    /// collection's list: the marked ones, or the focused one. A row
+    /// whose file is gone is taken out too: only the list's store
+    /// changes, and no file is touched.
+    fn rows_to_take_out(&self) -> Vec<SearchHit> {
+        let Some((_, Dialog::Choose { list, .. })) = self.dialogs.last() else {
+            return Vec::new();
+        };
+        let ids = list.freeze().ids;
+        ids.iter().filter_map(|id| self.hit_of(id)).collect()
+    }
+
+    /// The places of some rows, each once, in the list's order.
+    fn places_once(hits: &[SearchHit]) -> Vec<Place> {
+        let mut places: Vec<Place> = Vec::new();
+        for hit in hits {
+            if !places.contains(&hit.place) {
+                places.push(hit.place.clone());
+            }
+        }
+        places
+    }
+
+    /// A sentence about rows that left the list, then the row now
+    /// focused, or that none is left: one message, the count first. The
+    /// sentence alone when the list is not on top.
+    pub(super) fn then_focused_row(&self, sentence: &str) -> String {
+        if !self.results_on_top() {
+            return sentence.to_owned();
+        }
+        let row = match self.dialogs.last() {
+            Some((_, Dialog::Choose { list, .. })) if list.is_empty() => {
+                "List is empty.".to_owned()
+            }
+            Some((_, dialog)) => dialog.focus_line(),
+            None => return sentence.to_owned(),
+        };
+        format!("{}. {row}", sentence.trim_end_matches('.'))
+    }
+
+    /// The trash command in a label's results: the label comes off the
+    /// marked items, or the focused one, which leave the list. One undo
+    /// step puts it back on them all.
     fn unlabel_result(&mut self) -> Vec<Effect> {
         let Some(label) = self.labeled_label() else {
             return Vec::new();
         };
-        let Some(row) = self.top_row_id() else {
-            return Vec::new();
+        let hits = self.rows_to_take_out();
+        let one = match hits.as_slice() {
+            [] => return Vec::new(),
+            [hit] => Some(hit.entry.display_name().into_owned()),
+            _ => None,
         };
-        let Some(hit) = self.hit_of(&row) else {
-            return Vec::new();
-        };
-        let one = Some(hit.entry.display_name().into_owned());
         let side = self.active;
         let mut effects = self.change_labels(
             side,
             crate::labels::LabelChange::Remove(label),
-            vec![hit.place],
+            Self::places_once(&hits),
             one,
         );
+        // Its sentence is said below, with the row now focused after it.
+        let said = match effects.pop() {
+            Some(Effect::Announce(message)) => {
+                self.status_log.pop();
+                Some(message)
+            }
+            other => {
+                effects.extend(other);
+                None
+            }
+        };
         if let Some(search) = self.searching.current.as_mut() {
-            search.removed.insert(row);
+            search.removed.extend(hits.iter().map(SearchHit::id));
         }
         let rows = match self.searching.current.as_ref() {
             Some(search) => self.result_rows(search),
@@ -1731,6 +1782,10 @@ impl App {
         let labels = self.labels_list_model();
         self.replace_open_list(|w| matches!(w, super::organize::Wants::Labels), labels);
         effects.push(Effect::Redraw(Redraw::All));
+        if let Some(mut message) = said {
+            message.text = self.then_focused_row(&message.text);
+            effects.push(self.say(message));
+        }
         effects
     }
 
@@ -2488,20 +2543,19 @@ impl App {
         }
     }
 
-    /// The trash key in a collection's list: the focused item leaves the
-    /// collection through lane LA's [`App::collection_remove_items`], and
-    /// its row leaves the list once that says so. No file is touched.
+    /// The trash command in a collection's list: the marked items, or the
+    /// focused one, leave the collection through lane LA's
+    /// [`App::collection_remove_items`], and their rows leave the list
+    /// once that says so. No file is touched.
     fn uncollect_result(&mut self) -> Vec<Effect> {
         let Some(name) = self.list_collection() else {
             return Vec::new();
         };
-        let Some(row) = self.top_row_id() else {
+        let places = Self::places_once(&self.rows_to_take_out());
+        if places.is_empty() {
             return Vec::new();
-        };
-        let Some(hit) = self.hit_of(&row) else {
-            return Vec::new();
-        };
-        self.collection_remove_items(&name, vec![hit.place])
+        }
+        self.collection_remove_items(&name, places)
     }
 
     /// Takes rows out of the list on the screen by their places, as Remove

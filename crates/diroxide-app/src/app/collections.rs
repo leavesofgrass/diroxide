@@ -697,10 +697,13 @@ impl App {
                 words,
             } => {
                 let mut effects = Vec::new();
+                let mut line = words;
                 if self.list_kind() == Some(&ListKind::Collection(name)) {
                     effects.extend(self.list_remove_places(&places));
+                    // The row now focused, after the count (lane RP0).
+                    line = self.then_focused_row(&line);
                 }
-                effects.push(self.say(Message::done(words)));
+                effects.push(self.say(Message::done(line)));
                 effects
             }
             ListsNote::FileOf { name, path } => self.ask_remove_collection(name, path),
