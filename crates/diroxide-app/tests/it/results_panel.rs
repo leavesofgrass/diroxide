@@ -476,7 +476,8 @@ fn every_way_out_leaves_the_folder_as_it_was() {
 
 #[test]
 fn leaving_a_running_search_stops_it_and_says_so_once() {
-    let ways: [(&str, fn(&mut Session)); 5] = [
+    type Leave = fn(&mut Session);
+    let ways: [(&str, Leave); 5] = [
         ("Backspace", |s| {
             s.key_quiet("backspace");
         }),

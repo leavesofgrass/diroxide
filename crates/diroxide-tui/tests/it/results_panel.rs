@@ -48,13 +48,20 @@ fn the_next_searchs_results_are_drawn_and_not_the_old_ones() {
     // Not active: kept as it is drawn now.
     press(&mut s, &clock, "tab");
     assert!(draws(&s, "notes.txt, in work"));
-    press(&mut s, &clock, "tab");
-    // The list is left and the next search's takes its place.
-    press(&mut s, &clock, "backspace");
-    assert!(!s.app().panel(Side::Left).shows_list());
-    results_here(&mut s, &clock, "crow.jpg");
-    assert!(draws(&s, "crow.jpg, in "));
-    press(&mut s, &clock, "tab");
-    assert!(draws(&s, "crow.jpg, in "), "{:#?}", s.screen().lines);
-    assert!(!draws(&s, "notes.txt, in work"));
+    assert!(!draws(&s, "budget.xlsx, in work"));
+    // Quick keys, with no frame between them: back to the list, out of
+    // it, the next search's results in its place, and away again.
+    for id in [
+        ids::SWITCH_PANEL,
+        ids::UP,
+        ids::NEWEST_FILES,
+        ids::SEARCH_RESULTS_HERE,
+        ids::SWITCH_PANEL,
+    ] {
+        s.event(AppEvent::Command(Command::new(id)), clock.now());
+    }
+    settle(&mut s, &clock);
+    assert_eq!(s.app().active_side(), Side::Right);
+    assert!(s.app().panel(Side::Left).shows_list());
+    assert!(draws(&s, "budget.xlsx, in work"), "{:#?}", s.screen().lines);
 }

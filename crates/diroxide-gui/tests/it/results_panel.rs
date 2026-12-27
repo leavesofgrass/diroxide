@@ -3,6 +3,8 @@
 //! drawn anew when one takes the other's place. No window, no runtime and
 //! no disk: only what the window's model reads from the app.
 
+#![allow(clippy::unwrap_used)]
+
 use diroxide_app::commands::ids;
 use diroxide_app::{App, AppEvent, AppOptions};
 use diroxide_core::{Command, CommandId, Place, Side};
