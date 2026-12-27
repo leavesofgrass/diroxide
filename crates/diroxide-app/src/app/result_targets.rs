@@ -126,6 +126,60 @@ pub(super) struct Waiting {
     pub destination: Place,
 }
 
+/// The last "Press again to go on.", once it was said: a Move, a Move to
+/// the trash or a Delete for good did nothing because files changed since
+/// they were listed, or could not be checked (alpha 7, lane RP1b). The
+/// same command goes on at its next press when the results still stand the
+/// same and the new check finds nothing he did not hear of.
+#[derive(Clone, Debug)]
+pub(super) struct Heard {
+    /// The search or list the rows are of.
+    pub search: u64,
+    /// The command that did nothing.
+    pub command: CommandId,
+    /// Where the results stood.
+    pub stand: Stand,
+    /// The files that changed or could not be checked, and which of the
+    /// two.
+    doubts: HashMap<Place, Freshness>,
+}
+
+impl Heard {
+    /// What the line for this action was about.
+    pub(super) fn new(waiting: &Waiting, checked: &CheckedTargets) -> Self {
+        Self {
+            search: waiting.search,
+            command: waiting.command.clone(),
+            stand: waiting.stand.clone(),
+            doubts: checked.doubts(),
+        }
+    }
+
+    /// Whether this is the press after the line: the same command on the
+    /// same rows, and every file changed or not checkable now was so when
+    /// the line was said.
+    pub(super) fn covers(&self, waiting: &Waiting, checked: &CheckedTargets) -> bool {
+        self.search == waiting.search
+            && self.command == waiting.command
+            && self.stand == waiting.stand
+            && checked
+                .doubts()
+                .iter()
+                .all(|(place, state)| self.doubts.get(place) == Some(state))
+    }
+}
+
+/// The first word after a row's name for what a check found: "gone",
+/// "changed" or "not checked". `None` for a file as listed.
+pub(super) fn state_word(state: Option<Freshness>) -> Option<&'static str> {
+    match state? {
+        Freshness::Fresh => None,
+        Freshness::Changed => Some("changed"),
+        Freshness::Gone => Some("gone"),
+        Freshness::Unknown => Some("not checked"),
+    }
+}
+
 /// An action's targets, each with what its check found.
 #[derive(Clone, Debug)]
 pub(super) struct CheckedTargets {
@@ -190,6 +244,60 @@ impl CheckedTargets {
             grouped(gone.len() as u64),
             grouped(self.len() as u64),
         ))
+    }
+
+    /// The files that changed or could not be checked, and which.
+    fn doubts(&self) -> HashMap<Place, Freshness> {
+        self.found
+            .iter()
+            .filter(|(_, state)| matches!(state, Freshness::Changed | Freshness::Unknown))
+            .map(|(hit, state)| (hit.place.clone(), *state))
+            .collect()
+    }
+
+    /// Why a move or a delete waits for another press, when files changed
+    /// or could not be checked, the count first: "2 of 5 changed since
+    /// listed. Press again to go on. First: notes.txt." For the only
+    /// target: "Changed since listed: notes.txt. Press again to go on."
+    /// `None` when all are as listed, and when one is gone, which stops
+    /// the job whatever the others are.
+    pub(super) fn doubt_line(&self) -> Option<String> {
+        if !self.in_state(Freshness::Gone).is_empty() {
+            return None;
+        }
+        let changed = self.in_state(Freshness::Changed);
+        let unknown = self.in_state(Freshness::Unknown);
+        let (first, one, many, those) = match (changed.first(), unknown.first()) {
+            (Some(hit), _) => (
+                hit,
+                "Changed since listed",
+                "changed since listed",
+                changed.len(),
+            ),
+            (None, Some(hit)) => (
+                hit,
+                "Could not check",
+                "could not be checked",
+                unknown.len(),
+            ),
+            (None, None) => return None,
+        };
+        let name = first.entry.display_name();
+        if self.len() == 1 {
+            return Some(format!("{one}: {name}. Press again to go on."));
+        }
+        let mut line = format!(
+            "{} of {} {many}. Press again to go on. First: {name}.",
+            grouped(those as u64),
+            grouped(self.len() as u64),
+        );
+        if !changed.is_empty() && !unknown.is_empty() {
+            line.push_str(&format!(
+                " {} more could not be checked.",
+                grouped(unknown.len() as u64)
+            ));
+        }
+        Some(line)
     }
 }
 
@@ -280,6 +388,57 @@ mod tests {
         for line in [CHECK_STOPPED, &checking_line(500)] {
             assert!(line.chars().count() <= 40, "{line}");
         }
+    }
+
+    /// Five files, or the first few of them, with what a check found.
+    fn found(states: &[Freshness]) -> CheckedTargets {
+        let names = ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"];
+        let targets: Vec<SearchHit> = names[..states.len()].iter().copied().map(hit).collect();
+        let answers = targets.iter().zip(states);
+        let answers = answers.map(|(hit, state)| (hit.place.clone(), *state));
+        CheckedTargets::new(targets.clone(), answers.collect())
+    }
+
+    #[test]
+    fn the_press_again_lines_say_what_is_wrong_first() {
+        use Freshness::{Changed, Fresh, Gone, Unknown};
+        let says = |states: &[Freshness], line: &str, start: &str| {
+            assert_eq!(found(states).doubt_line().as_deref(), Some(line));
+            assert!(within_cells(line, start), "{line}");
+        };
+        says(
+            &[Changed],
+            "Changed since listed: a.txt. Press again to go on.",
+            "Changed since listed: a.txt.",
+        );
+        says(
+            &[Unknown],
+            "Could not check: a.txt. Press again to go on.",
+            "Could not check: a.txt.",
+        );
+        says(
+            &[Fresh, Changed, Fresh, Changed, Fresh],
+            "2 of 5 changed since listed. Press again to go on. First: b.txt.",
+            "2 of 5 changed since listed. Press again",
+        );
+        says(
+            &[Fresh, Fresh, Unknown, Unknown, Fresh],
+            "2 of 5 could not be checked. Press again to go on. First: c.txt.",
+            "2 of 5 could not be checked.",
+        );
+        says(
+            &[Unknown, Changed, Unknown],
+            "1 of 3 changed since listed. Press again to go on. First: b.txt. 2 more could not be checked.",
+            "1 of 3 changed since listed.",
+        );
+        says(
+            &[Changed, Unknown],
+            "1 of 2 changed since listed. Press again to go on. First: a.txt. 1 more could not be checked.",
+            "1 of 2 changed since listed.",
+        );
+        // All as listed, or one gone: another line, or none.
+        assert_eq!(found(&[Fresh, Fresh]).doubt_line(), None);
+        assert_eq!(found(&[Changed, Gone, Unknown]).doubt_line(), None);
     }
 
     #[test]

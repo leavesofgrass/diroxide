@@ -67,7 +67,7 @@ fn top_list(s: &Session) -> &ListModel {
 }
 
 /// Focuses the row of a command in the dialog on top and presses Enter.
-fn choose(s: &mut Session, id: &CommandId) -> Vec<String> {
+pub fn choose(s: &mut Session, id: &CommandId) -> Vec<String> {
     let at = top_list(s)
         .rows()
         .iter()
@@ -77,17 +77,17 @@ fn choose(s: &mut Session, id: &CommandId) -> Vec<String> {
     s.key("enter")
 }
 
-fn through_palette(s: &mut Session, id: &CommandId) -> Vec<String> {
+pub fn through_palette(s: &mut Session, id: &CommandId) -> Vec<String> {
     s.command(ids::PALETTE);
     choose(s, id)
 }
 
-fn through_menu(s: &mut Session, menu: CommandId, id: &CommandId) -> Vec<String> {
+pub fn through_menu(s: &mut Session, menu: CommandId, id: &CommandId) -> Vec<String> {
     s.command(menu);
     choose(s, id)
 }
 
-fn through_actions(s: &mut Session, id: &CommandId) -> Vec<String> {
+pub fn through_actions(s: &mut Session, id: &CommandId) -> Vec<String> {
     s.key("shift+f10");
     choose(s, id)
 }

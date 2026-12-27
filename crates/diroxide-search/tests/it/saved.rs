@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use diroxide_core::filter::FilterOptions;
-use diroxide_core::{CaseRule, FixedClock, UtcOffset};
+use diroxide_core::{CaseRule, Entry, EntryKind, FixedClock, UtcOffset};
 use diroxide_search::{
     Day, FnSink, Freshness, OnlineOnly, RowShape, Saved, SavedError, SavedItem, SavedKind,
     SearchControl, SearchHit, SearchQuery, file_name_for, newest_files, run_search, stale_check,
@@ -209,6 +209,43 @@ fn the_stale_check_says_fresh_changed_or_gone() {
         freshness.words("gone.txt").unwrap(),
         "gone.txt, gone since this list was made"
     );
+}
+
+#[test]
+fn a_folder_is_as_listed_while_it_is_there_and_still_a_folder() {
+    let fake = Fake::new();
+    let ctx = OpContext::new();
+    let check = |hit: &SearchHit| stale_check(hit, &fake.registry(), &ctx);
+    let hit = |path: &str, kind| {
+        let name = path.rsplit('/').next().unwrap();
+        let entry = Entry::new(name, kind)
+            .with_size(1)
+            .with_modified(WHEN.plus_seconds(-DAY));
+        SearchHit::new(Fake::place(path), entry)
+    };
+    // Its time and size are not compared: they move with what is inside.
+    let folder = hit("/home/photos", EntryKind::Folder);
+    fake.folder("/home/photos");
+    assert_eq!(check(&folder), Freshness::Fresh);
+    fake.file("/home/photos/crow.jpg", b"caw");
+    assert_eq!(check(&folder), Freshness::Fresh);
+    // Another kind under the same name is a change, both ways.
+    fake.file("/home/photos", b"x");
+    assert_eq!(check(&folder), Freshness::Changed);
+    let file = hit("/home/work", EntryKind::File);
+    fake.folder("/home/work");
+    assert_eq!(check(&file), Freshness::Changed);
+    assert_eq!(
+        check(&hit("/home/away", EntryKind::Folder)),
+        Freshness::Gone
+    );
+    // A zip file and a link to a folder are compared as files are.
+    fake.file("/home/course.zip", b"longer");
+    let zip = hit("/home/course.zip", EntryKind::Archive);
+    assert_eq!(check(&zip), Freshness::Changed);
+    fake.link("/home/latest", "/home/work");
+    let link = hit("/home/latest", EntryKind::Link);
+    assert_eq!(check(&link), Freshness::Changed);
 }
 
 #[test]

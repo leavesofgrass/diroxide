@@ -40,7 +40,8 @@ use diroxide_search::{
 
 use super::archive_jobs::members_of;
 use super::result_targets::{
-    CHECK_STOPPED, CheckedTargets, Hits, Stand, TargetAction, Waiting, checking_line, places_once,
+    CHECK_STOPPED, CheckedTargets, Heard, Hits, Stand, TargetAction, Waiting, checking_line,
+    places_once, state_word,
 };
 use super::{App, Open, Purpose, Then};
 use crate::commands::ids;
@@ -198,6 +199,10 @@ pub(super) struct SearchState {
     /// The action waiting while its targets are checked (alpha 7, lane
     /// RP1): one at a time.
     waiting: Option<Waiting>,
+    /// The "Press again to go on." he heard last, until something else is
+    /// done (alpha 7, lane RP1b). It outlives the waiting action: the
+    /// second press may come from the Actions list, the palette or a menu.
+    heard: Option<Heard>,
     /// The number of the last check of targets.
     checks: u64,
     /// The line the viewer goes to when the result opening now has one.
@@ -309,6 +314,25 @@ const BESIDE_RESULTS: [CommandId; 34] = [
     ids::COMPONENTS_MANAGE,
     ids::COMPONENTS_FIRST_RUN,
     ids::SEARCH_RESULTS,
+];
+
+/// The commands that leave a "Press again to go on." standing (alpha 7,
+/// lane RP1b): they say something, or open a list the command can be
+/// chosen from again.
+const KEEPS_HEARD: [CommandId; 13] = [
+    ids::SAY_STATUS,
+    ids::HELP,
+    ids::CONTEXT_MENU,
+    ids::PALETTE,
+    ids::MENU,
+    ids::MENU_FILE,
+    ids::MENU_EDIT,
+    ids::MENU_VIEW,
+    ids::MENU_GO,
+    ids::MENU_SELECT,
+    ids::MENU_TOOLS,
+    ids::MENU_PLUGINS,
+    ids::MENU_HELP,
 ];
 
 /// Said for a command that is not for the results.
@@ -1159,7 +1183,9 @@ impl App {
 
     /// A result's row: the hit's words, with "missing" after the name of a
     /// label's or a collection's item that is gone, and "gone" after it in
-    /// any other list, so the row is found again (alpha 7, lane RP1).
+    /// any other list, so the row is found again (alpha 7, lane RP1); in
+    /// every list "changed" or "not checked" after the name of a file found
+    /// so (lane RP1b).
     fn result_row(search: &Search, hit: &SearchHit) -> ListRow {
         // A flat view's rows drop its own folder's name: "readme.txt, in
         // b/deep", a file directly in it its name alone (lane FA).
@@ -1168,7 +1194,8 @@ impl App {
         } else {
             hit.row(search.root.as_ref())
         };
-        let gone = search.stale.get(&hit.id()) == Some(&Freshness::Gone);
+        let state = search.stale.get(&hit.id()).copied();
+        let gone = state == Some(Freshness::Gone);
         if (search.label.is_some() || search.kind.trash_removes_item()) && gone {
             let mut details = vec!["missing".to_owned()];
             details.push(hit.folder_words(None));
@@ -1177,10 +1204,11 @@ impl App {
         // The list's own words after the name (alpha 5): a duplicate's
         // "oldest", a compare's status.
         let note = search.notes.get(&row.id);
-        if !gone && note.is_none() {
+        let word = state_word(state);
+        if word.is_none() && note.is_none() {
             return row;
         }
-        let mut details: Vec<String> = gone.then(|| "gone".to_owned()).into_iter().collect();
+        let mut details: Vec<String> = word.map(str::to_owned).into_iter().collect();
         details.extend(note.cloned());
         details.extend(row.details.iter().cloned());
         ListRow::new(row.id, row.label).with_details(details)
@@ -1651,6 +1679,47 @@ impl App {
         }
     }
 
+    /// Forgets the "Press again to go on." he heard: the next press of its
+    /// command says it again.
+    fn forget_heard(&mut self) {
+        self.searching.heard = None;
+    }
+
+    /// Forgets it when the results are on top and no longer stand as they
+    /// did: other rows, another focus or another list. While the Actions
+    /// list, the palette or a menu is over them, nothing is compared.
+    fn forget_moved_heard(&mut self) {
+        let Some(heard) = self.searching.heard.as_ref() else {
+            return;
+        };
+        let same_list = self
+            .searching
+            .current
+            .as_ref()
+            .is_some_and(|s| s.id == heard.search);
+        if self
+            .results_stand()
+            .is_some_and(|stand| !same_list || stand != heard.stand)
+        {
+            self.forget_heard();
+        }
+    }
+
+    /// A command runs on the results: any but the one he may press again
+    /// forgets the line. Say Status, Help, and what only opens a list to
+    /// choose that command from, change nothing.
+    fn command_over_heard(&mut self, id: &CommandId) {
+        if self
+            .searching
+            .heard
+            .as_ref()
+            .is_some_and(|heard| heard.command != *id)
+            && !KEEPS_HEARD.contains(id)
+        {
+            self.forget_heard();
+        }
+    }
+
     /// The check of the waiting action takes long: said once, so the wait
     /// is not silent.
     pub(super) fn targets_slow(&mut self, search: u64, token: u64) -> Vec<Effect> {
@@ -1669,14 +1738,16 @@ impl App {
     /// The waiting action's targets are checked. When the results stand as
     /// they did, the action goes on; when a file is gone nothing is done,
     /// for the others either, and the line says how many. A file that
-    /// changed, or that could not be checked, goes on as before.
+    /// changed, or that could not be checked, is named at the first press
+    /// of Move, Move to the trash and Delete for good, and the next press
+    /// goes on; Copy, View and Edit go on at once.
     pub(super) fn targets_checked(
         &mut self,
         search: u64,
         token: u64,
         results: Vec<(Place, Freshness)>,
     ) -> Vec<Effect> {
-        let Some(waiting) = self
+        let Some(mut waiting) = self
             .searching
             .waiting
             .take_if(|w| (w.search, w.token) == (search, token))
@@ -1688,8 +1759,20 @@ impl App {
         if !self.still_stands(&waiting) {
             return Vec::new();
         }
-        let checked = CheckedTargets::new(waiting.targets, results);
-        let mut effects = self.note_checked(&checked);
+        let checked = CheckedTargets::new(std::mem::take(&mut waiting.targets), results);
+        // Used once, whatever comes of this press.
+        let heard = self.searching.heard.take();
+        let doubt = match waiting.action {
+            TargetAction::Job(kind) if kind != JobKind::Copy => checked.doubt_line(),
+            _ => None,
+        }
+        .filter(|_| !heard.is_some_and(|heard| heard.covers(&waiting, &checked)));
+        let mut effects = self.note_checked(&checked, doubt.is_some());
+        if let Some(line) = doubt {
+            effects.push(self.say(Message::warning(line)));
+            self.searching.heard = Some(Heard::new(&waiting, &checked));
+            return effects;
+        }
         let focused = waiting.stand.focused.and_then(|row| self.hit_of(&row));
         match (waiting.action, focused) {
             (TargetAction::Job(kind), _) => match checked.gone_line() {
@@ -1712,9 +1795,12 @@ impl App {
     }
 
     /// Keeps what a check found, over what an earlier one said, for every
-    /// row of each file, and draws the rows again when one is gone now or
-    /// is back. The marks and the focus stay.
-    fn note_checked(&mut self, checked: &CheckedTargets) -> Vec<Effect> {
+    /// row of each file, and draws the rows again when one gains or loses
+    /// its word. `doubts_said` when the line said now is about the files
+    /// that changed or could not be checked: their rows then say so, and
+    /// the focused row's own check does not say it again. The marks and the
+    /// focus stay.
+    fn note_checked(&mut self, checked: &CheckedTargets, doubts_said: bool) -> Vec<Effect> {
         let Some(search) = self.searching.current.as_mut() else {
             return Vec::new();
         };
@@ -1726,19 +1812,24 @@ impl App {
             };
             let id = hit.id();
             let before = search.stale.get(&id).copied();
-            redraw |= (before == Some(Freshness::Gone)) != (state == Freshness::Gone);
-            match state {
-                Freshness::Fresh | Freshness::Gone => {
-                    search.stale.insert(id, state);
-                }
+            let after = match state {
                 // Not said here, so the row's own check says it when the
                 // focus rests on it, unless it did already.
-                Freshness::Changed | Freshness::Unknown => {
-                    if before != Some(state) {
-                        search.stale.remove(&id);
-                    }
+                Freshness::Changed | Freshness::Unknown
+                    if !doubts_said && before != Some(state) =>
+                {
+                    search.stale.remove(&id);
+                    None
                 }
-            }
+                _ => {
+                    search.stale.insert(id, state);
+                    Some(state)
+                }
+            };
+            // A row's own check keeps its answer without drawing the row,
+            // so a word said now is drawn whatever was kept before.
+            redraw |= state_word(before) != state_word(after)
+                || (doubts_said && state_word(after).is_some());
         }
         if !redraw {
             return Vec::new();
@@ -1761,7 +1852,9 @@ impl App {
         }
         // A letter or a click may have moved the focus since.
         self.drop_moved_waiting();
+        self.forget_moved_heard();
         if key.code == KeyCode::Escape && key.mods.is_empty() {
+            self.forget_heard();
             // The check of a waiting action first, then the search, then
             // the list.
             if self.drop_waiting() {
@@ -1786,6 +1879,7 @@ impl App {
     /// menu (alpha 7, lane RP0). `None` when it has no meaning there.
     fn results_command(&mut self, id: &CommandId) -> Option<Vec<Effect>> {
         self.command_over_waiting(id);
+        self.command_over_heard(id);
         if self
             .searching
             .waiting
@@ -1984,6 +2078,7 @@ impl App {
     /// 195), a folder opens in the panel; a label's item goes to its
     /// folder, focused, as the Labels list always did.
     pub(super) fn open_result(&mut self) -> Vec<Effect> {
+        self.forget_heard();
         if self.labeled_label().is_some() {
             return self.show_result_in_folder();
         }
@@ -2160,8 +2255,9 @@ impl App {
 
     /// The copy, move and trash keys on the results, marked or focused:
     /// every file is checked first, and the job is planned when none is
-    /// gone. What is refused for members of archives is refused before any
-    /// file is read.
+    /// gone. What is refused for members of archives, and a move into an
+    /// archive, is refused before any file is read, so no line asks for
+    /// another press of a key that would be refused.
     fn result_job(&mut self, id: &CommandId, kind: JobKind) -> Vec<Effect> {
         let Some(stand) = self.results_stand() else {
             return Vec::new();
@@ -2172,6 +2268,10 @@ impl App {
         }
         if let Some(refusal) = Self::members_refused(kind, &places_once(&targets)) {
             return vec![self.say(Message::error(refusal))];
+        }
+        let into = self.panel(self.active.other()).place().kind();
+        if kind == JobKind::Move && into == diroxide_core::PlaceKind::Archive {
+            return vec![self.say(Message::error(super::archive::READ_ONLY))];
         }
         self.check_then(id.clone(), TargetAction::Job(kind), stand, targets)
     }
@@ -2193,7 +2293,7 @@ impl App {
             .as_ref()
             .is_some_and(|search| search.kind == ListKind::Flat);
         // Into an archive: a copy adds the files to the zip, all into the
-        // one folder (lane AR2). A move from results is refused below.
+        // one folder (lane AR2). A move was refused before the check.
         if kind == JobKind::Copy && destination.kind() == diroxide_core::PlaceKind::Archive {
             let note = flat.then(|| ALL_INTO_ONE.to_owned());
             return self.add_instead(side, false, sources, note, &destination, Then::Report);
@@ -2205,9 +2305,6 @@ impl App {
         let mut request = JobRequest::new(job, kind, sources);
         let confirm = match kind {
             JobKind::Copy | JobKind::Move => {
-                if destination.kind() == diroxide_core::PlaceKind::Archive {
-                    return vec![self.say(Message::error(super::archive::READ_ONLY))];
-                }
                 let confirm = if kind == JobKind::Move {
                     self.settings.confirm.move_items
                 } else {
@@ -2336,6 +2433,7 @@ impl App {
             self.searching.stale_at = Some(self.now());
         }
         self.drop_moved_waiting();
+        self.forget_moved_heard();
     }
 
     /// Lets the waiting action go when the results no longer stand as
@@ -2739,6 +2837,7 @@ impl App {
         if self.is_for_results(id) {
             effects.extend(self.results_action(id));
         } else {
+            self.forget_heard();
             effects.push(self.say(Message::warning(NOT_OVER_RESULTS)));
         }
         Some(effects)
