@@ -196,6 +196,15 @@ pub(super) struct Parked {
     open: Open,
 }
 
+/// A row of the results list in a panel, under the cursor there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RowOn {
+    search: u64,
+    side: Side,
+    tab: u64,
+    row: String,
+}
+
 /// What the app keeps for search.
 #[derive(Clone, Debug, Default)]
 pub(super) struct SearchState {
@@ -209,8 +218,17 @@ pub(super) struct SearchState {
     parked: Vec<Parked>,
     /// The viewer opening now came from the results: park them.
     park_on_open: bool,
+    /// The viewer opening now came from the results list in this panel:
+    /// it goes back to that list (alpha 7, lane RP3b).
+    over_list: Option<Side>,
     /// When the focus last moved on a result, for its check.
     stale_at: Option<Timestamp>,
+    /// The row under the cursor of the results list in the active panel,
+    /// as it was last looked at: another one is checked after a rest.
+    row_on: Option<RowOn>,
+    /// A command let a waiting action of a panel list go, and nothing said
+    /// so yet: said when the command also left the list.
+    check_lost: bool,
     /// The action waiting while its targets are checked (alpha 7, lane
     /// RP1): one at a time.
     waiting: Option<Waiting>,
@@ -503,7 +521,7 @@ impl App {
             }
             Do::Pause => self.pause_search(),
             Do::ShowInFolder if in_results => self.show_result_in_folder(),
-            Do::Remove if in_results => self.remove_result_row(),
+            Do::Remove if in_results => self.remove_results(),
             Do::Locked if in_results => self.search_locked(),
             Do::ResultsHere if in_results => self.results_here(),
             _ if !self.dialogs.is_empty() => {
@@ -1628,7 +1646,7 @@ impl App {
 
     /// The focused result, refused in words when it is known to be gone.
     fn focused_hit(&mut self) -> Result<SearchHit, Vec<Effect>> {
-        let Some(row) = self.top_row_id() else {
+        let Some(row) = self.results_row() else {
             return Err(self.no_results_line());
         };
         let gone = self
@@ -1648,6 +1666,10 @@ impl App {
 
     /// Said for an action on a list with no rows.
     fn no_results_line(&mut self) -> Vec<Effect> {
+        if let Some(side) = self.results_panel_over() {
+            let text = self.panel(side).shown_list().empty_text().to_owned();
+            return vec![self.say(Message::status(text))];
+        }
         let text = match self.searching.current.as_ref() {
             Some(search) if search.running => "Searching, nothing found yet",
             _ => "Nothing found",
@@ -1734,14 +1756,17 @@ impl App {
     }
 
     /// Whether the results stand as they did when the waiting action was
-    /// asked for: the same list on top, the same focus and marks.
+    /// asked for: the same list on top or in the active panel, the same
+    /// focus and marks.
     fn still_stands(&self, waiting: &Waiting) -> bool {
         let same_list = self
             .searching
             .current
             .as_ref()
             .is_some_and(|s| s.id == waiting.search);
-        same_list && self.results_stand().as_ref() == Some(&waiting.stand)
+        same_list
+            && waiting.side == self.active
+            && self.results_stand().as_ref() == Some(&waiting.stand)
     }
 
     /// Lets the waiting action go, when there is one: its answer is
@@ -1758,17 +1783,22 @@ impl App {
 
     /// A command runs: another one than the waiting action's lets it go.
     /// Say Status changes nothing, and a second press of the same command
-    /// does nothing.
+    /// does nothing. Over a list in a panel, Escape lets it go itself,
+    /// saying so, and a command that leaves the list says so too
+    /// ([`App::check_stopped_said`]).
     pub(super) fn command_over_waiting(&mut self, id: &CommandId) {
-        if *id != ids::SAY_STATUS
-            && self
-                .searching
-                .waiting
-                .as_ref()
-                .is_some_and(|waiting| waiting.command != *id)
-        {
-            self.drop_waiting();
+        let Some(waiting) = self.searching.waiting.as_ref() else {
+            return;
+        };
+        if *id == ids::SAY_STATUS || waiting.command == *id {
+            return;
         }
+        let in_panel = matches!(waiting.stand.at, Whereabouts::Panel { .. });
+        if in_panel && *id == ids::CANCEL && self.dialogs.is_empty() {
+            return;
+        }
+        self.drop_waiting();
+        self.searching.check_lost = in_panel;
     }
 
     /// Forgets the "Press again to go on." he heard: the next press of its
@@ -1945,8 +1975,8 @@ impl App {
             Some(search) => self.result_rows(search),
             None => Vec::new(),
         };
-        if let Some(list) = self.results_list_mut() {
-            list.set_rows(rows);
+        if let Some(mut sink) = self.results_sink() {
+            sink.reset_rows(rows);
         }
         vec![Effect::Redraw(Redraw::All)]
     }
@@ -2114,18 +2144,19 @@ impl App {
     }
 
     /// A sentence about rows that left the list, then the row now
-    /// focused, or that none is left: one message, the count first. The
-    /// sentence alone when the list is not on top.
+    /// focused, or that none is left or that the filter hides them all:
+    /// one message, the count first. The sentence alone when the list is
+    /// neither on top nor in the active panel.
     pub(super) fn then_focused_row(&self, sentence: &str) -> String {
-        if !self.results_on_top() {
+        let Some(list) = self.results_list() else {
             return sentence.to_owned();
-        }
-        let row = match self.dialogs.last() {
-            Some((_, Dialog::Choose { list, .. })) if list.is_empty() => {
-                "List is empty.".to_owned()
-            }
-            Some((_, dialog)) => dialog.focus_line(),
-            None => return sentence.to_owned(),
+        };
+        let row = if !list.is_empty() {
+            list.announce_focus()
+        } else if self.refine_holds_back() {
+            "No item matches the filter.".to_owned()
+        } else {
+            "List is empty.".to_owned()
         };
         format!("{}. {row}", sentence.trim_end_matches('.'))
     }
@@ -2202,7 +2233,13 @@ impl App {
             } else {
                 hit.place
             };
-            let mut effects = self.close_top();
+            // Over a panel no dialog closes: the list goes as the folder
+            // opens, by its one way out (lane RP3b).
+            let mut effects = if self.results_on_top() {
+                self.close_top()
+            } else {
+                Vec::new()
+            };
             effects.extend(self.open(side, place, None));
             return effects;
         }
@@ -2250,7 +2287,11 @@ impl App {
                     .collect()
             })
             .unwrap_or_default();
-        self.searching.park_on_open = true;
+        self.forget_viewed_from();
+        match self.results_panel_over() {
+            Some(side) => self.searching.over_list = Some(side),
+            None => self.searching.park_on_open = true,
+        }
         self.searching.view_line = hit.line.as_ref().map(|l| l.line_number);
         self.view_place_at(hit.place, hit.entry.size, siblings)
     }
@@ -2264,6 +2305,7 @@ impl App {
         siblings: Vec<crate::viewer::Sibling>,
         line: u64,
     ) -> Vec<Effect> {
+        self.forget_viewed_from();
         self.searching.park_on_open = true;
         self.searching.view_line = Some(line);
         self.view_place_at(place, size, siblings)
@@ -2305,6 +2347,9 @@ impl App {
         else {
             return Vec::new();
         };
+        if self.results_panel_over() == Some(side) {
+            return self.list_to_folder(side, folder, name);
+        }
         let mut effects = self.close_all();
         if &folder == self.panel(side).place() {
             self.panel_mut(side).list_mut().focus_id(&name);
@@ -2315,27 +2360,59 @@ impl App {
         effects
     }
 
-    /// Remove from results: the row leaves the list; the file stays.
-    fn remove_result_row(&mut self) -> Vec<Effect> {
-        let Some(row) = self.top_row_id() else {
+    /// Remove from results, in the dialog and in a panel: the marked rows,
+    /// or the focused one, leave the list; their files stay. The focus goes
+    /// to the next row left, which is said after the count.
+    fn remove_results(&mut self) -> Vec<Effect> {
+        let Some(list) = self.results_list() else {
             return Vec::new();
         };
-        let label = self
-            .hit_of(&row)
-            .map(|h| h.entry.display_name().into_owned())
-            .unwrap_or_default();
+        let gone = list.freeze().ids;
+        let (above, below) = list.rows().split_at(list.focus_index().unwrap_or(0));
+        let next = below
+            .iter()
+            .chain(above.iter().rev())
+            .find(|row| !gone.contains(&row.id))
+            .map(|row| row.id.clone());
+        let line = match gone.as_slice() {
+            [] => return self.no_results_line(),
+            [row] => {
+                let name = self
+                    .hit_of(row)
+                    .map(|h| h.entry.display_name().into_owned())
+                    .unwrap_or_default();
+                format!("Removed {name} from the results. The file stays.")
+            }
+            rows => format!(
+                "Removed {} from the results. The files stay.",
+                grouped(rows.len() as u64)
+            ),
+        };
         if let Some(search) = self.searching.current.as_mut() {
-            search.removed.insert(row);
+            search.removed.extend(gone);
         }
+        self.results_rebuilt(next.as_deref());
+        self.results_focus_moved();
+        let line = self.then_focused_row(&line);
+        vec![Effect::Redraw(Redraw::All), self.say(Message::info(line))]
+    }
+
+    /// Builds the rows again from the hits, the refining filter and the
+    /// removed ones left out, in whichever list shows them, and puts the
+    /// focus on `focus`, or on the first row. How many rows show.
+    fn results_rebuilt(&mut self, focus: Option<&str>) -> usize {
         let rows = match self.searching.current.as_ref() {
             Some(search) => self.result_rows(search),
             None => Vec::new(),
         };
-        if let Some(list) = self.results_list_mut() {
-            list.set_rows(rows);
+        let shown = rows.len();
+        let held_back = self.refine_holds_back();
+        if let Some(mut sink) = self.results_sink() {
+            sink.held_back(held_back);
+            sink.reset_rows(rows);
+            sink.focus(focus);
         }
-        let line = format!("Removed {label} from the results. The file stays.");
-        vec![Effect::Redraw(Redraw::All), self.say(Message::info(line))]
+        shown
     }
 
     /// Why a job on these results is refused before it is planned: some
@@ -2510,35 +2587,51 @@ impl App {
             return vec![self.say(Message::error(line))];
         }
         let mut effects = self.close_top();
+        effects.extend(self.refine_with(filter));
+        effects
+    }
+
+    /// The results through this filter, or whole again, and the count: in
+    /// a panel with the row now focused after it, "Refined: 2 of 4 shown.
+    /// a.txt, in work, 1 of 2".
+    fn refine_with(&mut self, filter: Option<Filter>) -> Vec<Effect> {
         let Some(search) = self.searching.current.as_mut() else {
-            return effects;
+            return Vec::new();
         };
         search.refine = filter;
-        let total = search.hits.len();
         let refined = search.refine.is_some();
-        let rows = match self.searching.current.as_ref() {
-            Some(search) => self.result_rows(search),
-            None => Vec::new(),
-        };
-        let shown = rows.len();
-        if let Some(list) = self.results_list_mut() {
-            list.set_rows(rows);
-            list.move_focus(Move::Home);
-        }
-        let line = if refined {
-            format!("Refined: {shown} of {total} shown")
+        let hits = search.hits.len();
+        // The rows the owner removed are not among those that could show.
+        let left = search
+            .hits
+            .iter()
+            .filter(|hit| !search.removed.contains(&hit.id()))
+            .count();
+        let shown = self.results_rebuilt(None);
+        self.results_focus_moved();
+        let line = if self.results_panel_over().is_some() {
+            let line = if refined {
+                format!(
+                    "Refined: {} of {} shown.",
+                    grouped(shown as u64),
+                    grouped(left as u64)
+                )
+            } else {
+                format!("Refine off. {} shown.", grouped(shown as u64))
+            };
+            self.then_focused_row(&line)
+        } else if refined {
+            format!("Refined: {shown} of {hits} shown")
         } else {
-            format!("Refine off, {total} shown")
+            format!("Refine off, {hits} shown")
         };
-        effects.push(Effect::Redraw(Redraw::All));
-        effects.push(self.say(Message::info(line)));
-        effects
+        vec![Effect::Redraw(Redraw::All), self.say(Message::info(line))]
     }
 
     /// The focus moved in the results: its file is checked after a short
     /// rest, and an action that waited for its check is let go.
     pub(super) fn results_focus_moved(&mut self) {
-        if self.results_on_top() {
+        if self.results_row().is_some() {
             self.searching.stale_at = Some(self.now());
         }
         self.drop_moved_waiting();
@@ -2571,10 +2664,10 @@ impl App {
         }
         self.searching.stale_at = None;
         // While an action waits, its own check says what there is to say.
-        if !self.results_on_top() || self.searching.waiting.is_some() {
+        if self.searching.waiting.is_some() {
             return;
         }
-        let Some(row) = self.top_row_id() else {
+        let Some(row) = self.results_row() else {
             return;
         };
         let Some(hit) = self.hit_of(&row) else {
@@ -2618,7 +2711,7 @@ impl App {
         if search.stale.insert(row.clone(), freshness) == Some(freshness) {
             return Vec::new();
         }
-        let focused = self.results_on_top() && self.top_row_id().as_deref() == Some(row.as_str());
+        let focused = self.results_row().as_deref() == Some(row.as_str());
         match freshness.words(&name) {
             Some(words) if focused => vec![self.say(Message::info(words))],
             _ => Vec::new(),
@@ -2644,6 +2737,19 @@ impl App {
     /// aside until it closes.
     pub(super) fn take_park_on_open(&mut self) -> bool {
         std::mem::take(&mut self.searching.park_on_open)
+    }
+
+    /// The panel whose results list the viewer opening now came from.
+    pub(super) fn take_over_list(&mut self) -> Option<Side> {
+        self.searching.over_list.take()
+    }
+
+    /// No viewer that opens from now on came from the results: the read of
+    /// the one that did failed, or another file is read instead.
+    pub(super) fn forget_viewed_from(&mut self) {
+        self.searching.park_on_open = false;
+        self.searching.over_list = None;
+        self.searching.view_line = None;
     }
 
     /// The line a result opening in the viewer goes to.

@@ -67,6 +67,9 @@ mod privacy;
 // list (alpha 7, lane RP0).
 mod results_commands;
 mod results_panel;
+// Reading from that list: Enter, View, Refine, Remove, the Actions list
+// (alpha 7, lane RP3b).
+mod results_panel_reads;
 // The check of an action's files just before it (alpha 7, lane RP1).
 mod result_targets;
 // Lane RP1b: a file changed since it was listed.

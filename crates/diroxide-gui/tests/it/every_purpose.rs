@@ -1465,6 +1465,14 @@ fn first_scenarios() -> Vec<(&'static str, &'static str, Open)> {
             rig.press("shift+f10");
             Some(rig)
         }),
+        ("ResultsHereMenu", "Actions on the results", |root| {
+            let mut rig = window(root, |_| {});
+            rig.run("search.largest");
+            wait(&mut rig);
+            rig.run("search.results-here");
+            rig.press("shift+f10");
+            Some(rig)
+        }),
         ("SaveSearchName", "Save the search", |root| {
             let mut rig = window(root, |_| {});
             saved_search(&mut rig);

@@ -990,6 +990,14 @@ impl App {
                 }
                 None => Vec::new(),
             },
+            Purpose::ResultsHereMenu => match row.and_then(|r| CommandId::new(r).ok()) {
+                Some(id) => {
+                    let mut effects = self.close_top();
+                    effects.extend(self.dispatch(&Command::new(id)));
+                    effects
+                }
+                None => Vec::new(),
+            },
             Purpose::SelectKind(side) => match row {
                 Some(row) => self.select_kind_chosen(side, &row),
                 None => Vec::new(),
