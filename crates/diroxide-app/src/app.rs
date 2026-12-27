@@ -56,6 +56,7 @@ mod search_tools;
 // The trash browser (lane A3).
 mod trash_ui;
 // Search, its dialog and its results (W3a).
+mod result_targets;
 mod searching;
 mod select;
 // Selection on the filter language (W3a).
@@ -464,6 +465,25 @@ pub enum AppEvent {
         row: String,
         /// Whether its file is as the list says.
         freshness: diroxide_search::Freshness,
+    },
+    /// The targets of an action on the results were checked (alpha 7, lane
+    /// RP1): one answer for them all.
+    TargetsChecked {
+        /// The search or list they are of.
+        search: u64,
+        /// The check's number, from [`Request::CheckTargets`].
+        token: u64,
+        /// Each file, with whether it is gone, changed, could not be
+        /// checked, or is as listed.
+        results: Vec<(Place, diroxide_search::Freshness)>,
+    },
+    /// The check of an action's targets has taken about a second and goes
+    /// on (alpha 7, lane RP1); sent once a check.
+    TargetsSlow {
+        /// The search or list they are of.
+        search: u64,
+        /// The check's number.
+        token: u64,
     },
     /// The files a panel's content filter asked about were read (W3a):
     /// those that matched, or why not.
@@ -2156,7 +2176,16 @@ impl App {
                 row,
                 freshness,
             } => self.stale_checked(search, row, freshness),
-            AppEvent::Answer { dialog, answer } => self.answer(dialog, answer),
+            AppEvent::TargetsChecked {
+                search,
+                token,
+                results,
+            } => self.targets_checked(search, token, results),
+            AppEvent::TargetsSlow { search, token } => self.targets_slow(search, token),
+            AppEvent::Answer { dialog, answer } => {
+                self.drop_waiting();
+                self.answer(dialog, answer)
+            }
             AppEvent::Problem(message) => vec![self.say(message)],
             AppEvent::Plugin(event) => self.plugin_event(*event),
             AppEvent::Component(event) => self.component_event(*event),
@@ -2228,6 +2257,7 @@ impl App {
     }
 
     fn dispatch_command(&mut self, command: &Command) -> Vec<Effect> {
+        self.command_over_waiting(&command.id);
         if command.id != ids::SAY_STATUS
             && command.id != ids::LIST_UP
             && command.id != ids::LIST_DOWN

@@ -100,6 +100,10 @@ These are for people who build diroxide; the program itself does not change.
 - A command chosen in the palette or a menu over a results list acts on the results, as its key does. Before, it closed the results and ran on the panel beneath, so Move to trash could act on a file you had not heard. A command that is not for the results is refused, and the list stays: "Not over the results. Escape closes them."
 - In a collection's list and a label's list, the Actions list's trash row does what the trash key does, and says so: "Remove from collection" and "Take the label off". Before, it moved the real file to the trash.
 - In those two lists the trash key acts on the marked items, or on the focused one when none is marked. Before, it ignored the marks. The row now focused is said after the count, or "List is empty." One Undo puts a label back on every item it was taken off.
+- Copy, Move, Move to the trash and Delete for good on search results check every file first. When one is gone, nothing is done to any of them: "3 of 5 are gone. Nothing was done. First: notes.txt." For the only one: "Gone: notes.txt. Nothing was done." Before, a gone file you had not rested on was found only by the job, and one you had rested on was left out with no word. The same holds for a collection's list and a label's list, where the trash key still takes gone items out.
+- The rows of gone files say "gone" right after the name, and your marks and the focus stay.
+- View and Edit on a result check its file first too.
+- A check that takes about a second says "Checking 500 files. Escape stops." Escape then stops the check and not the list: "Check stopped. Nothing was done."
 
 ## 0.1.0-alpha.6
 

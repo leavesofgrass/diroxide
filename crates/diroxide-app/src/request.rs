@@ -851,6 +851,21 @@ pub enum Request {
         /// The result.
         hit: Box<diroxide_search::SearchHit>,
     },
+    /// Check every target of an action on the results just before it, on
+    /// one worker, stopping the check before (alpha 7, lane RP1); answered
+    /// once, as [`AppEvent::TargetsChecked`](crate::AppEvent::TargetsChecked),
+    /// with [`AppEvent::TargetsSlow`](crate::AppEvent::TargetsSlow) when it
+    /// takes about a second.
+    CheckTargets {
+        /// The search or list the targets are of.
+        search: u64,
+        /// The check's number, so an older answer is dropped.
+        token: u64,
+        /// The targets, one hit for each file.
+        hits: Vec<diroxide_search::SearchHit>,
+    },
+    /// Stop the check of an action's targets: it sends no answer.
+    StopTargetCheck,
     /// Read the files of a panel's folder for its content filter, on a
     /// worker (W3a): the filter is run over the folder alone, and the
     /// names it matched come back as
