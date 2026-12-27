@@ -253,6 +253,14 @@ impl ListModel {
         true
     }
 
+    /// Adds rows at the end, for a list that grows while it shows: the
+    /// rows there are neither built again nor moved, and the focus and the
+    /// marks stay where they are. The first rows of an empty list put the
+    /// focus on the first of them. The ids are the caller's to keep apart.
+    pub fn extend_rows(&mut self, rows: Vec<ListRow>) {
+        self.rows.extend(rows);
+    }
+
     /// Replaces the rows. The listed row must never lie (plan section
     /// 5.2): marks travel by row id, never by position, so a new row is
     /// marked when the row with its id was marked (or it comes marked); the
@@ -523,6 +531,27 @@ mod tests {
         assert!(!l.set_row(1, ListRow::new("z", "z")));
         assert!(!l.set_row(9, ListRow::new("a", "a")));
         assert_eq!(l.rows()[1].id, "b");
+    }
+
+    #[test]
+    fn rows_added_at_the_end_leave_the_others_the_focus_and_the_marks() {
+        let mut l = list(&[]);
+        l.extend_rows(Vec::new());
+        assert_eq!(l.focus_index(), None);
+        l.extend_rows(vec![ListRow::new("a", "a"), ListRow::new("b", "b")]);
+        assert_eq!(l.focus_index(), Some(0));
+        l.move_focus(Move::To(1));
+        l.toggle_selected();
+        let held: Vec<*const u8> = l.rows().iter().map(|row| row.id.as_ptr()).collect();
+        for n in 0..100 {
+            l.extend_rows(vec![ListRow::new(format!("new-{n}"), "new")]);
+        }
+        assert_eq!(l.len(), 102);
+        assert_eq!(l.rows()[101].id, "new-99");
+        assert_eq!(l.focus_index(), Some(1));
+        assert_eq!(l.selected_ids(), vec!["b"]);
+        let now: Vec<*const u8> = l.rows()[..2].iter().map(|row| row.id.as_ptr()).collect();
+        assert_eq!(now, held, "the rows there are the same ones");
     }
 
     #[test]
