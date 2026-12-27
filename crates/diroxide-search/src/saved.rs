@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use diroxide_core::filter::{FilterError, FilterOptions};
 use diroxide_core::names::display_name;
-use diroxide_core::{CaseRule, Clock, Place, Timestamp, UtcOffset};
+use diroxide_core::{CaseRule, Clock, EntryKind, Place, Timestamp, UtcOffset};
 use diroxide_vfs::{OpContext, Registry, VfsError};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -467,9 +467,10 @@ pub fn file_name_for(name: &str) -> String {
 /// Whether a stored row's file is still as it was.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Freshness {
-    /// There, with the same size and time.
+    /// There, with the same size and time; a folder, there and still a
+    /// folder.
     Fresh,
-    /// There, but its size or time changed.
+    /// There, but its size or time changed, or it is another kind now.
     Changed,
     /// Gone since the list was made.
     Gone,
@@ -498,7 +499,9 @@ impl Freshness {
 
 /// The stale rule for one stored row (a search result, a collection
 /// item): its file is read once, when the row takes focus and before an
-/// action, and compared with what the list holds.
+/// action, and compared with what the list holds. A folder's size and time
+/// are not compared: its time moves whenever something inside it changes,
+/// and the time Windows lists for it can lag behind.
 pub fn stale_check(hit: &SearchHit, registry: &Registry, ctx: &OpContext) -> Freshness {
     let Ok(provider) = registry.resolve(&hit.place) else {
         return Freshness::Unknown;
@@ -506,8 +509,9 @@ pub fn stale_check(hit: &SearchHit, registry: &Registry, ctx: &OpContext) -> Fre
     match provider.stat(&hit.place, ctx) {
         Ok(now) => {
             let same = now.kind == hit.entry.kind
-                && (hit.entry.size.is_none() || now.size == hit.entry.size)
-                && (hit.entry.modified.is_none() || now.modified == hit.entry.modified);
+                && (now.kind == EntryKind::Folder
+                    || (hit.entry.size.is_none() || now.size == hit.entry.size)
+                        && (hit.entry.modified.is_none() || now.modified == hit.entry.modified));
             if same {
                 Freshness::Fresh
             } else {
