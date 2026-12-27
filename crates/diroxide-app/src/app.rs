@@ -471,8 +471,7 @@ pub enum AppEvent {
     TargetsChecked {
         /// The search or list they are of.
         search: u64,
-        /// The check's number, from
-        /// [`Request::CheckTargets`](crate::Request::CheckTargets).
+        /// The check's number, from [`Request::CheckTargets`].
         token: u64,
         /// Each file, with whether it is gone, changed, could not be
         /// checked, or is as listed.
