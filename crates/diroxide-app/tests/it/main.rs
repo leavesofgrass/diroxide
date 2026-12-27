@@ -68,6 +68,8 @@ mod privacy;
 mod results_commands;
 // The check of an action's files just before it (alpha 7, lane RP1).
 mod result_targets;
+// Lane RP1b: a file changed since it was listed.
+mod changed_targets;
 // Search inside archives (alpha 7, lane SA1).
 mod search_archives;
 mod search_archives_actions;

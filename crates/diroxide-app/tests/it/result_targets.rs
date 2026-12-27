@@ -226,15 +226,24 @@ fn the_only_target_gone_is_named_and_one_that_came_back_is_not_refused() {
         f.s.clock.advance(1);
         let effects = f.s.app.app_tick();
         assert!(f.s.run(effects).is_empty());
-        // Checked again at each press, not remembered.
-        fs::write(f.work.join("notes.txt"), b"notes").unwrap();
+        // Checked again at each press, not remembered. The new file is
+        // not the one listed: all but Copy say so first (lane RP1b).
+        fs::write(f.work.join("notes.txt"), b"notes, again").unwrap();
+        if key != "f5" {
+            assert_eq!(
+                f.s.key(key),
+                ["Changed since listed: notes.txt. Press again to go on."]
+            );
+            f.nothing_done();
+            assert_eq!(first_details(&f.s)[0].1, "changed");
+        }
         f.goes_on(key, 1);
         assert_ne!(first_details(&f.s)[0].1, "gone");
     }
 }
 
 #[test]
-fn a_changed_file_goes_on_and_its_row_still_says_so_later() {
+fn a_copy_of_a_changed_file_goes_on_and_its_row_still_says_so_later() {
     let mut f = open();
     search(&mut f.s, "notes*");
     fs::write(f.work.join("notes.txt"), b"other words").unwrap();
@@ -286,17 +295,20 @@ fn an_untouched_folder_and_untouched_rows_of_one_file_are_as_listed() {
             assert_eq!(state, Freshness::Fresh, "{}", hit.place);
         }
     };
-    // Folders nothing was written into. One just written into can read as
-    // changed on Windows: the listing's time for it lags behind its own
-    // (docs/known-limits.md).
+    // Folders just written into: on Windows the listing's time for one can
+    // lag behind its own, so a folder's time is not compared (lane RP1b).
     for name in ["Quiet one", "Quiet two"] {
         fs::create_dir(f.work.join(name)).unwrap();
+        fs::write(f.work.join(name).join("crow.txt"), b"caw").unwrap();
     }
     let folders = "Quiet* and kind folder";
     search(&mut f.s, folders);
     f.s.key("ctrl+a");
     let (_, _, hits) = check_asked(&mut f.s, "f5").unwrap();
     assert_eq!(hits.len(), 2);
+    fresh(&hits);
+    // Written into after the search too.
+    fs::write(f.work.join("Quiet one").join("new.txt"), b"caw").unwrap();
     fresh(&hits);
     f.s.key("escape");
     f.s.key("escape");
