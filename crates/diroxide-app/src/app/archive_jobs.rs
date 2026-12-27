@@ -244,6 +244,10 @@ impl App {
                 return vec![Effect::Redraw(Redraw::JobsLine), self.say(message)];
             }
         };
+        if let Some(why) = self.list_job_lost(job) {
+            self.request(Request::DropArchiveJob(job));
+            return self.list_job_let_go(job, why);
+        }
         if let ArchivePlan::Unpack { plan: unpack, .. } = plan.as_ref() {
             if let Some(refusal) = unpack.refusal() {
                 self.flows.remove(&job);
@@ -311,6 +315,10 @@ impl App {
     /// its flow does not confirm (a copy out with the copy question off).
     fn confirm_archive(&mut self, plan: Box<ArchivePlan>) -> Vec<Effect> {
         let job = plan.job();
+        if let Some(why) = self.list_job_lost(job) {
+            self.request(Request::DropArchiveJob(job));
+            return self.list_job_let_go(job, why);
+        }
         let confirm = self.flows.get(&job).is_none_or(|flow| flow.confirm);
         // Into a folder hidden under a list: asked whatever the settings
         // say, and named.
@@ -368,9 +376,13 @@ impl App {
 
     /// Runs a confirmed archive job, exactly as planned.
     pub(super) fn run_archive(&mut self, plan: ArchivePlan) -> Vec<Effect> {
+        let job = plan.job();
+        if let Some(why) = self.list_job_lost(job) {
+            self.request(Request::DropArchiveJob(job));
+            return self.list_job_let_go(job, why);
+        }
         let line = start_line(&plan);
         let now = self.now();
-        let job = plan.job();
         let kind = plan.job_request().kind;
         self.jobs.begin(job, kind, line.clone(), now);
         if let ArchivePlan::Pack { plan: pack, .. } = &plan

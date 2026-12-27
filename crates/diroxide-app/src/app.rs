@@ -2050,6 +2050,7 @@ impl App {
         self.note_job_tabs();
         self.follow_cursor();
         self.follow_results_row();
+        effects.extend(self.check_lost_said());
         self.follow_type_checks();
         effects.extend(self.follow_columns());
         self.mark_requests(effects)
@@ -2263,6 +2264,7 @@ impl App {
         self.note_job_tabs();
         self.follow_cursor();
         self.follow_results_row();
+        effects.extend(self.check_lost_said());
         self.follow_type_checks();
         effects.extend(self.follow_columns());
         self.mark_requests(effects)

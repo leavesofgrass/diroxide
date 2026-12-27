@@ -67,6 +67,8 @@ mod privacy;
 // list (alpha 7, lane RP0).
 mod results_commands;
 mod results_panel;
+// Copy, Move and Move to the trash from that list (alpha 7, lane RP4).
+mod results_panel_jobs;
 // Reading from that list: Enter, View, Refine, Remove, the Actions list
 // (alpha 7, lane RP3b).
 mod results_panel_reads;

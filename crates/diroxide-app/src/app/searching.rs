@@ -30,7 +30,7 @@ use std::sync::Arc;
 use diroxide_core::filter::{Filter, Lookup};
 use diroxide_core::format::{count, grouped};
 use diroxide_core::{
-    Command, CommandId, DialogId, Effect, Entry, JobKind, JobRequest, Key, KeyCode, Layer,
+    Command, CommandId, DialogId, Effect, Entry, JobId, JobKind, JobRequest, Key, KeyCode, Layer,
     ListModel, ListRow, Message, Move, Place, Redraw, Side, Timestamp,
 };
 use diroxide_search::{
@@ -40,8 +40,8 @@ use diroxide_search::{
 
 use super::archive_jobs::members_of;
 use super::result_targets::{
-    CHECK_STOPPED, CheckedTargets, Heard, Hits, Stand, TargetAction, Waiting, Whereabouts,
-    checking_line, places_once, state_word,
+    CHECK_STOPPED, CheckedTargets, Heard, Hits, ListJob, LostCheck, Stand, TargetAction, Waiting,
+    Whereabouts, checking_line, places_once, state_word,
 };
 use super::{App, Open, Purpose, Then};
 use crate::commands::ids;
@@ -84,6 +84,17 @@ const DELETE_MIXED: &str = "Cannot delete members and files together.";
 
 /// Search locked archives when the last search skipped none.
 const NO_LOCKED: &str = "No locked archives in this search.";
+
+/// The row the focus goes to when the rows `gone` leave a list: the first
+/// one left from the row `from` on, else the nearest one left before it.
+fn next_left(list: &ListModel, from: Option<usize>, gone: &HashSet<String>) -> Option<String> {
+    let (above, below) = list.rows().split_at(from.unwrap_or(0).min(list.len()));
+    below
+        .iter()
+        .chain(above.iter().rev())
+        .find(|row| !gone.contains(&row.id))
+        .map(|row| row.id.clone())
+}
 
 /// How one locked archive's search went (alpha 7, lane SA2).
 #[derive(Clone, Debug)]
@@ -255,8 +266,14 @@ pub(super) struct SearchState {
     /// as it was last looked at: another one is checked after a rest.
     row_on: Option<RowOn>,
     /// A command let a waiting action of a panel list go, and nothing said
-    /// so yet: said when the command also left the list.
-    check_lost: bool,
+    /// so yet: said at the end of the command or event.
+    check_lost: Option<LostCheck>,
+    /// The jobs that began on a results list in a panel (alpha 7, lane
+    /// RP4), good while their flow is there.
+    list_jobs: HashMap<JobId, ListJob>,
+    /// The jobs planned while a results list hid their panel's folder, a
+    /// Retry too: they never touch that folder's marks.
+    over_list_jobs: HashSet<JobId>,
     /// The action waiting while its targets are checked (alpha 7, lane
     /// RP1): one at a time.
     waiting: Option<Waiting>,
@@ -1883,8 +1900,20 @@ impl App {
         if in_panel && *id == ids::CANCEL && self.dialogs.is_empty() {
             return;
         }
+        let refined = self
+            .searching
+            .current
+            .as_ref()
+            .is_some_and(|search| search.refine.is_some());
+        let lost = in_panel.then(|| LostCheck {
+            search: waiting.search,
+            job: matches!(waiting.action, TargetAction::Job(_)),
+            list_changed: *id == ids::SEARCH_REMOVE_ROW || (refined && *id == ids::FILTER_CLEAR),
+        });
         self.drop_waiting();
-        self.searching.check_lost = in_panel;
+        // A move of the cursor says its row, and only that.
+        let moves = matches!(super::route(id), Some(super::Action::Focus(_)));
+        self.searching.check_lost = lost.filter(|lost| lost.list_changed || !moves);
     }
 
     /// Forgets the "Press again to go on." he heard: the next press of its
@@ -1934,12 +1963,27 @@ impl App {
     /// Whether this is the press that would go on, too soon after "Press
     /// again to go on." was said for the owner to have heard it: a held key
     /// or a quick double press. It does nothing, and the line stands.
-    fn pressed_too_soon(&self, id: &CommandId) -> bool {
+    fn pressed_too_soon(&self, id: &CommandId, stand: Option<&Stand>) -> bool {
         self.searching.heard.as_ref().is_some_and(|heard| {
             heard.command == *id
                 && millis_between(heard.said_at, self.now()) < PRESS_AGAIN_AFTER_MS
-                && self.results_stand().as_ref() == Some(&heard.stand)
+                && stand == Some(&heard.stand)
         })
+    }
+
+    /// What every command on the results goes through first, in the dialog
+    /// and in a panel alike (alpha 7, lane RP4): another command lets a
+    /// waiting action go and forgets "Press again to go on."; a second
+    /// press of the one that waits, or the press that would go on but came
+    /// too soon, does nothing. Whether this press does nothing.
+    pub(super) fn results_press_held(&mut self, id: &CommandId, stand: Option<&Stand>) -> bool {
+        self.command_over_waiting(id);
+        self.command_over_heard(id);
+        self.searching
+            .waiting
+            .as_ref()
+            .is_some_and(|w| w.command == *id)
+            || self.pressed_too_soon(id, stand)
     }
 
     /// The check of the waiting action takes long: said once, so the wait
@@ -1979,6 +2023,7 @@ impl App {
         // The focused row's own check, held while the action waited.
         self.results_focus_moved();
         if !self.still_stands(&waiting) {
+            self.note_lost(&waiting);
             return Vec::new();
         }
         let checked = CheckedTargets::new(std::mem::take(&mut waiting.targets), results);
@@ -1996,16 +2041,22 @@ impl App {
             self.searching.heard = Some(Heard::new(&waiting, &checked, now));
             return effects;
         }
-        let focused = waiting.stand.focused.and_then(|row| self.hit_of(&row));
+        let focused = waiting.stand.focused.as_deref();
+        let focused = focused.and_then(|row| self.hit_of(row));
         match (waiting.action, focused) {
             (TargetAction::Job(kind), _) => match checked.gone_line() {
                 Some(line) => effects.push(self.say(Message::error(line))),
-                None => effects.extend(self.result_job_checked(
-                    kind,
-                    waiting.side,
-                    checked.into_places(),
-                    waiting.destination,
-                )),
+                None => {
+                    let places = checked.into_places();
+                    let before: HashSet<JobId> = self.flows.keys().copied().collect();
+                    effects.extend(self.result_job_checked(
+                        kind,
+                        waiting.side,
+                        places.clone(),
+                        waiting.destination,
+                    ));
+                    self.note_list_job(kind, &waiting.stand, places, &before);
+                }
             },
             (_, Some(hit)) if !checked.in_state(Freshness::Gone).is_empty() => {
                 effects.extend(self.gone_since(&hit));
@@ -2100,26 +2151,21 @@ impl App {
     /// was asked for: by its key, from the Actions list, the palette or a
     /// menu (alpha 7, lane RP0). `None` when it has no meaning there.
     fn results_command(&mut self, id: &CommandId) -> Option<Vec<Effect>> {
-        self.command_over_waiting(id);
-        self.command_over_heard(id);
-        if self
-            .searching
-            .waiting
-            .as_ref()
-            .is_some_and(|w| w.command == *id)
-            || self.pressed_too_soon(id)
-        {
+        let stand = self.results_stand();
+        if self.results_press_held(id, stand.as_ref()) {
             return Some(Vec::new());
         }
         let effects = match id {
             id if *id == ids::VIEW => self.check_focused_then(id, TargetAction::View),
             id if *id == ids::EDIT => self.check_focused_then(id, TargetAction::Edit),
-            id if *id == ids::COPY => self.result_job(id, JobKind::Copy),
-            id if *id == ids::MOVE => self.result_job(id, JobKind::Move),
+            id if *id == ids::COPY => self.result_job(id, JobKind::Copy, stand),
+            id if *id == ids::MOVE => self.result_job(id, JobKind::Move, stand),
             id if *id == ids::TRASH && self.labeled_label().is_some() => self.unlabel_result(),
             id if *id == ids::TRASH && self.list_collection().is_some() => self.uncollect_result(),
-            id if *id == ids::TRASH => self.result_job(id, JobKind::Trash),
-            id if *id == ids::DELETE_PERMANENTLY => self.result_job(id, JobKind::DeletePermanently),
+            id if *id == ids::TRASH => self.result_job(id, JobKind::Trash, stand),
+            id if *id == ids::DELETE_PERMANENTLY => {
+                self.result_job(id, JobKind::DeletePermanently, stand)
+            }
             id if *id == ids::SELECT_TOGGLE => self.toggle_result_mark(),
             id if [ids::SELECT_ALL, ids::SELECT_NONE, ids::SELECT_INVERT].contains(id) => {
                 self.mark_all_results(id)
@@ -2453,12 +2499,7 @@ impl App {
             return Vec::new();
         };
         let gone = list.freeze().ids;
-        let (above, below) = list.rows().split_at(list.focus_index().unwrap_or(0));
-        let next = below
-            .iter()
-            .chain(above.iter().rev())
-            .find(|row| !gone.contains(&row.id))
-            .map(|row| row.id.clone());
+        let next = next_left(list, list.focus_index(), &gone.iter().cloned().collect());
         let line = match gone.as_slice() {
             [] => return self.no_results_line(),
             [row] => {
@@ -2525,13 +2566,19 @@ impl App {
         }
     }
 
-    /// The copy, move and trash keys on the results, marked or focused:
-    /// every file is checked first, and the job is planned when none is
-    /// gone. What is refused for members of archives, and a move into an
-    /// archive, is refused before any file is read, so no line asks for
-    /// another press of a key that would be refused.
-    fn result_job(&mut self, id: &CommandId, kind: JobKind) -> Vec<Effect> {
-        let Some(stand) = self.results_stand() else {
+    /// The copy, move and trash keys on the results, marked or focused, in
+    /// the dialog or in a panel, as they stand: every file is checked
+    /// first, and the job is planned when none is gone. What is refused for
+    /// members of archives, and a move into an archive, is refused before
+    /// any file is read, so no line asks for another press of a key that
+    /// would be refused.
+    pub(super) fn result_job(
+        &mut self,
+        id: &CommandId,
+        kind: JobKind,
+        stand: Option<Stand>,
+    ) -> Vec<Effect> {
+        let Some(stand) = stand else {
             return Vec::new();
         };
         let targets = self.result_targets(&stand.rows);
@@ -2727,10 +2774,11 @@ impl App {
     /// Lets the waiting action go when the results no longer stand as
     /// they did: something moved, so it is not what was asked for.
     fn drop_moved_waiting(&mut self) {
-        if let Some(waiting) = self.searching.waiting.as_ref()
-            && !self.still_stands(waiting)
+        if let Some(waiting) = self.searching.waiting.clone()
+            && !self.still_stands(&waiting)
         {
             self.drop_waiting();
+            self.note_lost(&waiting);
         }
     }
 

@@ -39,7 +39,9 @@
 //!   Go to a path, Home or a place list with the closing line.
 
 use diroxide_core::format::count;
-use diroxide_core::{Command, CommandId, Effect, Key, Layer, Message, Move, Place, Redraw, Side};
+use diroxide_core::{
+    Command, CommandId, Effect, JobKind, Key, Layer, Message, Move, Place, Redraw, Side,
+};
 use diroxide_plugins::lines;
 use diroxide_plugins::listers::ListerView;
 use diroxide_plugins::manifest::Selection;
@@ -253,6 +255,10 @@ impl App {
             return None;
         }
         let side = self.active;
+        // The guards of the results dialog, before any arm (lane RP4).
+        if self.shows_built_in(side, BuiltIn::Results) && self.results_here_held(&command.id) {
+            return Some(Vec::new());
+        }
         if action == Some(Action::SayOther) && self.panel(side.other()).shows_list() {
             return Some(self.say_other_list(side.other()));
         }
@@ -270,8 +276,8 @@ impl App {
         }
         let on_rows = acts_on_rows(&command.id, action);
         // The results' own commands, each by its own arm here and below:
-        // never the dialog's table, which also copies, moves and deletes
-        // (alpha 7, lane RP3b).
+        // never the dialog's table, which also edits and deletes for good
+        // (alpha 7, lanes RP3b and RP4).
         let results = built_in == Some(BuiltIn::Results);
         if results {
             if let Some(refused) = self.results_here_refuses(&command.id) {
@@ -336,6 +342,9 @@ impl App {
                 None => self.list_sort_choices(side),
             },
             Action::View if results => self.results_here_view(),
+            Action::Copy if results => self.results_here_job(&command.id, JobKind::Copy),
+            Action::Move if results => self.results_here_job(&command.id, JobKind::Move),
+            Action::Trash if results => self.results_here_job(&command.id, JobKind::Trash),
             Action::ContextMenu if results => self.results_here_menu(side),
             Action::Filter if results => self.results_here_refine(),
             Action::FilterClear if results => self.results_here_refine_off(),
@@ -370,7 +379,9 @@ impl App {
             && matches!(self.keymap.lookup(&[Layer::List], key),
                 Lookup::Command(id) if id == ids::SEARCH_PAUSE)
         {
-            self.command_over_waiting(&ids::SEARCH_PAUSE);
+            if self.results_here_held(&ids::SEARCH_PAUSE) {
+                return Some(Vec::new());
+            }
             return Some(self.results_here_pause(side));
         }
         let layers = [Layer::Panel, Layer::List, Layer::Global];
@@ -1358,15 +1369,16 @@ mod tests {
     }
 
     /// Every command for files, and those for the folder beneath, is
-    /// refused over results in words. The ones that read the rows (Enter,
-    /// View, Refine, the Actions list) are tested over a real search.
+    /// refused over results in words. The ones that work on the rows
+    /// (Enter, View, Copy, Move, Move to the trash, Refine, the Actions
+    /// list) are tested over a real search.
     #[test]
     fn no_file_command_over_results_reaches_the_folder_beneath() {
         let folder = tempfile::tempdir().unwrap();
         let mut app = with_results(folder.path());
         let routed = super::super::ROUTES
             .into_iter()
-            .filter(|(id, action)| acts_on_files(*action) && !reads_the_rows(id))
+            .filter(|(id, action)| acts_on_files(*action) && !works_on_the_rows(id))
             .map(|(id, action)| (id, Some(action)));
         let others = [
             ids::CHECKSUM,
@@ -1392,10 +1404,13 @@ mod tests {
         only_says(&mut app, &ids::SHELL_HERE, THIS_SHOWS_LIST);
     }
 
-    fn reads_the_rows(id: &CommandId) -> bool {
+    fn works_on_the_rows(id: &CommandId) -> bool {
         [
             ids::ENTER,
             ids::VIEW,
+            ids::COPY,
+            ids::MOVE,
+            ids::TRASH,
             ids::FILTER,
             ids::FILTER_CLEAR,
             ids::CONTEXT_MENU,

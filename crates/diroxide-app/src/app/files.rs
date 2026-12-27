@@ -217,6 +217,7 @@ impl App {
         then: Then,
         confirm: bool,
     ) -> Vec<Effect> {
+        self.note_job_over_list(request.id, side);
         // Delete, Rename and Make folder inside a zip rewrite it (lane AW).
         if let Some(effects) = self.rewrite_instead(side, &request, note.clone()) {
             return effects;
@@ -802,6 +803,9 @@ impl App {
                 return vec![Effect::Redraw(Redraw::JobsLine), self.say(message)];
             }
         };
+        if let Some(why) = self.list_job_lost(job) {
+            return self.list_job_let_go(job, why);
+        }
         if flow.kind == JobKind::Undo {
             self.undo.pop();
         }
@@ -837,6 +841,7 @@ impl App {
                             Then::NoTrash(question),
                             true,
                         ));
+                        self.split_list_job(job, delete, places);
                     }
                     continue;
                 }
@@ -1007,6 +1012,9 @@ impl App {
         let Some(flow) = self.flows.get(&job).cloned() else {
             return Vec::new();
         };
+        if let Some(why) = self.list_job_lost(job) {
+            return self.list_job_let_go(job, why);
+        }
         let mut effects = Vec::new();
         if plan.steps.is_empty() {
             let removed = self.flows.remove(&job);
@@ -1111,7 +1119,14 @@ impl App {
     /// Runs a confirmed plan, exactly as shown. The queue starts it now or
     /// holds it until its turn (R25, 2.2): a job that may wait says its
     /// start line when the queue lets it start, or "Queued: ..." first.
+    ///
+    /// Every way to a run comes here: Yes, the typed count, and a question
+    /// that is off. A job from a results list in a panel goes on only when
+    /// that list still stands (lane RP4).
     pub(super) fn run_plan(&mut self, plan: Plan) -> Vec<Effect> {
+        if let Some(why) = self.list_job_lost(plan.job) {
+            return self.list_job_let_go(plan.job, why);
+        }
         let line = start_line(&plan);
         let now = self.now();
         let waits = self.may_wait(&plan);
@@ -1136,6 +1151,18 @@ impl App {
             Message::status(line)
         };
         vec![Effect::Redraw(Redraw::JobsLine), self.say(message)]
+    }
+
+    /// A job from a results list in a panel whose list no longer stands:
+    /// it never runs, and `why` is said.
+    pub(super) fn list_job_let_go(&mut self, job: JobId, why: &'static str) -> Vec<Effect> {
+        self.flows.remove(&job);
+        self.list_job_ended(job);
+        self.jobs.finish(job);
+        vec![
+            Effect::Redraw(Redraw::JobsLine),
+            self.say(Message::info(why)),
+        ]
     }
 
     pub(super) fn job_progress(&mut self, job: JobId, progress: &JobProgress) -> Vec<Effect> {
@@ -1187,6 +1214,8 @@ impl App {
 
     pub(super) fn job_finished(&mut self, report: JobReport) -> Vec<Effect> {
         let flow = self.flows.remove(&report.job);
+        // What a results list in a panel is to know of its job (lane RP4).
+        let (from_list, spared) = self.list_job_ended(report.job);
         // The editors of alpha 6 say their own result lines for a job of
         // theirs, in place of the report's summary (ruling R29).
         let own_lines = self.finish_lines.is_none().then(|| {
@@ -1343,6 +1372,11 @@ impl App {
         if said_here {
             self.finish_lines = None;
         }
+        // Its rows leave the list; the end line is said whatever shows.
+        let text = match &from_list {
+            Some(entry) => self.list_job_rows(entry, &report, text),
+            None => text,
+        };
         let message = if clean {
             Message::done(text)
         } else {
@@ -1373,9 +1407,11 @@ impl App {
             .filter_map(|(place, _)| place.name().map(str::to_owned))
             .collect();
         // A job on the trash's own rows leaves the marks of the folder
-        // beneath the list as they were (lane LP1).
-        let beneath = matches!(report.kind, JobKind::Restore | JobKind::Purge)
-            && self.panel(side).shows_list();
+        // beneath the list as they were (lane LP1), and so does one from a
+        // results list, also when that list is left by now (lane RP4).
+        let beneath = spared
+            || (matches!(report.kind, JobKind::Restore | JobKind::Purge)
+                && self.panel(side).shows_list());
         if report.kind != JobKind::MakeFolder
             && report.kind != JobKind::Rename
             && !elsewhere
@@ -1393,7 +1429,7 @@ impl App {
             // new name, but not in a tab the job did not begin in.
             let new_name = added
                 .as_ref()
-                .filter(|_| each != side || !elsewhere)
+                .filter(|_| each != side || !(elsewhere || spared))
                 .filter(|(folder, _)| {
                     super::archive_jobs::folder_member(&place).as_ref() == Some(folder)
                 })
