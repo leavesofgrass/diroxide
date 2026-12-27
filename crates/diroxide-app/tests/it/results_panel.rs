@@ -28,11 +28,11 @@ const NOT_THIS: &str = "Not for this list yet.";
 pub struct Fixture {
     pub dir: tempfile::TempDir,
     pub work: PathBuf,
-    trash: Arc<TestTrash>,
+    pub trash: Arc<TestTrash>,
     pub s: Session,
 }
 
-fn open_with(settings: Settings) -> Fixture {
+pub fn open_with(settings: Settings) -> Fixture {
     let dir = temp();
     let work = fixture(dir.path());
     let out = dir.path().join("out");
@@ -637,9 +637,9 @@ fn f1_says_what_works_here_first() {
         "Space marks",
         "F2 pauses the search",
         "leaves the list",
-        "Enter opens, F3 views, Shift+F10 lists actions. ",
-        "Files are not copied or changed here yet",
-        "Search results opens the dialog",
+        "Enter opens, F3 views, F5 copies, F6 moves, ",
+        "F8 moves to the trash, Shift+F10 lists actions. ",
+        "Edit and Delete for good: Search results opens the dialog",
     ] {
         assert!(first.contains(words), "{words}: {first}");
     }
@@ -676,6 +676,9 @@ const ROUTED: &[&str] = &[
     "search.results-here",
     "search.pause",
     "file.view",
+    "file.copy",
+    "file.move",
+    "file.trash",
     "file.context-menu",
     "view.filter",
     "view.filter-clear",
@@ -685,6 +688,7 @@ const ROUTED: &[&str] = &[
 const LEAVES: &[&str] = &["panel.enter", "search.show-in-folder"];
 /// Refused in words, nothing done.
 const REFUSED: &[&str] = &[
+    "edit.undo",
     "panel.show-in-other",
     "panel.this-in-other",
     "archive.open-as",
@@ -714,12 +718,9 @@ const REFUSED: &[&str] = &[
     "select.next-rows",
     "select.restore",
     "file.edit",
-    "file.copy",
-    "file.move",
     "file.copy-to",
     "file.move-to",
     "folder.make",
-    "file.trash",
     "file.delete-permanently",
     "file.rename",
     "file.duplicate",
@@ -917,7 +918,6 @@ const PASSED: &[&str] = &[
     "view.focus-mode",
     "view.full-screen",
     "app.problems",
-    "edit.undo",
     "jobs.history",
     "go.volumes",
     "volumes.browse-here",
@@ -1016,7 +1016,8 @@ const PASSED: &[&str] = &[
     "app.tasks",
 ];
 
-const LINES: [&str; 5] = [
+const LINES: [&str; 6] = [
+    "Undo is not run over a list. Leave it first.",
     FOLDER,
     ROW,
     NOT_HERE,
@@ -1027,7 +1028,7 @@ const LINES: [&str; 5] = [
 #[test]
 fn every_command_of_the_catalog_is_routed_refused_or_passed_on_purpose() {
     let lists = [ROUTED, LEAVES, REFUSED, PASSED];
-    assert_eq!(lists.map(<[&str]>::len), [30, 2, 213, 112]);
+    assert_eq!(lists.map(<[&str]>::len), [33, 2, 211, 111]);
     let mut unlisted = Vec::new();
     for info in CATALOG.iter() {
         let id = info.id.as_str();
@@ -1077,20 +1078,17 @@ fn every_command_of_the_catalog_is_routed_refused_or_passed_on_purpose() {
 /// The refusals with the runtime at work: nothing reaches a file, the
 /// trash or the folder beneath, whatever way they are asked for.
 #[test]
-fn file_commands_do_nothing_by_key_palette_or_menu() {
+fn what_is_refused_does_nothing_by_key_palette_or_menu() {
     let mut f = Fixture::in_panel();
     f.s.key("ctrl+a");
     let before = f.beneath();
-    for key in ["f4", "f5", "f6", "delete", "shift+delete"] {
+    for key in ["f4", "shift+delete"] {
         assert_eq!(f.s.key(key), [ROW], "{key}");
     }
     assert_eq!(f.s.key("f7"), [FOLDER]);
     assert_eq!(f.s.key("ctrl+f"), [FOLDER]);
     for id in [
         ids::EDIT,
-        ids::COPY,
-        ids::MOVE,
-        ids::TRASH,
         ids::DELETE_PERMANENTLY,
         ids::VIEW_PICTURE,
         ids::VIEWER_HEX,

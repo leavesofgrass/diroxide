@@ -10,10 +10,15 @@ use std::collections::{HashMap, HashSet};
 
 use diroxide_core::format::{count, grouped};
 use diroxide_core::{CommandId, DialogId, JobKind, ListModel, Place, Side, Timestamp};
+use diroxide_ops::JobReport;
 use diroxide_search::{Freshness, SearchHit};
 
 /// Said when Escape stops a check: nothing was done.
 pub(super) const CHECK_STOPPED: &str = "Check stopped. Nothing was done.";
+/// Said when an action from a results list in a panel is let go because
+/// the list is not the one he acted on any more: its rows left it, or
+/// another search took its place (alpha 7, lane RP4).
+pub(super) const LIST_CHANGED: &str = "The list changed. Nothing was done.";
 
 /// A list's hits in arrival order, and where each row's hit is, so a row
 /// is found without a walk over them all. Hits are only added, or all
@@ -154,6 +159,77 @@ pub(super) struct Waiting {
     pub side: Side,
     /// The other panel's folder then: where a copy or a move goes.
     pub destination: Place,
+}
+
+/// An action of a panel list that was let go before its check answered,
+/// and nothing said so yet (alpha 7, lane RP4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct LostCheck {
+    /// The search its rows were of.
+    pub search: u64,
+    /// Whether it was a file job, which is never let go in silence, or
+    /// View.
+    pub job: bool,
+    /// Whether rows left the list, or came back to it, so it is not the
+    /// list he acted on.
+    pub list_changed: bool,
+}
+
+/// A copy, a move or a move to the trash that began on a results list in a
+/// panel (alpha 7, lane RP4). What comes after the job reads this, never
+/// the job's own kind: a copy into a zip and a member moved to the trash
+/// are both rewrites. Good while the job's flow is there.
+#[derive(Clone, Debug)]
+pub(super) struct ListJob {
+    /// The search its rows were of.
+    pub search: u64,
+    /// The command pressed.
+    pub kind: JobKind,
+    /// The files it acts on.
+    pub places: Vec<Place>,
+    /// The panel of the list.
+    pub side: Side,
+    /// Its tab.
+    pub tab: u64,
+    /// The row under the cursor when the command was pressed.
+    pub focused: Option<String>,
+}
+
+impl ListJob {
+    /// The files whose rows leave the list now that the job ended: moved
+    /// or trashed, by the command he pressed. A file that failed or was
+    /// skipped stays, and so does a folder that still holds one.
+    pub(super) fn gone(&self, report: &JobReport) -> HashSet<Place> {
+        if !matches!(self.kind, JobKind::Move | JobKind::Trash) {
+            return HashSet::new();
+        }
+        // A change inside a zip is done whole or not at all, and its
+        // report names the files kept in it, not the ones taken out.
+        if report.kind == JobKind::Rewrite {
+            let whole = report.failed.is_empty() && report.skipped.is_empty() && !report.cancelled;
+            return if whole {
+                self.places.iter().cloned().collect()
+            } else {
+                HashSet::new()
+            };
+        }
+        let done: HashSet<&Place> = report.done.iter().collect();
+        let mut stays: HashSet<Place> = HashSet::new();
+        for (place, _) in report.failed.iter().chain(&report.skipped) {
+            let mut up = Some(place.clone());
+            while let Some(place) = up {
+                up = place.parent();
+                if !stays.insert(place) {
+                    break;
+                }
+            }
+        }
+        self.places
+            .iter()
+            .filter(|place| done.contains(place) && !stays.contains(place))
+            .cloned()
+            .collect()
+    }
 }
 
 /// The last "Press again to go on.", once it was said: a Move, a Move to

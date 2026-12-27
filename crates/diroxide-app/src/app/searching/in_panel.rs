@@ -17,19 +17,30 @@
 //! - **Reading (lane RP3b).** Enter, View, Refine, Show in its folder,
 //!   Remove from results and the Actions list act on the rows here as in
 //!   the dialog, each by its own arm of `panel_list_dispatch`.
-//! - **Refusals.** Nothing over the list changes a file yet, and nothing
-//!   reaches the folder hidden beneath.
+//! - **File commands (lane RP4).** Copy, Move and Move to the trash act on
+//!   the rows by the dialog's own guards ([`App::results_press_held`],
+//!   [`App::result_job`]). A job that began here is noted in a table of its
+//!   own; the list is looked at again when its plan arrives and at Yes
+//!   ([`App::list_job_lost`]), and what comes after it reads that table.
+//! - **Refusals.** Every other command that changes a file is refused, Undo
+//!   too, and nothing reaches the folder hidden beneath.
+
+use std::collections::HashSet;
 
 use diroxide_config::Layout;
 use diroxide_core::format::grouped;
 use diroxide_core::{
-    Command, CommandId, Effect, ListModel, ListRow, Message, Move, Place, Redraw, Side,
+    Command, CommandId, Effect, JobId, JobKind, ListModel, ListRow, Message, Move, Place, Redraw,
+    Side,
 };
+use diroxide_ops::JobReport;
 
 use super::super::plugin_lists::THIS_SHOWS_LIST;
-use super::super::result_targets::{CHECK_STOPPED, TargetAction, Whereabouts};
+use super::super::result_targets::{
+    CHECK_STOPPED, LIST_CHANGED, ListJob, LostCheck, Stand, TargetAction, Waiting, Whereabouts,
+};
 use super::super::{App, Purpose};
-use super::{ListKind, RowOn, STOPPED_UNLISTED};
+use super::{ListKind, RowOn, STOPPED_UNLISTED, next_left};
 use crate::commands::ids;
 use crate::dialog::Dialog;
 use crate::list_over::{BuiltIn, BuiltInList, BuiltInRow, ResultsReplaced};
@@ -43,10 +54,17 @@ const NOT_THIS_LIST: &str = "Not for this list yet.";
 /// Said for what works on the results in the dialog and not here yet.
 const NOT_IN_A_PANEL: &str = "Not in a panel yet. Search results opens the dialog.";
 
+/// Said for Undo: it asks nothing, and could change the folder beneath
+/// the list, which he cannot see.
+const NO_UNDO_HERE: &str = "Undo is not run over a list. Leave it first.";
+
 /// The commands that act on the rows of a results list in a panel.
-const ON_THE_ROWS: [CommandId; 7] = [
+const ON_THE_ROWS: [CommandId; 10] = [
     ids::ENTER,
     ids::VIEW,
+    ids::COPY,
+    ids::MOVE,
+    ids::TRASH,
     ids::FILTER,
     ids::FILTER_CLEAR,
     ids::CONTEXT_MENU,
@@ -142,6 +160,25 @@ impl Sink<'_> {
         if !row.is_some_and(|row| list.focus_id(row)) {
             list.move_focus(Move::Home);
         }
+    }
+
+    /// Where the focus goes when a job's rows leave the list: the row after
+    /// the first of them, else the one before it. When he moved to another
+    /// row since the command, and that row stays, the focus stays with him.
+    /// `then` is the row it was on when the command was pressed.
+    fn next_after(&self, gone: &HashSet<String>, then: Option<&str>) -> Option<String> {
+        let list = match self {
+            Sink::Dialog(list) => &**list,
+            Sink::Panel(list) => list.list(),
+        };
+        if let Some(on) = list.focused()
+            && !gone.contains(&on.id)
+            && Some(on.id.as_str()) != then
+        {
+            return Some(on.id.clone());
+        }
+        let first = list.rows().iter().position(|row| gone.contains(&row.id));
+        next_left(list, first, gone)
     }
 
     pub(super) fn retitle(&mut self, title: String) {
@@ -423,12 +460,15 @@ impl App {
         let opens = self.keys_and_words(&[
             (ids::ENTER, "opens"),
             (ids::VIEW, "views"),
+            (ids::COPY, "copies"),
+            (ids::MOVE, "moves"),
+            (ids::TRASH, "moves to the trash"),
             (ids::CONTEXT_MENU, "lists actions"),
         ]);
         if !opens.is_empty() {
             help.push_str(&format!(" {}.", opens.join(", ")));
         }
-        help.push_str(" Files are not copied or changed here yet: Search results opens the dialog");
+        help.push_str(" Edit and Delete for good: Search results opens the dialog");
         help
     }
 
@@ -490,7 +530,7 @@ impl App {
             .as_ref()
             .is_some_and(|w| matches!(w.stand.at, Whereabouts::Panel { .. }));
         let dropped = self.drop_waiting() && in_panel;
-        if !std::mem::take(&mut self.searching.check_lost) && !dropped {
+        if self.searching.check_lost.take().is_none() && !dropped {
             return Vec::new();
         }
         vec![self.say(Message::info(CHECK_STOPPED))]
@@ -509,20 +549,88 @@ impl App {
             self.searching.row_on = on;
         }
         self.drop_moved_waiting();
+        self.forget_left_heard();
     }
 
-    /// The end of a command that let a waiting action go: said when it also
-    /// left the list by a way that did not say it (another tab, the
-    /// dialog). A command that stays on the list is quiet, as in the
-    /// dialog.
-    pub(in crate::app) fn check_lost_said(&mut self) -> Vec<Effect> {
-        if self.results_side() == Some(self.active) && !self.in_preview() {
-            self.searching.check_lost = false;
+    /// Forgets the "Press again to go on." said over a list in a panel once
+    /// that list is not under his hands as it was then: another row, a
+    /// dialog or the viewer over it, the other panel, another tab, another
+    /// list. The next press says the line again (lane RP4).
+    fn forget_left_heard(&mut self) {
+        let Some(heard) = self.searching.heard.as_ref() else {
+            return;
+        };
+        let Whereabouts::Panel { side, .. } = heard.stand.at else {
+            return;
+        };
+        if self.results_panel_over() != Some(side)
+            || self.in_tree()
+            || self.results_stand().as_ref() != Some(&heard.stand)
+        {
+            self.forget_heard();
         }
-        if !self.searching.check_lost {
+    }
+
+    /// Keeps that a waiting action of a panel list was let go by something
+    /// other than a command: a dialog that opened, rows that left. A move
+    /// of the cursor over the list is not noted, since the row it goes to
+    /// is said.
+    pub(super) fn note_lost(&mut self, waiting: &Waiting) {
+        if !matches!(waiting.stand.at, Whereabouts::Panel { .. }) {
+            return;
+        }
+        let same_search = self
+            .searching
+            .current
+            .as_ref()
+            .is_some_and(|search| search.id == waiting.search);
+        let rows_there = self.results_side().is_none_or(|side| {
+            let list = self.panel(side).shown_list();
+            let shown: HashSet<&str> = list.rows().iter().map(|row| row.id.as_str()).collect();
+            waiting
+                .stand
+                .rows
+                .iter()
+                .all(|row| shown.contains(row.as_str()))
+        });
+        let list_changed = !same_search || !rows_there;
+        if !list_changed && self.results_panel_over() == Some(waiting.side) {
+            return;
+        }
+        self.searching.check_lost = Some(LostCheck {
+            search: waiting.search,
+            job: matches!(waiting.action, TargetAction::Job(_)),
+            list_changed,
+        });
+    }
+
+    /// The end of a command or an event that let a waiting action go. The
+    /// list changed: said so. A command left the list by a way that did not
+    /// say it (another tab, the dialog), or let a file job go: "Check
+    /// stopped. Nothing was done." Quiet when only View waited and he
+    /// stays on the list, and when the next action waits already.
+    pub(in crate::app) fn check_lost_said(&mut self) -> Vec<Effect> {
+        let Some(lost) = self.searching.check_lost.take() else {
+            return Vec::new();
+        };
+        let same_search = self
+            .searching
+            .current
+            .as_ref()
+            .is_some_and(|search| search.id == lost.search);
+        if lost.list_changed || !same_search {
+            return vec![self.say(Message::info(LIST_CHANGED))];
+        }
+        let on_the_list = self.results_side() == Some(self.active) && !self.in_preview();
+        if on_the_list && (!lost.job || self.searching.waiting.is_some()) {
             return Vec::new();
         }
-        self.check_stopped_said()
+        self.check_stopped_said_now()
+    }
+
+    fn check_stopped_said_now(&mut self) -> Vec<Effect> {
+        self.drop_waiting();
+        vec![self.say(Message::info(CHECK_STOPPED))]
     }
 
     fn results_row_on(&self) -> Option<RowOn> {
@@ -630,24 +738,18 @@ impl App {
 
     /// Why a command that runs over the other lists is refused over the
     /// results; `None` for any other. Find files would search the folder
-    /// hidden beneath; the locked archives belong to the dialog so far.
-    /// A second press of the command whose check waits does nothing.
+    /// hidden beneath, and Undo would change it unheard; the locked
+    /// archives belong to the dialog so far.
     pub(in crate::app) fn results_here_refuses(&mut self, id: &CommandId) -> Option<Vec<Effect>> {
         if let Some(replaced) = self.results_replaced(self.active)
             && ON_THE_ROWS.contains(id)
         {
             return Some(vec![self.say(Message::warning(replaced.to_string()))]);
         }
-        if self
-            .searching
-            .waiting
-            .as_ref()
-            .is_some_and(|waiting| waiting.command == *id)
-        {
-            return Some(Vec::new());
-        }
         let line = if *id == ids::FIND {
             THIS_SHOWS_LIST
+        } else if *id == ids::UNDO {
+            NO_UNDO_HERE
         } else if *id == ids::SEARCH_LOCKED {
             NOT_IN_A_PANEL
         } else {
@@ -697,6 +799,185 @@ impl App {
         self.remove_results()
     }
 
+    // ---- The file commands (lane RP4) ----
+
+    /// What a press over a results list in the active panel goes through
+    /// before anything else, as in the dialog. Whether it does nothing.
+    pub(in crate::app) fn results_here_held(&mut self, id: &CommandId) -> bool {
+        let stand = self.results_here_stand();
+        self.results_press_held(id, stand.as_ref())
+    }
+
+    /// Where the results stand, only when that is the list in the active
+    /// panel with nothing over it.
+    fn results_here_stand(&self) -> Option<Stand> {
+        let side = self.results_panel_over().filter(|_| !self.in_tree())?;
+        self.results_stand()
+            .filter(|stand| matches!(stand.at, Whereabouts::Panel { side: on, .. } if on == side))
+    }
+
+    /// Copy, Move and Move to the trash over a results list: the marked
+    /// rows, or the focused one, by the dialog's own checks. Never the
+    /// folder beneath: with no list to act on, nothing is done.
+    pub(in crate::app) fn results_here_job(
+        &mut self,
+        id: &CommandId,
+        kind: JobKind,
+    ) -> Vec<Effect> {
+        match self.results_here_stand() {
+            Some(stand) => self.result_job(id, kind, Some(stand)),
+            None => vec![self.say(Message::warning(THIS_SHOWS_LIST))],
+        }
+    }
+
+    /// Notes the job that a checked command of a panel list began, if one
+    /// did: the flow that was not there before.
+    pub(super) fn note_list_job(
+        &mut self,
+        kind: JobKind,
+        stand: &Stand,
+        places: Vec<Place>,
+        before: &HashSet<JobId>,
+    ) {
+        let Whereabouts::Panel { side, tab } = stand.at else {
+            return;
+        };
+        let Some(job) = self.flows.keys().find(|job| !before.contains(job)).copied() else {
+            return;
+        };
+        let flows = &self.flows;
+        self.searching
+            .list_jobs
+            .retain(|job, _| flows.contains_key(job));
+        self.searching.list_jobs.insert(
+            job,
+            ListJob {
+                search: stand.search,
+                kind,
+                places,
+                side,
+                tab,
+                focused: stand.focused.clone(),
+            },
+        );
+    }
+
+    /// Part of a list's job goes on as a job of its own: the files on a
+    /// drive with no trash, deleted for good if he says yes. They leave the
+    /// first job's files.
+    pub(in crate::app) fn split_list_job(&mut self, job: JobId, into: JobId, places: &[Place]) {
+        let Some(first) = self.searching.list_jobs.get_mut(&job) else {
+            return;
+        };
+        let mut second = first.clone();
+        first.places.retain(|place| !places.contains(place));
+        second.places = places.to_vec();
+        self.searching.list_jobs.insert(into, second);
+    }
+
+    /// Why a job that began on a results list in a panel does not go on:
+    /// the list changed, or he left it. `None` when it still stands, and
+    /// for every other job. Asked when its plan arrives and at Yes, so he
+    /// acts only on rows that are still in front of him.
+    pub(in crate::app) fn list_job_lost(&self, job: JobId) -> Option<&'static str> {
+        let entry = self.searching.list_jobs.get(&job)?;
+        let search = self
+            .searching
+            .current
+            .as_ref()
+            .filter(|search| search.id == entry.search);
+        let Some(search) = search else {
+            return Some(LIST_CHANGED);
+        };
+        let here = self.active == entry.side
+            && self.results_side() == Some(entry.side)
+            && self.panel(entry.side).tab_id() == entry.tab
+            && self.viewing.is_none()
+            && !self.in_preview()
+            && !self.in_tree();
+        if !here {
+            return Some(CHECK_STOPPED);
+        }
+        let shown: HashSet<&Place> = self
+            .panel(entry.side)
+            .shown_list()
+            .rows()
+            .iter()
+            .filter_map(|row| search.hits.get(&row.id))
+            .map(|hit| &hit.place)
+            .collect();
+        let all_there = entry.places.iter().all(|place| shown.contains(place));
+        (!all_there).then_some(LIST_CHANGED)
+    }
+
+    /// A job was planned while a results list hid this panel's folder: a
+    /// Retry from the Jobs list, or the list's own.
+    pub(in crate::app) fn note_job_over_list(&mut self, job: JobId, side: Side) {
+        if self.results_side() == Some(side) {
+            self.searching.over_list_jobs.insert(job);
+        }
+    }
+
+    /// A job ended: what the list it began on is to know, taken once, and
+    /// whether the folder beneath a list keeps its marks and its cursor.
+    pub(in crate::app) fn list_job_ended(&mut self, job: JobId) -> (Option<ListJob>, bool) {
+        let entry = self.searching.list_jobs.remove(&job);
+        let over = self.searching.over_list_jobs.remove(&job);
+        let spared = over || entry.is_some();
+        (entry, spared)
+    }
+
+    /// The end line of a job from a results list in a panel: the rows of
+    /// what was moved or trashed leave the list, whichever shows it now,
+    /// and the row then focused is said after the line when that list is
+    /// under his hands. The line alone in every other case; it is never
+    /// left out.
+    pub(in crate::app) fn list_job_rows(
+        &mut self,
+        entry: &ListJob,
+        report: &JobReport,
+        line: String,
+    ) -> String {
+        let gone = entry.gone(report);
+        let Some(search) = self
+            .searching
+            .current
+            .as_mut()
+            .filter(|search| search.id == entry.search)
+        else {
+            return line;
+        };
+        let rows: HashSet<String> = search
+            .hits
+            .iter()
+            .filter(|hit| gone.contains(&hit.place))
+            .map(|hit| hit.id())
+            .filter(|id| !search.removed.contains(id))
+            .collect();
+        if rows.is_empty() {
+            return line;
+        }
+        search.removed.extend(rows.iter().cloned());
+        let waiting = self.searching.waiting.as_ref().map(|waiting| LostCheck {
+            search: waiting.search,
+            job: matches!(waiting.action, TargetAction::Job(_)),
+            list_changed: true,
+        });
+        let next = self
+            .results_sink()
+            .and_then(|sink| sink.next_after(&rows, entry.focused.as_deref()));
+        self.results_rebuilt(next.as_deref());
+        self.results_focus_moved();
+        // A check that waited for the rows as they were: said so.
+        if waiting.is_some() && self.searching.waiting.is_none() {
+            self.searching.check_lost = waiting;
+        }
+        if self.results_panel_over().is_none() || self.in_tree() {
+            return line;
+        }
+        self.then_focused_row(&line)
+    }
+
     /// From a results list to a file's folder: the list closes first, by
     /// its one way out, also when that folder is the one beneath it. Only
     /// then does the folder's cursor move, and the folder's line is said.
@@ -743,6 +1024,9 @@ impl App {
         let rows: Vec<ListRow> = [
             (has_rows, ids::VIEW, "View"),
             (has_rows, ids::SEARCH_SHOW_IN_FOLDER, "Show in its folder"),
+            (has_rows, ids::COPY, "Copy to other panel"),
+            (has_rows, ids::MOVE, "Move to other panel"),
+            (has_rows, ids::TRASH, "Move to the trash"),
             (true, ids::FILTER, "Refine"),
             (refined, ids::FILTER_CLEAR, "Clear refine"),
             (has_rows, ids::SEARCH_REMOVE_ROW, "Remove from results"),

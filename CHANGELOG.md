@@ -85,11 +85,14 @@ These are for people who build diroxide; the program itself does not change.
 - F2 and Escape now reach every list that is looked up: Largest items below here and Newest files, in the dialog and in a panel, and a label's items and a script's list. These have no count while they run: "Paused.", "Searching again." and "Stopped. Nothing was listed." Before, they ran to their end, and filled the list even after Escape. Another list that takes their place stops them.
 - Say status says how the search stands, then the marks and the row: "Searching, 4 found so far. 2 selected, on notes.txt, 1 of 4".
 - Enter opens the focused result, and F3 views it. Closing the viewer comes back to the list and says its row. The folder beneath keeps its cursor, even when it holds a file of the same name.
-- Shift+F10 lists the actions that work in the list: View, Show in its folder, Refine, Clear refine, Remove from results, Pause or Go on, and Search results. Show in its folder closes the list first.
+- Shift+F10 lists the actions that work in the list: View, Show in its folder, Copy to other panel, Move to other panel, Move to the trash, Refine, Clear refine, Remove from results, Pause or Go on, and Search results. Show in its folder closes the list first.
 - Refining says the count and then the row: "Refined: 2 of 4 shown." Clear filter takes it off: "Refine off. 4 shown."
 - The file under the cursor is checked after a rest, however the cursor came there. Leaving the list while View checks its file says "Check stopped. Nothing was done."
 - Remove from results, in the list and in the dialog, takes the marked rows, or the focused one, and then says the row you are on. Before, the dialog took only the focused row and did not say the next one.
-- No file is edited, copied, moved or deleted from this list yet. Those commands are refused in words, and the dialog has them.
+- F5 copies, F6 moves, and F8 or Delete moves to the trash from the list: the marked results, or the focused one. The files are checked first, as in the dialog: one that is gone stops the whole job, and a changed one is named before a Move or a Move to the trash. Nothing in the folder beneath is touched, and its cursor and marks stay.
+- What was moved or trashed leaves the list, and the end line names the row you are then on: "Moved 2 items to the trash. They can be restored. notes.txt, in work, 14 bytes, 1 of 2".
+- When the list changes while a job waits for its check or its question, nothing is done: "The list changed. Nothing was done."
+- Undo is refused over the results until you leave the list. Edit and Delete for good are refused there too, and the dialog has them.
 - Hex mode and Show picture are refused over every list in a panel. Before, over the trash, the volumes and a plugin's list they showed the file under the cursor of the hidden folder.
 - The next search closes the list. Recent files, flat views, collections, labels, duplicates and compared folders stay in the dialog: "Not for this list yet."
 

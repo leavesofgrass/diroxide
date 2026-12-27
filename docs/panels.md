@@ -172,7 +172,7 @@ A plugin can show a list of rows that are not files inside a panel, such as the 
 diroxide has three lists of its own that show inside a panel the same way: the trash, the volumes and [search results](search.md#results-in-a-panel). Trash in this panel and Volumes in this panel, in the Go menu and the palette, open them in the active panel, and you hear "Trash, 12 items, left panel" or "Volumes, 5 items, left panel". What is said above of a plugin list's keys, of leaving it and of the folder beneath it holds here too, with these differences:
 
 - Its rows are called items, and no plugin's name closes its lines.
-- A file key says "This row is in the trash. Restore it first." or "This row is a volume. Enter for actions." Over the search results View, Refine and the Actions list work, and the keys that change files say "This row is a search result." Hex mode and Show picture are refused over every list. A command that works in the folder beneath says "This panel shows a list. Open a folder first."
+- A file key says "This row is in the trash. Restore it first." or "This row is a volume. Enter for actions." Over the search results View, Copy, Move, Move to the trash, Refine and the Actions list work, and the other keys that change files say "This row is a search result." Undo is refused there until you leave the list. Hex mode and Show picture are refused over every list. A command that works in the folder beneath says "This panel shows a list. Open a folder first."
 - Leaving says "Trash list closed", "Volumes list closed" or "Results list closed", and then the folder again.
 - Volumes are not marked, and no letter jumps among them.
 - Plugin commands are refused while the active panel shows one, and no plugin is told of it.

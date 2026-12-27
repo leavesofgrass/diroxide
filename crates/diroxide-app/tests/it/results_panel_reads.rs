@@ -613,6 +613,9 @@ fn the_actions_list_holds_only_what_works_here_now() {
     let plain = [
         "View",
         "Show in its folder",
+        "Copy to other panel",
+        "Move to other panel",
+        "Move to the trash",
         "Refine",
         "Remove from results",
         "Search results",
@@ -642,6 +645,9 @@ fn the_actions_list_holds_only_what_works_here_now() {
     let running = [
         "View",
         "Show in its folder",
+        "Copy to other panel",
+        "Move to other panel",
+        "Move to the trash",
         "Refine",
         "Clear refine",
         "Remove from results",
@@ -696,10 +702,18 @@ fn every_row_of_the_actions_list_does_what_its_command_does() {
             f.s.key("enter");
             f
         };
-        // Each session has a folder of its own, whose path View says.
+        // Each session has a folder of its own, whose path View says, and
+        // finds the files in an order of its own, so the row that is the
+        // first with the refine off is not compared.
         let plain = |f: &Fixture, said: Vec<String>| -> Vec<String> {
             let top = f.dir.path().to_string_lossy().into_owned();
-            said.iter().map(|line| line.replace(&top, "TOP")).collect()
+            let off = "Refine off. 4 shown. ";
+            said.iter()
+                .map(|line| match line.strip_prefix(off) {
+                    Some(_) => off.to_owned(),
+                    None => line.replace(&top, "TOP"),
+                })
+                .collect()
         };
         let mut by_command = refined();
         let wanted = by_command.s.command(command.clone());
@@ -840,11 +854,11 @@ fn a_file_gone_or_changed_since_is_said_once() {
 // ---- What stays refused ----
 
 #[test]
-fn copy_move_delete_and_edit_from_the_new_doors_touch_nothing() {
+fn edit_and_delete_for_good_from_the_new_doors_touch_nothing() {
     let mut f = Fixture::in_panel();
     f.s.key("ctrl+a");
     let before = f.beneath();
-    for key in ["f4", "f5", "f6", "delete", "shift+delete"] {
+    for key in ["f4", "shift+delete"] {
         assert_eq!(f.s.key(key), [ROW], "{key}");
         assert_eq!(f.s.dialog(), None, "{key}");
         // Nor when a check of View waits.
