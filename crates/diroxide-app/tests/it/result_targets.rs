@@ -286,7 +286,14 @@ fn an_untouched_folder_and_untouched_rows_of_one_file_are_as_listed() {
             assert_eq!(state, Freshness::Fresh, "{}", hit.place);
         }
     };
-    search(&mut f.s, "kind folder");
+    // Folders nothing was written into. One just written into can read as
+    // changed on Windows: the listing's time for it lags behind its own
+    // (docs/known-limits.md).
+    for name in ["Quiet one", "Quiet two"] {
+        fs::create_dir(f.work.join(name)).unwrap();
+    }
+    let folders = "Quiet* and kind folder";
+    search(&mut f.s, folders);
     f.s.key("ctrl+a");
     let (_, _, hits) = check_asked(&mut f.s, "f5").unwrap();
     assert_eq!(hits.len(), 2);
@@ -298,7 +305,7 @@ fn an_untouched_folder_and_untouched_rows_of_one_file_are_as_listed() {
     f.s.key("home");
     f.s.key("down");
     f.s.key("enter");
-    for _ in 0.."kind folder".len() {
+    for _ in 0..folders.len() {
         f.s.key("backspace");
     }
     f.s.key("enter");
