@@ -555,28 +555,6 @@ fn f2_pauses_the_search_and_never_renames() {
     assert_eq!(through_menu(&mut f.s, ids::MENU_FILE, &ids::RENAME), [ROW]);
 }
 
-#[test]
-fn a_walk_that_cannot_stop_is_left_with_its_own_words() {
-    let mut f = open();
-    let effects =
-        f.s.app
-            .handle(AppEvent::Command(Command::new(ids::LARGEST_BELOW)));
-    f.s.run_quiet(effects);
-    let effects =
-        f.s.app
-            .handle(AppEvent::Command(Command::new(ids::SEARCH_RESULTS_HERE)));
-    f.s.run_quiet(effects);
-    assert!(shows(&f.s, Side::Left));
-    assert_eq!(f.s.key_quiet("f2"), ["This search cannot be paused."]);
-    let said = f.s.key_quiet("backspace");
-    assert_eq!(said[0], "Still looking. Search results opens it.");
-    assert!(within_cells(
-        &said[0],
-        "Still looking. Search results opens it."
-    ));
-    assert!(!stops(&mut f.s));
-}
-
 // ---- A new search ----
 
 #[test]

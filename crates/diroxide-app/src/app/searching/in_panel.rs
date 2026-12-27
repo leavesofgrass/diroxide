@@ -10,7 +10,8 @@
 //!   [`App::results_sink`] is what a search writes its rows into. Both ask
 //!   the list whether it is still of the current search first.
 //! - **Leaving.** Every way out of the list comes to [`App::results_left`],
-//!   which stops a running search: "Stopped at 12 found." A list that only
+//!   which stops a running search: "Stopped at 12 found.", or for a walk
+//!   with no count "Stopped. Nothing was listed." A list that only
 //!   moves (to the other panel, back to the dialog) or whose search is
 //!   replaced goes quietly, by [`App::close_results_lists`].
 //! - **Reading (lane RP3b).** Enter, View, Refine, Show in its folder,
@@ -28,7 +29,7 @@ use diroxide_core::{
 use super::super::plugin_lists::THIS_SHOWS_LIST;
 use super::super::result_targets::{CHECK_STOPPED, TargetAction, Whereabouts};
 use super::super::{App, Purpose};
-use super::{ListKind, RowOn, Search};
+use super::{ListKind, RowOn, STOPPED_UNLISTED};
 use crate::commands::ids;
 use crate::dialog::Dialog;
 use crate::list_over::{BuiltIn, BuiltInList, BuiltInRow, ResultsReplaced};
@@ -41,8 +42,6 @@ pub(super) const NO_SEARCH_YET: &str = "No search yet. Find files starts one.";
 const NOT_THIS_LIST: &str = "Not for this list yet.";
 /// Said for what works on the results in the dialog and not here yet.
 const NOT_IN_A_PANEL: &str = "Not in a panel yet. Search results opens the dialog.";
-/// Said on leaving the results of a walk that cannot be stopped.
-const STILL_LOOKING: &str = "Still looking. Search results opens it.";
 
 /// The commands that act on the rows of a results list in a panel.
 const ON_THE_ROWS: [CommandId; 7] = [
@@ -171,6 +170,22 @@ impl Sink<'_> {
             Sink::Panel(list) => list.set_running(running),
         }
     }
+
+    /// Words a list with no rows for a walk whose hits come at its end.
+    /// After a stop the panel's title says "none shown", not "none found":
+    /// what the walk found was held back.
+    fn unlisted(&mut self, words: &str, stopped: bool) {
+        match self {
+            Sink::Dialog(list) => list.set_empty_text(words),
+            Sink::Panel(list) => {
+                if stopped {
+                    list.set_running(false);
+                    list.set_held_back(true);
+                }
+                list.list_mut().set_empty_text(words);
+            }
+        }
+    }
 }
 
 /// A panel's results list, whatever search it is of.
@@ -297,6 +312,22 @@ impl App {
         }
     }
 
+    /// Words the list for a walk whose hits come at its end, while it has
+    /// none: after every change of its state, and after its rows were
+    /// built again.
+    pub(super) fn word_unlisted(&mut self) {
+        let Some(search) = self.searching.current.as_ref() else {
+            return;
+        };
+        let Some(words) = search.unlisted_words() else {
+            return;
+        };
+        let stopped = search.stopped;
+        if let Some(mut sink) = self.results_sink() {
+            sink.unlisted(words, stopped);
+        }
+    }
+
     /// Whether a first row arriving now is to be said: the panel list of
     /// the results is empty, in the active panel, with nothing over it.
     pub(super) fn first_row_wanted(&self) -> bool {
@@ -360,6 +391,9 @@ impl App {
         let mut list = BuiltInList::results(search.id, words_of(&search.title), rows, help, page);
         list.set_running(search.running);
         list.set_held_back(held_back);
+        if let Some(words) = search.unlisted_words() {
+            Sink::Panel(&mut list).unlisted(words, search.stopped);
+        }
         if let Some(stand) = &stand {
             stand.restore(list.list_mut());
         }
@@ -417,16 +451,6 @@ impl App {
         closed
     }
 
-    /// Whether Stop search ends the running search: a walk Find files or a
-    /// saved search made. The largest items and the newest files run to
-    /// their end.
-    fn can_stop(&self, search: &Search) -> bool {
-        self.searching
-            .asked
-            .as_ref()
-            .is_some_and(|(id, _)| *id == search.id)
-    }
-
     /// A list went from a panel for good, whatever took it away. When it
     /// listed the current results, an action that waited is let go, and a
     /// running search stops: "Stopped at 12 found." is said here, so the
@@ -442,12 +466,12 @@ impl App {
         let Some(search) = self.searching.current.as_ref().filter(|s| s.running) else {
             return effects;
         };
-        let line = if self.can_stop(search) {
-            let line = format!("Stopped at {} found.", grouped(search.found));
-            self.request(Request::StopSearch);
-            line
+        let found = grouped(search.found);
+        self.request(Request::StopSearch);
+        let line = if self.end_unlisted() {
+            format!("{STOPPED_UNLISTED}.")
         } else {
-            STILL_LOOKING.to_owned()
+            format!("Stopped at {found} found.")
         };
         if let Some(search) = self.searching.current.as_mut() {
             search.left = true;
@@ -535,14 +559,6 @@ impl App {
         if let Some(replaced) = self.results_replaced(side) {
             return vec![self.say(Message::warning(replaced.to_string()))];
         }
-        let fixed = self
-            .searching
-            .current
-            .as_ref()
-            .is_some_and(|search| search.running && !self.can_stop(search));
-        if fixed {
-            return vec![self.say(Message::status("This search cannot be paused."))];
-        }
         self.pause_search()
     }
 
@@ -557,11 +573,10 @@ impl App {
             return Some(vec![self.say(Message::info(CHECK_STOPPED))]);
         }
         let search = self.searching.current.as_ref()?;
-        if !search.running || !self.can_stop(search) {
+        if !search.running {
             return None;
         }
-        self.request(Request::StopSearch);
-        Some(Vec::new())
+        Some(self.stop_search())
     }
 
     /// Say Status over a results list: how the search stands with its
@@ -572,6 +587,9 @@ impl App {
         let search = self.searching.current.as_ref()?;
         if let Err(replaced) = shown.still_of(search.id) {
             return Some(replaced.to_string());
+        }
+        if let Some(words) = search.unlisted_words() {
+            return Some(format!("{words}."));
         }
         let found = grouped(search.found);
         let stopped = search.summary.as_ref().is_some_and(|s| s.cancelled);
@@ -722,14 +740,13 @@ impl App {
         let has_rows = !self.panel(side).shown_list().is_empty();
         let refined = search.refine.is_some();
         let pause = if search.paused { "Go on" } else { "Pause" };
-        let can_pause = search.running && self.can_stop(search);
         let rows: Vec<ListRow> = [
             (has_rows, ids::VIEW, "View"),
             (has_rows, ids::SEARCH_SHOW_IN_FOLDER, "Show in its folder"),
             (true, ids::FILTER, "Refine"),
             (refined, ids::FILTER_CLEAR, "Clear refine"),
             (has_rows, ids::SEARCH_REMOVE_ROW, "Remove from results"),
-            (can_pause, ids::SEARCH_PAUSE, pause),
+            (search.running, ids::SEARCH_PAUSE, pause),
             (true, ids::SEARCH_RESULTS, "Search results"),
         ]
         .into_iter()

@@ -82,6 +82,7 @@ These are for people who build diroxide; the program itself does not change.
 
 - Results in this panel, a new command in the results' Actions list, the Search menu and the palette, shows the search results as a list inside the active panel, over its folder: "Results, 4 found, left panel, name matches *.txt". Marks and focus come along. The results dialog stays as it was. The command has no key of its own.
 - Rows join the list as they are found, without a word. F2 pauses the search, Escape stops it, and leaving the list stops it too: "Stopped at 12 found." The folder beneath is as it was.
+- F2 and Escape now reach every list that is looked up: Largest items below here and Newest files, in the dialog and in a panel, and a label's items and a script's list. These have no count while they run: "Paused.", "Searching again." and "Stopped. Nothing was listed." Before, they ran to their end, and filled the list even after Escape. Another list that takes their place stops them.
 - Say status says how the search stands, then the marks and the row: "Searching, 4 found so far. 2 selected, on notes.txt, 1 of 4".
 - Enter opens the focused result, and F3 views it. Closing the viewer comes back to the list and says its row. The folder beneath keeps its cursor, even when it holds a file of the same name.
 - Shift+F10 lists the actions that work in the list: View, Show in its folder, Refine, Clear refine, Remove from results, Pause or Go on, and Search results. Show in its folder closes the list first.

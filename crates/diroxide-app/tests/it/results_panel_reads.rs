@@ -662,16 +662,21 @@ fn the_actions_list_holds_only_what_works_here_now() {
     assert!(!names_of(&rows).contains(&"Go on"), "{rows:?}");
 }
 
-/// A walk that cannot be paused has no Pause row.
+/// A walk with no count can be paused too, and its Pause row does it.
 #[test]
-fn the_actions_list_has_no_pause_for_a_walk_that_cannot_pause() {
+fn the_actions_list_pauses_a_walk_with_no_count() {
     let mut f = open();
     for id in [ids::LARGEST_BELOW, ids::SEARCH_RESULTS_HERE] {
         let effects = f.s.app.handle(AppEvent::Command(Command::new(id)));
         f.s.run_quiet(effects);
     }
     let rows = actions(&mut f.s);
-    assert!(!names_of(&rows).contains(&"Pause"), "{rows:?}");
+    assert_eq!(names_of(&rows), ["Refine", "Pause", "Search results"]);
+    f.s.app.focus_dialog_row(1);
+    let said = f.s.key_quiet("enter");
+    assert!(said.contains(&"Paused.".to_owned()), "{said:?}");
+    let rows = actions(&mut f.s);
+    assert_eq!(names_of(&rows), ["Refine", "Go on", "Search results"]);
 }
 
 #[test]

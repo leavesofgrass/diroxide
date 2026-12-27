@@ -763,8 +763,10 @@ pub enum Request {
         /// The app's clock, for the date words.
         clock: SharedClock,
     },
-    /// Look up a label's items for the results lister (W3a); answered as
-    /// [`AppEvent::LabeledFound`](crate::AppEvent::LabeledFound).
+    /// Look up a label's items, or a script's, for the results lister
+    /// (W3a); answered as
+    /// [`AppEvent::LabeledFound`](crate::AppEvent::LabeledFound). Stopping
+    /// and pausing reach it between two places.
     StatPlaces {
         /// The search's number.
         search: u64,
@@ -837,9 +839,12 @@ pub enum Request {
         /// The app's clock.
         clock: SharedClock,
     },
-    /// Stop the running search: its summary says where it stopped.
+    /// Stop the walk behind the current results. A search's summary says
+    /// where it stopped; a walk whose hits come all at its end (the largest
+    /// items, the newest files, places looked up) says nothing, and the
+    /// app has ended it already.
     StopSearch,
-    /// Hold the running search (`true`) or let it go on (`false`).
+    /// Hold that walk (`true`) or let it go on (`false`).
     PauseSearch(bool),
     /// Check a result's file when its row takes the focus (W3a); answered
     /// as [`AppEvent::StaleChecked`](crate::AppEvent::StaleChecked).

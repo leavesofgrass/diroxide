@@ -70,6 +70,9 @@ mod results_panel;
 // Reading from that list: Enter, View, Refine, Remove, the Actions list
 // (alpha 7, lane RP3b).
 mod results_panel_reads;
+// Stop and Pause on the walks whose results come at their end (alpha 7,
+// lane RP3c).
+mod results_stopping;
 // The check of an action's files just before it (alpha 7, lane RP1).
 mod result_targets;
 // Lane RP1b: a file changed since it was listed.

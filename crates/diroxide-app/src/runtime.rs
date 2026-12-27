@@ -618,7 +618,8 @@ pub struct Runtime {
     /// Stops the check of an action's targets on the results (alpha 7,
     /// lane RP1).
     target_check: CancelToken,
-    /// The running search and its control (W3a).
+    /// The walk behind the current results, whichever kind it is, and its
+    /// control (W3a): one at a time, and Stop and Pause reach it.
     search: Option<(u64, diroxide_search::SearchControl)>,
     /// The transfer queue: when a confirmed plan starts (lane A2).
     scheduler: queue::Scheduler,
@@ -1119,6 +1120,18 @@ impl Runtime {
     /// Whether workers are still busy (waiting questions do not count).
     pub fn is_busy(&self) -> bool {
         self.shared.busy.load(Ordering::SeqCst) > 0
+    }
+
+    /// The control of a walk whose hits come all at its end (the largest
+    /// items, the newest files, places looked up): it takes the place of
+    /// the walk before, which stops, a held one too (alpha 7, lane RP3c).
+    fn walk_control(&mut self, search: u64) -> diroxide_search::SearchControl {
+        if let Some((_, old)) = self.search.take() {
+            old.cancel();
+        }
+        let control = diroxide_search::SearchControl::new();
+        self.search = Some((search, control.clone()));
+        control
     }
 
     fn worker(&self, work: impl FnOnce(&Arc<Shared>) + Send + 'static) {
@@ -1912,12 +1925,16 @@ impl Runtime {
             } => self.search_locked(search, archives, *query, clock),
             Request::StatPlaces { search, places } => {
                 let registry = Arc::clone(&self.registry);
+                let control = self.walk_control(search);
                 self.worker(move |shared| {
-                    let ctx = OpContext::new();
+                    let ctx = control.op_context();
                     let mut found = Vec::new();
                     let mut missing = Vec::new();
                     let mut unreadable = 0;
                     for place in places {
+                        if held_or_stopped(&control) {
+                            break;
+                        }
                         match registry
                             .resolve(&place)
                             .and_then(|provider| provider.stat(&place, &ctx))
@@ -2019,8 +2036,8 @@ impl Runtime {
                 limit,
             } => {
                 let registry = Arc::clone(&self.registry);
+                let control = self.walk_control(search);
                 self.worker(move |shared| {
-                    let control = diroxide_search::SearchControl::new();
                     let leaf = crate::panel::place_leaf(&place);
                     let result = diroxide_search::largest_below(&place, &registry, &control, limit)
                         .map_err(|error| Message::from_error("search", &leaf, &error));
@@ -2055,8 +2072,8 @@ impl Runtime {
                 clock,
             } => {
                 let registry = Arc::clone(&self.registry);
+                let control = self.walk_control(search);
                 self.worker(move |shared| {
-                    let control = diroxide_search::SearchControl::new();
                     let leaf = scope
                         .places
                         .first()
@@ -3264,6 +3281,18 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// Work for a worker thread, with what the workers share.
 type Work = Box<dyn FnOnce(&Arc<Shared>) + Send>;
 
+/// How often a held loop looks whether it may go on.
+const HELD_LOOK: Duration = Duration::from_millis(20);
+
+/// Waits while the walk is held; whether it was stopped. For a loop here,
+/// between two places: the walks of diroxide-search have their own.
+fn held_or_stopped(control: &diroxide_search::SearchControl) -> bool {
+    while control.is_paused() && !control.is_cancelled() {
+        thread::sleep(HELD_LOOK);
+    }
+    control.is_cancelled()
+}
+
 /// Runs work on a worker thread, counted busy until it ends.
 fn spawn_worker(shared: &Arc<Shared>, work: Work) {
     let shared = Arc::clone(shared);
@@ -3359,6 +3388,79 @@ mod tests {
                 .any(|e| matches!(e, AppEvent::PlaceFacts { .. }))
         );
         assert!(runtime.poll().is_empty());
+    }
+
+    /// The three walks whose hits come at their end, over a small tree.
+    fn walks(search: u64) -> [Request; 3] {
+        [
+            Request::Largest {
+                search,
+                place: p("/a"),
+                limit: 5,
+            },
+            Request::Newest {
+                search,
+                scope: Box::new(diroxide_search::Scope::new(p("/a"))),
+                before: None,
+                clock: crate::request::SharedClock(Arc::new(diroxide_core::SystemClock::utc())),
+            },
+            Request::StatPlaces {
+                search,
+                places: vec![p("/a/x.txt"), p("/a/gone.txt")],
+            },
+        ]
+    }
+
+    /// Lane RP3c: one slot for every walk, so Stop and Pause reach it, and
+    /// the next walk ends the one before, a held one too.
+    #[test]
+    fn stop_and_pause_reach_every_walk_and_a_new_one_ends_it() {
+        for which in 0..3 {
+            for after in 0..3 {
+                let (_, mut runtime) = conflict_tree();
+                runtime.request(walks(7)[which].clone());
+                let (number, first) = runtime.search.clone().unwrap();
+                assert_eq!(number, 7);
+                runtime.request(Request::PauseSearch(true));
+                assert!(first.is_paused());
+                runtime.request(Request::PauseSearch(false));
+                assert!(!first.is_paused());
+                runtime.request(Request::PauseSearch(true));
+                runtime.request(walks(8)[after].clone());
+                assert!(first.is_cancelled(), "{which} then {after}");
+                let (number, second) = runtime.search.clone().unwrap();
+                assert_eq!(number, 8);
+                assert!(!second.is_cancelled() && !second.is_paused());
+                runtime.request(Request::StopSearch);
+                assert!(second.is_cancelled());
+                // Both threads end.
+                while !runtime.settle().is_empty() {}
+                assert!(!runtime.is_busy());
+            }
+        }
+    }
+
+    #[test]
+    fn a_held_loop_waits_until_it_may_go_on_or_is_stopped() {
+        let control = diroxide_search::SearchControl::new();
+        assert!(!held_or_stopped(&control));
+        for stop in [false, true] {
+            control.pause();
+            let (tell, told) = mpsc::channel();
+            let held = control.clone();
+            let waiting = thread::spawn(move || {
+                let _ = tell.send(held_or_stopped(&held));
+            });
+            // Nothing comes while it is held.
+            assert!(told.recv_timeout(HELD_LOOK * 5).is_err());
+            if stop {
+                control.cancel();
+            } else {
+                control.resume();
+            }
+            assert_eq!(told.recv_timeout(Duration::from_secs(30)), Ok(stop));
+            waiting.join().unwrap();
+        }
     }
 
     #[test]
