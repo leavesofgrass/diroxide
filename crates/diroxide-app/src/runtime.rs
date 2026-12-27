@@ -327,6 +327,9 @@ pub enum Handover {
     Resume,
 }
 
+/// How long a check of an action's targets may take before it is said.
+const SLOW_CHECK: Duration = Duration::from_secs(1);
+
 /// The questions workers wait on: the job that asks, and where the answer
 /// goes.
 type Asks = HashMap<AskId, (Option<JobId>, Sender<Reply>)>;
@@ -612,6 +615,9 @@ pub struct Runtime {
     archive_secrets: archive_jobs::JobSecretsMap,
     /// The arrival watch of Watch this folder (W3t): dropping it stops it.
     arrivals: Option<diroxide_ops::tracker::WatchRun>,
+    /// Stops the check of an action's targets on the results (alpha 7,
+    /// lane RP1).
+    target_check: CancelToken,
     /// The running search and its control (W3a).
     search: Option<(u64, diroxide_search::SearchControl)>,
     /// The transfer queue: when a confirmed plan starts (lane A2).
@@ -740,6 +746,7 @@ impl Runtime {
             archive_settings,
             archive_secrets: Arc::new(Mutex::new(HashMap::new())),
             arrivals: None,
+            target_check: CancelToken::new(),
             search: None,
             scheduler: queue::Scheduler::default(),
             quitting: false,
@@ -2092,6 +2099,12 @@ impl Runtime {
                     });
                 });
             }
+            Request::CheckTargets {
+                search,
+                token,
+                hits,
+            } => self.check_targets(search, token, hits),
+            Request::StopTargetCheck => self.target_check.cancel(),
             Request::FilterContents {
                 request,
                 side: _,
@@ -2264,6 +2277,47 @@ impl Runtime {
                 self.queue.push_back(failed(line));
             }
         }
+    }
+
+    /// Checks the targets of an action on the results on one worker,
+    /// stopping the check before, and answers once for them all; a check
+    /// that is stopped answers nothing. Files are read only through the
+    /// registry's providers, for their facts. A timer beside it says once
+    /// that the check goes on, even while one slow place holds it up.
+    fn check_targets(&mut self, search: u64, token: u64, hits: Vec<diroxide_search::SearchHit>) {
+        self.target_check.cancel();
+        let cancel = CancelToken::new();
+        self.target_check = cancel.clone();
+        let registry = Arc::clone(&self.registry);
+        let (done, ended) = mpsc::channel::<()>();
+        let shared = Arc::clone(&self.shared);
+        let stopped = cancel.clone();
+        thread::spawn(move || {
+            if ended.recv_timeout(SLOW_CHECK) == Err(RecvTimeoutError::Timeout)
+                && !stopped.is_cancelled()
+            {
+                shared.send(AppEvent::TargetsSlow { search, token });
+            }
+        });
+        self.worker(move |shared| {
+            let ctx = OpContext::new().with_cancel(cancel.clone());
+            let mut results = Vec::with_capacity(hits.len());
+            for hit in hits {
+                if cancel.is_cancelled() {
+                    return;
+                }
+                let state = diroxide_search::stale_check(&hit, &registry, &ctx);
+                results.push((hit.place, state));
+            }
+            drop(done);
+            if !cancel.is_cancelled() {
+                shared.send(AppEvent::TargetsChecked {
+                    search,
+                    token,
+                    results,
+                });
+            }
+        });
     }
 
     /// Starts a search on a worker, stopping the one before. Its hits go

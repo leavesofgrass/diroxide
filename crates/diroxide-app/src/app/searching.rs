@@ -39,6 +39,9 @@ use diroxide_search::{
 };
 
 use super::archive_jobs::members_of;
+use super::result_targets::{
+    CHECK_STOPPED, CheckedTargets, Hits, Stand, TargetAction, Waiting, checking_line, places_once,
+};
 use super::{App, Open, Purpose, Then};
 use crate::commands::ids;
 use crate::dialog::Dialog;
@@ -139,7 +142,8 @@ pub(super) struct Search {
     /// The start, when there is one, for the rows' "in Documents/q3".
     root: Option<Place>,
     title: String,
-    hits: Vec<SearchHit>,
+    /// The hits, each found by its row's id.
+    hits: Hits,
     running: bool,
     paused: bool,
     found: u64,
@@ -148,7 +152,7 @@ pub(super) struct Search {
     said_at: Option<Timestamp>,
     /// A refining filter on the results, with no new walk.
     refine: Option<Filter>,
-    /// The rows checked since they took the focus.
+    /// The rows checked since they took the focus, or before an action.
     stale: HashMap<String, Freshness>,
     /// The rows taken out of the list by Remove from results.
     removed: HashSet<String>,
@@ -191,6 +195,11 @@ pub(super) struct SearchState {
     park_on_open: bool,
     /// When the focus last moved on a result, for its check.
     stale_at: Option<Timestamp>,
+    /// The action waiting while its targets are checked (alpha 7, lane
+    /// RP1): one at a time.
+    waiting: Option<Waiting>,
+    /// The number of the last check of targets.
+    checks: u64,
     /// The line the viewer goes to when the result opening now has one.
     view_line: Option<u64>,
     /// The last search that can be saved, with the name offered for it.
@@ -810,7 +819,7 @@ impl App {
             id,
             root,
             title,
-            hits: Vec::new(),
+            hits: Hits::default(),
             running: true,
             paused: false,
             found: 0,
@@ -875,7 +884,7 @@ impl App {
             id,
             root,
             title,
-            hits: Vec::new(),
+            hits: Hits::default(),
             running: true,
             paused: false,
             found: 0,
@@ -921,7 +930,7 @@ impl App {
         };
         search.running = false;
         search.found = hits.len() as u64;
-        search.hits = hits;
+        search.hits = Hits::new(hits);
         if let Some((title, day)) = newest {
             search.title = title;
             search.day = day;
@@ -1011,7 +1020,7 @@ impl App {
             id,
             root: None,
             title: format!("Results: label {name}"),
-            hits: Vec::new(),
+            hits: Hits::default(),
             running: true,
             paused: false,
             found: 0,
@@ -1069,7 +1078,7 @@ impl App {
         let there = hits.len() - missing.len();
         search.running = false;
         search.found = hits.len() as u64;
-        search.hits = hits;
+        search.hits = Hits::new(hits);
         let rows = match self.searching.current.as_ref() {
             Some(search) => self.result_rows(search),
             None => Vec::new(),
@@ -1149,7 +1158,8 @@ impl App {
     }
 
     /// A result's row: the hit's words, with "missing" after the name of a
-    /// labeled item that is gone.
+    /// label's or a collection's item that is gone, and "gone" after it in
+    /// any other list, so the row is found again (alpha 7, lane RP1).
     fn result_row(search: &Search, hit: &SearchHit) -> ListRow {
         // A flat view's rows drop its own folder's name: "readme.txt, in
         // b/deep", a file directly in it its name alone (lane FA).
@@ -1166,12 +1176,14 @@ impl App {
         }
         // The list's own words after the name (alpha 5): a duplicate's
         // "oldest", a compare's status.
-        if let Some(note) = search.notes.get(&row.id) {
-            let mut details = vec![note.clone()];
-            details.extend(row.details.iter().cloned());
-            return ListRow::new(row.id, row.label).with_details(details);
+        let note = search.notes.get(&row.id);
+        if !gone && note.is_none() {
+            return row;
         }
-        row
+        let mut details: Vec<String> = gone.then(|| "gone".to_owned()).into_iter().collect();
+        details.extend(note.cloned());
+        details.extend(row.details.iter().cloned());
+        ListRow::new(row.id, row.label).with_details(details)
     }
 
     /// The results lister's list, open or parked.
@@ -1501,23 +1513,13 @@ impl App {
 
     /// The hit a results row stands for.
     fn hit_of(&self, row: &str) -> Option<SearchHit> {
-        self.searching
-            .current
-            .as_ref()?
-            .hits
-            .iter()
-            .find(|hit| hit.id() == row)
-            .cloned()
+        self.searching.current.as_ref()?.hits.get(row).cloned()
     }
 
     /// The focused result, refused in words when it is known to be gone.
     fn focused_hit(&mut self) -> Result<SearchHit, Vec<Effect>> {
         let Some(row) = self.top_row_id() else {
-            let text = match self.searching.current.as_ref() {
-                Some(search) if search.running => "Searching, nothing found yet",
-                _ => "Nothing found",
-            };
-            return Err(vec![self.say(Message::status(text))]);
+            return Err(self.no_results_line());
         };
         let gone = self
             .searching
@@ -1529,44 +1531,226 @@ impl App {
             return Err(Vec::new());
         };
         if gone {
-            let words = Freshness::Gone.words(&hit.entry.name).unwrap_or_default();
-            return Err(vec![
-                self.say(Message::error(format!("{words}. Nothing was done."))),
-            ]);
+            return Err(self.gone_since(&hit));
         }
         Ok(hit)
     }
 
-    /// The marked results, or the focused one: what an action acts on.
-    fn result_targets(&self) -> Vec<Place> {
-        let Some((_, Dialog::Choose { list, .. })) = self.dialogs.last() else {
-            return Vec::new();
+    /// Said for an action on a list with no rows.
+    fn no_results_line(&mut self) -> Vec<Effect> {
+        let text = match self.searching.current.as_ref() {
+            Some(search) if search.running => "Searching, nothing found yet",
+            _ => "Nothing found",
+        };
+        vec![self.say(Message::status(text))]
+    }
+
+    /// Enter, View, Edit and Show in its folder on a result that is gone.
+    fn gone_since(&mut self, hit: &SearchHit) -> Vec<Effect> {
+        let words = Freshness::Gone.words(&hit.entry.name).unwrap_or_default();
+        vec![self.say(Message::error(format!("{words}. Nothing was done.")))]
+    }
+
+    /// The files that rows of the current list stand for, one hit for
+    /// each file: what every file command on the results acts on. The
+    /// caller gives the row ids, so no dialog is needed.
+    fn result_targets(&self, rows: &[String]) -> Vec<SearchHit> {
+        match self.searching.current.as_ref() {
+            Some(search) => search.hits.targets(rows),
+            None => Vec::new(),
+        }
+    }
+
+    /// Where the results lister on top stands: its marked rows, or the
+    /// focused one, and its focus. `None` when it is not on top.
+    fn results_stand(&self) -> Option<Stand> {
+        if !self.results_on_top() {
+            return None;
+        }
+        let Some((dialog, Dialog::Choose { list, .. })) = self.dialogs.last() else {
+            return None;
         };
         let frozen = list.freeze();
-        let gone: HashSet<&String> = self
+        Some(Stand {
+            dialog: *dialog,
+            rows: frozen.ids,
+            focused: frozen.focused_id,
+            marked: list.selected_count(),
+        })
+    }
+
+    /// Asks for a check of an action's targets, all of them, just before
+    /// it: the action waits, and goes on in [`App::targets_checked`]. Each
+    /// action checks again, whatever an earlier check said.
+    fn check_then(
+        &mut self,
+        command: CommandId,
+        action: TargetAction,
+        stand: Stand,
+        targets: Vec<SearchHit>,
+    ) -> Vec<Effect> {
+        let Some(search) = self.searching.current.as_ref().map(|s| s.id) else {
+            return Vec::new();
+        };
+        self.searching.checks += 1;
+        let token = self.searching.checks;
+        self.request(Request::CheckTargets {
+            search,
+            token,
+            hits: targets.clone(),
+        });
+        let side = self.active;
+        self.searching.waiting = Some(Waiting {
+            token,
+            search,
+            command,
+            action,
+            targets,
+            stand,
+            side,
+            destination: self.panel(side.other()).place().clone(),
+        });
+        Vec::new()
+    }
+
+    /// Whether the results stand as they did when the waiting action was
+    /// asked for: the same list on top, the same focus and marks.
+    fn still_stands(&self, waiting: &Waiting) -> bool {
+        let same_list = self
             .searching
             .current
             .as_ref()
-            .map(|s| {
-                s.stale
-                    .iter()
-                    .filter(|(_, f)| !f.allows_action())
-                    .map(|(id, _)| id)
-                    .collect()
-            })
-            .unwrap_or_default();
-        let mut places: Vec<Place> = Vec::new();
-        for id in &frozen.ids {
-            if gone.contains(id) {
-                continue;
-            }
-            if let Some(hit) = self.hit_of(id)
-                && !places.contains(&hit.place)
+            .is_some_and(|s| s.id == waiting.search);
+        same_list && self.results_stand().as_ref() == Some(&waiting.stand)
+    }
+
+    /// Lets the waiting action go, when there is one: its answer is
+    /// dropped, and nothing is done. Whether one waited.
+    pub(super) fn drop_waiting(&mut self) -> bool {
+        if self.searching.waiting.take().is_none() {
+            return false;
+        }
+        self.request(Request::StopTargetCheck);
+        // The focused row's own check, held while the action waited.
+        self.results_focus_moved();
+        true
+    }
+
+    /// A command runs: another one than the waiting action's lets it go.
+    /// Say Status changes nothing, and a second press of the same command
+    /// does nothing.
+    pub(super) fn command_over_waiting(&mut self, id: &CommandId) {
+        if *id != ids::SAY_STATUS
+            && self
+                .searching
+                .waiting
+                .as_ref()
+                .is_some_and(|waiting| waiting.command != *id)
+        {
+            self.drop_waiting();
+        }
+    }
+
+    /// The check of the waiting action takes long: said once, so the wait
+    /// is not silent.
+    pub(super) fn targets_slow(&mut self, search: u64, token: u64) -> Vec<Effect> {
+        let targets = match self.searching.waiting.as_ref() {
+            Some(waiting)
+                if (waiting.search, waiting.token) == (search, token)
+                    && self.still_stands(waiting) =>
             {
-                places.push(hit.place);
+                waiting.targets.len()
+            }
+            _ => return Vec::new(),
+        };
+        vec![self.say(Message::info(checking_line(targets)))]
+    }
+
+    /// The waiting action's targets are checked. When the results stand as
+    /// they did, the action goes on; when a file is gone nothing is done,
+    /// for the others either, and the line says how many. A file that
+    /// changed, or that could not be checked, goes on as before.
+    pub(super) fn targets_checked(
+        &mut self,
+        search: u64,
+        token: u64,
+        results: Vec<(Place, Freshness)>,
+    ) -> Vec<Effect> {
+        let Some(waiting) = self
+            .searching
+            .waiting
+            .take_if(|w| (w.search, w.token) == (search, token))
+        else {
+            return Vec::new();
+        };
+        // The focused row's own check, held while the action waited.
+        self.results_focus_moved();
+        if !self.still_stands(&waiting) {
+            return Vec::new();
+        }
+        let checked = CheckedTargets::new(waiting.targets, results);
+        let mut effects = self.note_checked(&checked);
+        let focused = waiting.stand.focused.and_then(|row| self.hit_of(&row));
+        match (waiting.action, focused) {
+            (TargetAction::Job(kind), _) => match checked.gone_line() {
+                Some(line) => effects.push(self.say(Message::error(line))),
+                None => effects.extend(self.result_job_checked(
+                    kind,
+                    waiting.side,
+                    checked.into_places(),
+                    waiting.destination,
+                )),
+            },
+            (_, Some(hit)) if !checked.in_state(Freshness::Gone).is_empty() => {
+                effects.extend(self.gone_since(&hit));
+            }
+            (TargetAction::View, Some(hit)) => effects.extend(self.view_hit(hit)),
+            (TargetAction::Edit, Some(hit)) => effects.extend(self.edit_hit(hit)),
+            (_, None) => {}
+        }
+        effects
+    }
+
+    /// Keeps what a check found, over what an earlier one said, for every
+    /// row of each file, and draws the rows again when one is gone now or
+    /// is back. The marks and the focus stay.
+    fn note_checked(&mut self, checked: &CheckedTargets) -> Vec<Effect> {
+        let Some(search) = self.searching.current.as_mut() else {
+            return Vec::new();
+        };
+        let found = checked.by_place();
+        let mut redraw = false;
+        for hit in search.hits.iter() {
+            let Some(&state) = found.get(&hit.place) else {
+                continue;
+            };
+            let id = hit.id();
+            let before = search.stale.get(&id).copied();
+            redraw |= (before == Some(Freshness::Gone)) != (state == Freshness::Gone);
+            match state {
+                Freshness::Fresh | Freshness::Gone => {
+                    search.stale.insert(id, state);
+                }
+                // Not said here, so the row's own check says it when the
+                // focus rests on it, unless it did already.
+                Freshness::Changed | Freshness::Unknown => {
+                    if before != Some(state) {
+                        search.stale.remove(&id);
+                    }
+                }
             }
         }
-        places
+        if !redraw {
+            return Vec::new();
+        }
+        let rows = match self.searching.current.as_ref() {
+            Some(search) => self.result_rows(search),
+            None => Vec::new(),
+        };
+        if let Some(list) = self.results_list_mut() {
+            list.set_rows(rows);
+        }
+        vec![Effect::Redraw(Redraw::All)]
     }
 
     /// A key in the results lister, before the dialog's own: the panel's
@@ -1575,7 +1759,14 @@ impl App {
         if !self.results_on_top() {
             return None;
         }
+        // A letter or a click may have moved the focus since.
+        self.drop_moved_waiting();
         if key.code == KeyCode::Escape && key.mods.is_empty() {
+            // The check of a waiting action first, then the search, then
+            // the list.
+            if self.drop_waiting() {
+                return Some(vec![self.say(Message::info(CHECK_STOPPED))]);
+            }
             let running = self.searching.current.as_ref().is_some_and(|s| s.running);
             if running {
                 self.request(Request::StopSearch);
@@ -1594,15 +1785,24 @@ impl App {
     /// was asked for: by its key, from the Actions list, the palette or a
     /// menu (alpha 7, lane RP0). `None` when it has no meaning there.
     fn results_command(&mut self, id: &CommandId) -> Option<Vec<Effect>> {
+        self.command_over_waiting(id);
+        if self
+            .searching
+            .waiting
+            .as_ref()
+            .is_some_and(|w| w.command == *id)
+        {
+            return Some(Vec::new());
+        }
         let effects = match id {
-            id if *id == ids::VIEW => self.view_result(),
-            id if *id == ids::EDIT => self.edit_result(),
-            id if *id == ids::COPY => self.result_job(JobKind::Copy),
-            id if *id == ids::MOVE => self.result_job(JobKind::Move),
+            id if *id == ids::VIEW => self.check_focused_then(id, TargetAction::View),
+            id if *id == ids::EDIT => self.check_focused_then(id, TargetAction::Edit),
+            id if *id == ids::COPY => self.result_job(id, JobKind::Copy),
+            id if *id == ids::MOVE => self.result_job(id, JobKind::Move),
             id if *id == ids::TRASH && self.labeled_label().is_some() => self.unlabel_result(),
             id if *id == ids::TRASH && self.list_collection().is_some() => self.uncollect_result(),
-            id if *id == ids::TRASH => self.result_job(JobKind::Trash),
-            id if *id == ids::DELETE_PERMANENTLY => self.result_job(JobKind::DeletePermanently),
+            id if *id == ids::TRASH => self.result_job(id, JobKind::Trash),
+            id if *id == ids::DELETE_PERMANENTLY => self.result_job(id, JobKind::DeletePermanently),
             id if *id == ids::SELECT_TOGGLE => self.toggle_result_mark(),
             id if [ids::SELECT_ALL, ids::SELECT_NONE, ids::SELECT_INVERT].contains(id) => {
                 self.mark_all_results(id)
@@ -1681,6 +1881,7 @@ impl App {
         if let Some(effects) = self.results_command(id) {
             return effects;
         }
+        self.command_over_waiting(id);
         match id {
             id if *id == ids::SEARCH_LOCKED => self.search_locked(),
             // Save as collection, Collect and Remove missing items act on
@@ -1707,17 +1908,6 @@ impl App {
         };
         let ids = list.freeze().ids;
         ids.iter().filter_map(|id| self.hit_of(id)).collect()
-    }
-
-    /// The places of some rows, each once, in the list's order.
-    fn places_once(hits: &[SearchHit]) -> Vec<Place> {
-        let mut places: Vec<Place> = Vec::new();
-        for hit in hits {
-            if !places.contains(&hit.place) {
-                places.push(hit.place.clone());
-            }
-        }
-        places
     }
 
     /// A sentence about rows that left the list, then the row now
@@ -1754,7 +1944,7 @@ impl App {
         let mut effects = self.change_labels(
             side,
             crate::labels::LabelChange::Remove(label),
-            Self::places_once(&hits),
+            places_once(&hits),
             one,
         );
         // Its sentence is said below, with the row now focused after it.
@@ -1813,7 +2003,7 @@ impl App {
             return effects;
         }
         if hit.place.archive().is_some() {
-            return self.view_result();
+            return self.view_hit(hit);
         }
         let text = format!("Opening {}", hit.entry.display_name());
         vec![
@@ -1822,14 +2012,22 @@ impl App {
         ]
     }
 
-    /// The view key on a result: the viewer at the matching line, the
-    /// results put back when it closes; Next and Previous file step
-    /// through the results.
-    fn view_result(&mut self) -> Vec<Effect> {
-        let hit = match self.focused_hit() {
-            Ok(hit) => hit,
-            Err(effects) => return effects,
+    /// The view and edit keys on the focused result, whatever is marked:
+    /// its file is checked, then it opens.
+    fn check_focused_then(&mut self, id: &CommandId, action: TargetAction) -> Vec<Effect> {
+        let Some(stand) = self.results_stand() else {
+            return Vec::new();
         };
+        let targets = self.result_targets(stand.focused.as_slice());
+        if targets.is_empty() {
+            return self.no_results_line();
+        }
+        self.check_then(id.clone(), action, stand, targets)
+    }
+
+    /// A result in the viewer at the matching line, the results put back
+    /// when it closes; Next and Previous file step through the results.
+    fn view_hit(&mut self, hit: SearchHit) -> Vec<Effect> {
         if hit.entry.is_folder_like() && hit.entry.kind != diroxide_core::EntryKind::Archive {
             let text = format!("Not a file: {}, folder", hit.entry.display_name());
             return vec![self.say(Message::info(text))];
@@ -1839,17 +2037,11 @@ impl App {
             .current
             .as_ref()
             .map(|s| {
-                let mut seen: Vec<&Place> = Vec::new();
+                let mut seen: HashSet<&Place> = HashSet::new();
                 s.hits
                     .iter()
                     .filter(|h| !h.entry.is_folder_like())
-                    .filter(|h| {
-                        let fresh = !seen.contains(&&h.place);
-                        if fresh {
-                            seen.push(&h.place);
-                        }
-                        fresh
-                    })
+                    .filter(|h| seen.insert(&h.place))
                     .map(|h| crate::viewer::Sibling::new(h.place.clone(), h.entry.size))
                     .collect()
             })
@@ -1873,12 +2065,8 @@ impl App {
         self.view_place_at(place, size, siblings)
     }
 
-    /// The edit key on a result: the editor at the matching line.
-    fn edit_result(&mut self) -> Vec<Effect> {
-        let hit = match self.focused_hit() {
-            Ok(hit) => hit,
-            Err(effects) => return effects,
-        };
+    /// A result in the editor at the matching line.
+    fn edit_hit(&mut self, hit: SearchHit) -> Vec<Effect> {
         if hit.entry.is_folder_like() {
             let text = format!("Not a file: {}", hit.entry.display_name());
             return vec![self.say(Message::info(text))];
@@ -1970,28 +2158,40 @@ impl App {
         }
     }
 
-    /// The copy, move and trash keys on the results: a job on the real
-    /// files, planned and confirmed as from a panel. Copy and move go to
-    /// the other panel's folder. Members of one archive are copied by
-    /// unpacking them there, all into that folder.
-    fn result_job(&mut self, kind: JobKind) -> Vec<Effect> {
-        let sources = self.result_targets();
-        if sources.is_empty() {
-            return match self.focused_hit() {
-                Ok(_) => Vec::new(),
-                Err(effects) => effects,
-            };
+    /// The copy, move and trash keys on the results, marked or focused:
+    /// every file is checked first, and the job is planned when none is
+    /// gone. What is refused for members of archives is refused before any
+    /// file is read.
+    fn result_job(&mut self, id: &CommandId, kind: JobKind) -> Vec<Effect> {
+        let Some(stand) = self.results_stand() else {
+            return Vec::new();
+        };
+        let targets = self.result_targets(&stand.rows);
+        if targets.is_empty() {
+            return self.no_results_line();
         }
-        if let Some(refusal) = Self::members_refused(kind, &sources) {
+        if let Some(refusal) = Self::members_refused(kind, &places_once(&targets)) {
             return vec![self.say(Message::error(refusal))];
         }
-        let side = self.active;
+        self.check_then(id.clone(), TargetAction::Job(kind), stand, targets)
+    }
+
+    /// A job on the results' real files, all of them checked, planned and
+    /// confirmed as from a panel. Copy and move go to the folder the other
+    /// panel had when the key was pressed. Members of one archive are
+    /// copied by unpacking them there, all into that folder.
+    fn result_job_checked(
+        &mut self,
+        kind: JobKind,
+        side: Side,
+        sources: Vec<Place>,
+        destination: Place,
+    ) -> Vec<Effect> {
         let flat = self
             .searching
             .current
             .as_ref()
             .is_some_and(|search| search.kind == ListKind::Flat);
-        let destination = self.panel(side.other()).place().clone();
         // Into an archive: a copy adds the files to the zip, all into the
         // one folder (lane AR2). A move from results is refused below.
         if kind == JobKind::Copy && destination.kind() == diroxide_core::PlaceKind::Archive {
@@ -2130,10 +2330,21 @@ impl App {
     }
 
     /// The focus moved in the results: its file is checked after a short
-    /// rest.
+    /// rest, and an action that waited for its check is let go.
     pub(super) fn results_focus_moved(&mut self) {
         if self.results_on_top() {
             self.searching.stale_at = Some(self.now());
+        }
+        self.drop_moved_waiting();
+    }
+
+    /// Lets the waiting action go when the results no longer stand as
+    /// they did: something moved, so it is not what was asked for.
+    fn drop_moved_waiting(&mut self) {
+        if let Some(waiting) = self.searching.waiting.as_ref()
+            && !self.still_stands(waiting)
+        {
+            self.drop_waiting();
         }
     }
 
@@ -2152,7 +2363,8 @@ impl App {
             return;
         }
         self.searching.stale_at = None;
-        if !self.results_on_top() {
+        // While an action waits, its own check says what there is to say.
+        if !self.results_on_top() || self.searching.waiting.is_some() {
             return;
         }
         let Some(row) = self.top_row_id() else {
@@ -2182,11 +2394,23 @@ impl App {
         row: String,
         freshness: Freshness,
     ) -> Vec<Effect> {
+        // An action waits: its own check answers for its files, and the
+        // focused row is checked again after it, so nothing is said twice.
+        if self
+            .searching
+            .waiting
+            .as_ref()
+            .is_some_and(|w| w.search == id)
+        {
+            return Vec::new();
+        }
         let name = self.hit_of(&row).map(|h| h.entry.name).unwrap_or_default();
         let Some(search) = self.searching.current.as_mut().filter(|s| s.id == id) else {
             return Vec::new();
         };
-        search.stale.insert(row.clone(), freshness);
+        if search.stale.insert(row.clone(), freshness) == Some(freshness) {
+            return Vec::new();
+        }
         let focused = self.results_on_top() && self.top_row_id().as_deref() == Some(row.as_str());
         match freshness.words(&name) {
             Some(words) if focused => vec![self.say(Message::info(words))],
@@ -2409,7 +2633,7 @@ impl App {
             id,
             root: open.root,
             title: open.title,
-            hits,
+            hits: Hits::new(hits),
             running: open.streaming,
             paused: false,
             found,
@@ -2488,15 +2712,10 @@ impl App {
         } else {
             marked
         };
-        let mut places: Vec<Place> = Vec::new();
-        for id in &ids {
-            if let Some(hit) = self.hit_of(id)
-                && !places.contains(&hit.place)
-            {
-                places.push(hit.place);
-            }
-        }
-        places
+        let Some(search) = self.searching.current.as_ref() else {
+            return Vec::new();
+        };
+        places_once(ids.iter().filter_map(|id| search.hits.get(id)))
     }
 
     /// A command chosen in the palette or a menu over the results lister.
@@ -2551,7 +2770,7 @@ impl App {
         let Some(name) = self.list_collection() else {
             return Vec::new();
         };
-        let places = Self::places_once(&self.rows_to_take_out());
+        let places = places_once(&self.rows_to_take_out());
         if places.is_empty() {
             return Vec::new();
         }
@@ -2564,7 +2783,8 @@ impl App {
         let Some(search) = self.searching.current.as_mut() else {
             return Vec::new();
         };
-        for hit in &search.hits {
+        let places: HashSet<&Place> = places.iter().collect();
+        for hit in search.hits.iter() {
             if places.contains(&hit.place) {
                 search.removed.insert(hit.id());
             }

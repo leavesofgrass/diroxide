@@ -1,0 +1,308 @@
+//! The targets of a file command on the search results (alpha 7, lane
+//! RP1): the hits with a map from a row's id to its hit, one action that
+//! waits while its targets are checked, and what the check found.
+//!
+//! The app's side of it, which row ids an action takes and what is said,
+//! is in `searching.rs`; the reading of the files is the runtime's
+//! ([`Request::CheckTargets`](crate::Request::CheckTargets)).
+
+use std::collections::{HashMap, HashSet};
+
+use diroxide_core::format::{count, grouped};
+use diroxide_core::{CommandId, DialogId, JobKind, Place, Side};
+use diroxide_search::{Freshness, SearchHit};
+
+/// Said when Escape stops a check: nothing was done.
+pub(super) const CHECK_STOPPED: &str = "Check stopped. Nothing was done.";
+
+/// A list's hits in arrival order, and where each row's hit is, so a row
+/// is found without a walk over them all. Hits are only added, or all
+/// replaced; a row taken out of the list keeps its hit.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Hits {
+    list: Vec<SearchHit>,
+    by_id: HashMap<String, usize>,
+}
+
+impl Hits {
+    /// These hits, in this order.
+    pub(super) fn new(hits: Vec<SearchHit>) -> Self {
+        let mut all = Self::default();
+        all.extend(hits);
+        all
+    }
+
+    /// Adds hits at the end. Of two with one id, the first is the row's.
+    pub(super) fn extend(&mut self, hits: Vec<SearchHit>) {
+        for hit in hits {
+            self.by_id.entry(hit.id()).or_insert(self.list.len());
+            self.list.push(hit);
+        }
+    }
+
+    /// The hit a row stands for.
+    pub(super) fn get(&self, id: &str) -> Option<&SearchHit> {
+        self.list.get(*self.by_id.get(id)?)
+    }
+
+    pub(super) fn iter(&self) -> std::slice::Iter<'_, SearchHit> {
+        self.list.iter()
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.list.len()
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    /// The files these rows stand for, one hit for each file, in the rows'
+    /// order: two rows of one file, one for each matching line, are one
+    /// target. The first of its rows is the hit kept.
+    pub(super) fn targets(&self, ids: &[String]) -> Vec<SearchHit> {
+        let mut seen: HashSet<&Place> = HashSet::new();
+        ids.iter()
+            .filter_map(|id| self.get(id))
+            .filter(|hit| seen.insert(&hit.place))
+            .cloned()
+            .collect()
+    }
+}
+
+/// The places of some hits, each once, in their order.
+pub(super) fn places_once<'a>(hits: impl IntoIterator<Item = &'a SearchHit>) -> Vec<Place> {
+    let mut seen: HashSet<&Place> = HashSet::new();
+    hits.into_iter()
+        .filter(|hit| seen.insert(&hit.place))
+        .map(|hit| hit.place.clone())
+        .collect()
+}
+
+/// What goes on once an action's targets are checked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TargetAction {
+    /// Copy, Move, Move to the trash or Delete for good.
+    Job(JobKind),
+    /// The viewer at the match.
+    View,
+    /// The editor at the line.
+    Edit,
+}
+
+/// Where the results stood when an action was asked for. The action goes
+/// on only when they stand the same: he acts only on what he heard.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Stand {
+    /// The results lister, by its dialog: one closed and opened again is
+    /// another.
+    pub dialog: DialogId,
+    /// The marked rows, or the focused one.
+    pub rows: Vec<String>,
+    /// The focused row.
+    pub focused: Option<String>,
+    /// How many rows are marked.
+    pub marked: usize,
+}
+
+/// The one action that waits for its targets' check.
+#[derive(Clone, Debug)]
+pub(super) struct Waiting {
+    /// The check's number: an older check's answer is dropped.
+    pub token: u64,
+    /// The search or list the rows are of.
+    pub search: u64,
+    /// The command, so a second press of it is known.
+    pub command: CommandId,
+    /// What goes on.
+    pub action: TargetAction,
+    /// The files, one hit each.
+    pub targets: Vec<SearchHit>,
+    /// Where the results stood.
+    pub stand: Stand,
+    /// The panel that was active.
+    pub side: Side,
+    /// The other panel's folder then: where a copy or a move goes.
+    pub destination: Place,
+}
+
+/// An action's targets, each with what its check found.
+#[derive(Clone, Debug)]
+pub(super) struct CheckedTargets {
+    found: Vec<(SearchHit, Freshness)>,
+}
+
+impl CheckedTargets {
+    /// The targets with the answers, matched by place; a target with no
+    /// answer could not be checked.
+    pub(super) fn new(targets: Vec<SearchHit>, answers: Vec<(Place, Freshness)>) -> Self {
+        let answers: HashMap<Place, Freshness> = answers.into_iter().collect();
+        let found = targets
+            .into_iter()
+            .map(|hit| {
+                let state = answers.get(&hit.place).copied();
+                (hit, state.unwrap_or(Freshness::Unknown))
+            })
+            .collect();
+        Self { found }
+    }
+
+    /// How many files were checked.
+    pub(super) fn len(&self) -> usize {
+        self.found.len()
+    }
+
+    /// The files the check found so, in the rows' order: gone, changed,
+    /// not checkable, or as listed.
+    pub(super) fn in_state(&self, state: Freshness) -> Vec<&SearchHit> {
+        self.found
+            .iter()
+            .filter(|(_, found)| *found == state)
+            .map(|(hit, _)| hit)
+            .collect()
+    }
+
+    /// What was found, by place.
+    pub(super) fn by_place(&self) -> HashMap<&Place, Freshness> {
+        self.found
+            .iter()
+            .map(|(hit, state)| (&hit.place, *state))
+            .collect()
+    }
+
+    /// The files.
+    pub(super) fn into_places(self) -> Vec<Place> {
+        self.found.into_iter().map(|(hit, _)| hit.place).collect()
+    }
+
+    /// Why a job does nothing, when files are gone, the count first: "3 of
+    /// 5 are gone. Nothing was done. First: notes.txt." For the only
+    /// target: "Gone: notes.txt. Nothing was done."
+    pub(super) fn gone_line(&self) -> Option<String> {
+        let gone = self.in_state(Freshness::Gone);
+        let name = gone.first()?.entry.display_name();
+        if self.len() == 1 {
+            return Some(format!("Gone: {name}. Nothing was done."));
+        }
+        let are = if gone.len() == 1 { "is" } else { "are" };
+        Some(format!(
+            "{} of {} {are} gone. Nothing was done. First: {name}.",
+            grouped(gone.len() as u64),
+            grouped(self.len() as u64),
+        ))
+    }
+}
+
+/// Said once when a check takes long: "Checking 500 files. Escape stops."
+pub(super) fn checking_line(targets: usize) -> String {
+    format!(
+        "Checking {}. Escape stops.",
+        count(targets as u64, "file", "files")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use diroxide_core::format::within_cells;
+    use diroxide_core::{Entry, EntryKind};
+    use diroxide_search::ContentMatch;
+
+    use super::*;
+
+    fn hit(name: &str) -> SearchHit {
+        let place = Place::parse(&format!("fake://box/{name}")).unwrap();
+        SearchHit::new(place, Entry::new(name, EntryKind::File))
+    }
+
+    fn ids(hits: &[SearchHit]) -> Vec<String> {
+        hits.iter().map(SearchHit::id).collect()
+    }
+
+    #[test]
+    fn a_row_finds_its_hit_after_hits_are_added_and_replaced() {
+        let mut hits = Hits::new(vec![hit("a.txt"), hit("b.txt")]);
+        hits.extend(vec![hit("c.txt")]);
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            assert_eq!(hits.get(&hit(name).id()), Some(&hit(name)));
+        }
+        assert_eq!((hits.len(), hits.is_empty()), (3, false));
+        // Of two hits with one id, the first is the row's.
+        let mut again = hit("a.txt");
+        again.depth = 7;
+        hits.extend(vec![again, hit("d.txt")]);
+        assert_eq!(hits.get(&hit("a.txt").id()).unwrap().depth, 0);
+        assert_eq!(hits.get(&hit("d.txt").id()), Some(&hit("d.txt")));
+        hits = Hits::new(vec![hit("d.txt")]);
+        assert_eq!(hits.get(&hit("a.txt").id()), None);
+        assert_eq!(hits.get(&hit("d.txt").id()), Some(&hit("d.txt")));
+    }
+
+    #[test]
+    fn two_rows_of_one_file_are_one_target() {
+        let line = |number| hit("a.txt").with_line(ContentMatch::new(number, "x"), 0);
+        let rows = vec![line(1), hit("b.txt"), line(4)];
+        let hits = Hits::new(rows.clone());
+        let targets = hits.targets(&ids(&rows));
+        assert_eq!(ids(&targets), [line(1).id(), hit("b.txt").id()]);
+        assert_eq!(places_once(&rows).len(), 2);
+    }
+
+    #[test]
+    fn the_lines_say_the_count_first_and_name_the_first_gone_file() {
+        let targets: Vec<SearchHit> = ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"]
+            .map(hit)
+            .into();
+        let checked = |gone: &[&str], of: usize| {
+            let answers = targets.iter().take(of).map(|target| {
+                let state = if gone.contains(&target.entry.name.as_str()) {
+                    Freshness::Gone
+                } else {
+                    Freshness::Fresh
+                };
+                (target.place.clone(), state)
+            });
+            CheckedTargets::new(targets[..of].to_vec(), answers.collect()).gone_line()
+        };
+        assert_eq!(checked(&[], 5), None);
+        let three = checked(&["b.txt", "c.txt", "e.txt"], 5).unwrap();
+        assert_eq!(three, "3 of 5 are gone. Nothing was done. First: b.txt.");
+        assert!(within_cells(&three, "3 of 5 are gone. Nothing was done."));
+        assert_eq!(
+            checked(&["b.txt"], 5).unwrap(),
+            "1 of 5 is gone. Nothing was done. First: b.txt."
+        );
+        assert_eq!(
+            checked(&["a.txt"], 1).unwrap(),
+            "Gone: a.txt. Nothing was done."
+        );
+        assert_eq!(checking_line(500), "Checking 500 files. Escape stops.");
+        assert_eq!(checking_line(1), "Checking 1 file. Escape stops.");
+        for line in [CHECK_STOPPED, &checking_line(500)] {
+            assert!(line.chars().count() <= 40, "{line}");
+        }
+    }
+
+    #[test]
+    fn each_target_keeps_what_the_check_found() {
+        let targets: Vec<SearchHit> = ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"]
+            .map(hit)
+            .into();
+        let answers = vec![
+            (targets[3].place.clone(), Freshness::Unknown),
+            (targets[1].place.clone(), Freshness::Changed),
+            (targets[0].place.clone(), Freshness::Gone),
+            (targets[2].place.clone(), Freshness::Fresh),
+        ];
+        let checked = CheckedTargets::new(targets.clone(), answers);
+        assert_eq!(checked.in_state(Freshness::Gone), [&targets[0]]);
+        assert_eq!(checked.in_state(Freshness::Changed), [&targets[1]]);
+        assert_eq!(checked.in_state(Freshness::Fresh), [&targets[2]]);
+        // One with no answer could not be checked.
+        assert_eq!(
+            checked.in_state(Freshness::Unknown),
+            [&targets[3], &targets[4]]
+        );
+        assert_eq!(checked.by_place()[&targets[1].place], Freshness::Changed);
+        assert_eq!(checked.into_places().len(), 5);
+    }
+}
