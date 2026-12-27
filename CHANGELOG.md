@@ -80,7 +80,7 @@ These are for people who build diroxide; the program itself does not change.
 
 ### Search results in a panel
 
-- Results in this panel, a new command in the results' Actions list, the Search menu and the palette, shows the search results as a list inside the active panel, over its folder: "Results, 4 found, left panel, name matches *.txt, in work". Marks and focus come along. The results dialog stays as it was. The command has no key of its own.
+- Results in this panel, a new command in the results' Actions list, the Search menu and the palette, shows the search results as a list inside the active panel, over its folder: "Results, 4 found, left panel, name matches *.txt". Marks and focus come along. The results dialog stays as it was. The command has no key of its own.
 - Rows join the list as they are found, without a word. F2 pauses the search, Escape stops it, and leaving the list stops it too: "Stopped at 12 found." The folder beneath is as it was.
 - Say status says how the search stands, then the marks and the row: "Searching, 4 found so far. 2 selected, on notes.txt, 1 of 4".
 - Nothing opens or changes a file from this list yet. File commands, Enter, refining, Show in its folder and Remove from results are refused in words. The dialog has them.

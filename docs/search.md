@@ -315,7 +315,7 @@ Copy, Move, Move to the trash and Delete for good check every file they are abou
 
 ### Results in a panel
 
-Results in this panel shows the results as a list inside the active panel, over its folder. It is in the Actions list on the results (Shift+F10), in the Search menu after Search results, and in the palette. It has no key of its own. From the results dialog it closes the dialog, and your marks and your place come along. You hear the count and the panel first: "Results, 4 found, left panel, name matches *.txt, in work". While the search runs: "Results, searching, left panel".
+Results in this panel shows the results as a list inside the active panel, over its folder. It is in the Actions list on the results (Shift+F10), in the Search menu after Search results, and in the palette. It has no key of its own. From the results dialog it closes the dialog, and your marks and your place come along. You hear the count and the panel first: "Results, 4 found, left panel, name matches *.txt". While the search runs: "Results, searching, left panel".
 
 - Rows join at the end as they are found, without a word, and never move the focus or a mark. The first row is said once when the list was empty and you are in it.
 - The arrows, Home, End and the letters move. Space marks, Ctrl+A marks all, and rows found after that are not marked.

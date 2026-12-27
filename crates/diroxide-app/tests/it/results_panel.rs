@@ -359,12 +359,11 @@ fn the_landing_line_is_the_count_the_panel_and_what_was_searched() {
     let mut f = open();
     search(&mut f.s, "*.txt");
     let said = through_actions(&mut f.s, &ids::SEARCH_RESULTS_HERE);
-    assert_eq!(
-        said,
-        ["Results, 4 found, left panel, name matches *.txt, in work"]
-    );
+    assert_eq!(said, ["Results, 4 found, left panel, name matches *.txt"]);
     // A letter goes to a name, as in the other lists.
-    assert!(f.s.key("r")[0].starts_with("Résumé.txt, "));
+    let said = f.s.key("n");
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].starts_with("notes.txt, in work, "), "{said:?}");
 }
 
 // ---- Rows that arrive ----
