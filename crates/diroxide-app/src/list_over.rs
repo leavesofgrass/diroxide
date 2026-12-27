@@ -410,9 +410,20 @@ impl BuiltInList {
         self.word_empty();
     }
 
+    /// Changes what the search looks for, in words, for a search that
+    /// knows it only at its end (newest files, whose day it finds).
+    pub fn set_words(&mut self, words: impl Into<String>) {
+        self.of_search.words = words.into();
+    }
+
     /// The id of the row under the cursor, with no walk over the rows.
     pub fn focused_id(&self) -> Option<&str> {
         self.list.focused().map(|row| row.id.as_str())
+    }
+
+    /// Its rows, to put the marks and the focus of another list on them.
+    pub(crate) fn list_mut(&mut self) -> &mut ListModel {
+        &mut self.list
     }
 
     /// The ids of the marked rows that show, in the order of the list.

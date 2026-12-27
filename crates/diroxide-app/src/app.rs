@@ -2284,6 +2284,11 @@ impl App {
         if let Some(effects) = self.look_dispatch(command) {
             return effects;
         }
+        // Show picture would show the picture under the cursor of the
+        // folder a results list hides (alpha 7, lane RP3a).
+        if let Some(effects) = self.picture_over_results(&command.id) {
+            return effects;
+        }
         // Show picture, everywhere: the viewer and the preview keep it
         // (alpha 4, lane AE).
         if let Some(effects) = self.picture_dispatch(command) {
