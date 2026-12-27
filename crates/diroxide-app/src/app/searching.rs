@@ -185,6 +185,34 @@ pub(super) struct Search {
     /// Their list in a panel was left while the search ran: what the
     /// search still says is not said.
     left: bool,
+    /// Its hits come all at once at its end (the largest items, the newest
+    /// files, places looked up), so it has no count while it runs.
+    at_once: bool,
+    /// Such a walk was stopped, and ended here: its late answer adds no
+    /// row and says nothing, also after the results are opened again.
+    stopped: bool,
+}
+
+/// How a walk with no count stands after a stop, for its lists.
+const STOPPED_UNLISTED: &str = "Stopped. Nothing was listed";
+
+impl Search {
+    /// How a walk whose hits come at its end stands while it has none:
+    /// what its empty list says, and Say status. `None` for every other
+    /// search, and once the walk has ended by itself.
+    fn unlisted_words(&self) -> Option<&'static str> {
+        if !self.at_once {
+            None
+        } else if self.stopped {
+            Some(STOPPED_UNLISTED)
+        } else if !self.running {
+            None
+        } else if self.paused {
+            Some("Paused, nothing listed yet")
+        } else {
+            Some("Searching, nothing listed yet")
+        }
+    }
 }
 
 /// The results lister taken off the dialog stack while the viewer shows
@@ -904,6 +932,8 @@ impl App {
             notes: HashMap::new(),
             in_panel: false,
             left: false,
+            at_once: false,
+            stopped: false,
         }));
         self.searching.parked.clear();
         let list = self.results_model();
@@ -937,6 +967,10 @@ impl App {
         };
         self.keep_last_search(&title, &query);
         let id = self.begin_results(root, title);
+        if let Some(search) = self.searching.current.as_mut() {
+            // Its rows come as they are found.
+            search.at_once = false;
+        }
         self.searching.asked = Some((id, query.clone()));
         self.request(Request::Search {
             search: id,
@@ -947,7 +981,7 @@ impl App {
     }
 
     /// A new search's state, running, its results empty: returns its
-    /// number.
+    /// number. Its hits come all at its end ([`App::finish_results`]).
     pub(super) fn begin_results(&mut self, root: Option<Place>, title: String) -> u64 {
         self.searching.next += 1;
         let id = self.searching.next;
@@ -972,6 +1006,8 @@ impl App {
             notes: HashMap::new(),
             in_panel: false,
             left: false,
+            at_once: true,
+            stopped: false,
         }));
         self.searching.parked.clear();
         id
@@ -992,6 +1028,7 @@ impl App {
 
     /// Hits found all at once (the largest items, newest files): they fill
     /// the results, the end said; newest files retitle them with the day.
+    /// The late answer of a walk that was stopped changes nothing.
     pub(super) fn finish_results(
         &mut self,
         id: u64,
@@ -999,10 +1036,12 @@ impl App {
         line: String,
         newest: Option<(String, Option<diroxide_search::Day>)>,
     ) -> Vec<Effect> {
-        let Some(search) = self.searching.current.as_mut().filter(|s| s.id == id) else {
+        let current = self.searching.current.as_mut();
+        let Some(search) = current.filter(|s| s.id == id && !s.stopped) else {
             return Vec::new();
         };
         search.running = false;
+        search.paused = false;
         search.found = hits.len() as u64;
         search.hits = Hits::new(hits);
         if let Some((title, day)) = newest {
@@ -1050,12 +1089,17 @@ impl App {
     }
 
     /// A walk for the results failed: it is said, and the list stays. The
-    /// failure of a search that was left or replaced changes no list.
+    /// failure of a search that was left or replaced changes no list, and
+    /// that of one that was stopped is not said.
     pub(super) fn finish_results_failed(&mut self, id: u64, message: Message) -> Vec<Effect> {
         let Some(search) = self.searching.current.as_mut().filter(|s| s.id == id) else {
             return vec![self.say(message)];
         };
+        if search.stopped {
+            return Vec::new();
+        }
         search.running = false;
+        search.paused = false;
         if search.left {
             return Vec::new();
         }
@@ -1124,6 +1168,8 @@ impl App {
             notes: HashMap::new(),
             in_panel: false,
             left: false,
+            at_once: true,
+            stopped: false,
         }));
         self.searching.parked.clear();
         let list = self.results_model();
@@ -1142,7 +1188,7 @@ impl App {
     }
 
     /// A label's items were looked up: the ones there join the results,
-    /// the missing ones too, said so.
+    /// the missing ones too, said so. Nothing when the check was stopped.
     pub(super) fn labeled_found(
         &mut self,
         id: u64,
@@ -1150,7 +1196,8 @@ impl App {
         missing: Vec<Place>,
         unreadable: usize,
     ) -> Vec<Effect> {
-        let Some(search) = self.searching.current.as_mut().filter(|s| s.id == id) else {
+        let current = self.searching.current.as_mut();
+        let Some(search) = current.filter(|s| s.id == id && !s.stopped) else {
             return Vec::new();
         };
         let label = search.label.clone().unwrap_or_default();
@@ -1167,6 +1214,7 @@ impl App {
         }
         let there = hits.len() - missing.len();
         search.running = false;
+        search.paused = false;
         search.found = hits.len() as u64;
         search.hits = Hits::new(hits);
         let rows = match self.searching.current.as_ref() {
@@ -1200,10 +1248,10 @@ impl App {
             return ListModel::new("Results");
         };
         let mut list = ListModel::new(search.title.clone()).with_rows(self.result_rows(search));
-        list.set_empty_text(if search.running {
-            "Searching, nothing found yet"
-        } else {
-            "Nothing found"
+        list.set_empty_text(match search.unlisted_words() {
+            Some(words) => words,
+            None if search.running => "Searching, nothing found yet",
+            None => "Nothing found",
         });
         list.set_help(
             "Enter opens, the view key views at the match, the edit key edits at the line, the copy, move and trash keys act on the files, Escape stops or closes.",
@@ -1586,6 +1634,33 @@ impl App {
         effects
     }
 
+    /// Stops the running search, its list open. Find files, a flat view
+    /// and a collection end with their own line. A walk whose hits come at
+    /// its end has none to give, so it ends here and now: "Stopped. Nothing
+    /// was listed."
+    fn stop_search(&mut self) -> Vec<Effect> {
+        self.request(Request::StopSearch);
+        if !self.end_unlisted() {
+            return Vec::new();
+        }
+        let line = format!("{STOPPED_UNLISTED}.");
+        vec![Effect::Redraw(Redraw::All), self.say(Message::done(line))]
+    }
+
+    /// Ends a running walk whose hits come at its end, for a stop: nothing
+    /// it still answers counts. Whether the current search is such a walk.
+    fn end_unlisted(&mut self) -> bool {
+        let current = self.searching.current.as_mut();
+        let Some(search) = current.filter(|s| s.running && s.at_once) else {
+            return false;
+        };
+        search.stopped = true;
+        search.running = false;
+        search.paused = false;
+        self.word_unlisted();
+        true
+    }
+
     /// Pause search: the walk holds, and resumes on the same command.
     pub(super) fn pause_search(&mut self) -> Vec<Effect> {
         let Some(search) = self.searching.current.as_mut().filter(|s| s.running) else {
@@ -1593,13 +1668,18 @@ impl App {
         };
         search.paused = !search.paused;
         let paused = search.paused;
+        let at_once = search.at_once;
         let found = grouped(search.found);
         self.request(Request::PauseSearch(paused));
-        let line = if paused {
-            format!("Paused at {found} found.")
-        } else {
-            format!("Searching again, {found} found so far.")
+        let line = match (paused, at_once) {
+            (true, true) => "Paused.".to_owned(),
+            (false, true) => "Searching again.".to_owned(),
+            (true, false) => format!("Paused at {found} found."),
+            (false, false) => format!("Searching again, {found} found so far."),
         };
+        if at_once {
+            self.word_unlisted();
+        }
         vec![self.say(Message::info(line))]
     }
 
@@ -1619,6 +1699,10 @@ impl App {
             stand.restore(&mut list);
         }
         let line = match self.searching.current.as_ref() {
+            Some(search) if search.running && search.at_once => {
+                let state = if search.paused { "paused" } else { "searching" };
+                format!("{}, {state}, nothing listed yet", search.title)
+            }
             Some(search) if search.running => {
                 format!(
                     "{}, searching, {} found so far",
@@ -1670,9 +1754,11 @@ impl App {
             let text = self.panel(side).shown_list().empty_text().to_owned();
             return vec![self.say(Message::status(text))];
         }
-        let text = match self.searching.current.as_ref() {
-            Some(search) if search.running => "Searching, nothing found yet",
-            _ => "Nothing found",
+        let search = self.searching.current.as_ref();
+        let text = match search.and_then(|search| search.unlisted_words()) {
+            Some(words) => words,
+            None if search.is_some_and(|s| s.running) => "Searching, nothing found yet",
+            None => "Nothing found",
         };
         vec![self.say(Message::status(text))]
     }
@@ -1999,8 +2085,7 @@ impl App {
             }
             let running = self.searching.current.as_ref().is_some_and(|s| s.running);
             if running {
-                self.request(Request::StopSearch);
-                return Some(Vec::new());
+                return Some(self.stop_search());
             }
             return None;
         }
@@ -2412,6 +2497,7 @@ impl App {
             sink.reset_rows(rows);
             sink.focus(focus);
         }
+        self.word_unlisted();
         shown
     }
 
@@ -2803,6 +2889,9 @@ impl App {
             return None;
         }
         let search = self.searching.current.as_ref()?;
+        if let Some(words) = search.unlisted_words() {
+            return Some(format!("{words}."));
+        }
         let state = if search.paused {
             format!("Paused at {} found", grouped(search.found))
         } else if search.running {
@@ -2924,6 +3013,12 @@ impl App {
                 .current
                 .as_ref()
                 .is_some_and(|s| s.kind == ListKind::Search && !s.hits.is_empty());
+        // A list that is complete starts no walk of its own to take the
+        // place of this one, which could be held and would wait for ever.
+        let current = self.searching.current.as_ref();
+        if current.is_some_and(|s| s.running && s.at_once) {
+            self.request(Request::StopSearch);
+        }
         self.searching.next += 1;
         let id = self.searching.next;
         let mut stale = HashMap::new();
@@ -2963,6 +3058,8 @@ impl App {
             notes,
             in_panel: false,
             left: false,
+            at_once: false,
+            stopped: false,
         }));
         self.searching.parked.clear();
         if !open.streaming {
