@@ -153,6 +153,10 @@ pub(crate) struct Viewing {
     pub siblings: Vec<Sibling>,
     /// When Follow last looked for new lines.
     pub last_follow: Option<Timestamp>,
+    /// The panel whose list of search results opened it: it goes back to
+    /// that list, and the folder beneath keeps its cursor (alpha 7, lane
+    /// RP3b).
+    pub over_list: Option<Side>,
 }
 
 impl std::fmt::Debug for Viewing {
@@ -303,6 +307,7 @@ impl App {
     /// front of them unless `bytes` (the Hex command with no viewer open,
     /// the road to a picture's or a document's bytes).
     fn view_focused(&mut self, bytes: bool) -> Vec<Effect> {
+        self.forget_viewed_from();
         let side = self.active;
         let panel = self.panel(side);
         let (Some(entry), Some(place)) = (panel.focused_entry(), panel.focused_place()) else {
@@ -401,8 +406,7 @@ impl App {
             Ok(source) => source,
             Err(message) => {
                 // A result that could not open leaves the results open.
-                self.take_park_on_open();
-                self.take_view_line();
+                self.forget_viewed_from();
                 return vec![self.say(message)];
             }
         };
@@ -418,6 +422,7 @@ impl App {
                     match Viewer::from_source(place.clone(), source, options) {
                         Ok(opened) => opened,
                         Err(error) => {
+                            self.forget_viewed_from();
                             let name = place
                                 .name()
                                 .map(diroxide_core::names::display_name)
@@ -533,12 +538,14 @@ impl App {
         if self.take_park_on_open() {
             self.park_results();
         }
+        let over_list = self.take_over_list();
         self.viewing = Some(Viewing {
             viewer: Box::new(viewer),
             side,
             row,
             siblings,
             last_follow: None,
+            over_list,
         });
     }
 
@@ -672,6 +679,7 @@ impl App {
         let (mut viewer, mut said) = match Viewer::from_preview(place.clone(), text, options) {
             Ok(opened) => opened,
             Err(error) => {
+                self.forget_viewed_from();
                 let name = place
                     .name()
                     .map(diroxide_core::names::display_name)
@@ -886,6 +894,14 @@ impl App {
         };
         let name = viewing.viewer.name().to_owned();
         self.viewer_wait = None;
+        // From a results list in a panel: back on its row, said as the
+        // list says it, with nothing before it (lane RP3b).
+        if let Some(back) = viewing
+            .over_list
+            .and_then(|side| self.back_on_results(side))
+        {
+            return back;
+        }
         let side = viewing.side;
         // The row the viewer came from, unless Next file moved on: then
         // the file it shows now.
@@ -895,8 +911,10 @@ impl App {
             .name()
             .filter(|n| self.panel(side).entry(n).is_some())
             .map_or(viewing.row.clone(), str::to_owned);
-        // A search result's viewer leaves the panel's focus alone (W3a).
-        if !self.results_parked() {
+        // A search result's viewer leaves the panel's focus alone (W3a),
+        // and so does any viewer closing over a list that hides it.
+        let hidden = viewing.over_list.is_some() || self.panel(side).shows_list();
+        if !self.results_parked() && !hidden {
             self.panel_mut(side).list_mut().focus_id(&row);
         }
         self.active = side;
@@ -1066,6 +1084,13 @@ impl App {
         let (place, message) = viewing.viewer.show_in_folder();
         let side = viewing.side;
         self.active = side;
+        // Over a list the list closes first, and the folder says its own
+        // line (lane RP3b).
+        if self.panel(side).shows_list()
+            && let (Some(folder), Some(name)) = (place.parent(), place.name().map(str::to_owned))
+        {
+            return self.list_to_folder(side, folder, name);
+        }
         let mut effects = vec![Effect::Redraw(Redraw::All), self.say(message)];
         let (Some(folder), Some(name)) = (place.parent(), place.name().map(str::to_owned)) else {
             return effects;

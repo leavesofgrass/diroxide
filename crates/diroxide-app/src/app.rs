@@ -759,6 +759,9 @@ enum Purpose {
     Refine,
     /// The actions on the results (W3a).
     ResultsMenu,
+    /// The actions on the results list in a panel: the row's command runs
+    /// there as from its key (alpha 7, lane RP3b).
+    ResultsHereMenu,
     /// The name to save the last search under (W3a).
     SaveSearchName,
     /// The saved searches (W3a).
@@ -926,6 +929,7 @@ impl Purpose {
             Self::Results { .. } => "Results",
             Self::Refine { .. } => "Refine",
             Self::ResultsMenu { .. } => "ResultsMenu",
+            Self::ResultsHereMenu { .. } => "ResultsHereMenu",
             Self::SaveSearchName { .. } => "SaveSearchName",
             Self::SavedList { .. } => "SavedList",
             Self::DeleteSaved { .. } => "DeleteSaved",
@@ -1821,10 +1825,14 @@ impl App {
     /// keeps its own, and the quick view, which shows files, stays; with
     /// none, it is [`App::focus_name`].
     pub fn focus_shown_row(&mut self, side: Side, id: &str) -> bool {
-        match self.panel_mut(side).list_over_mut() {
-            Some(shown) => shown.list_mut().focus_id(id),
-            None => self.focus_name(side, id),
-        }
+        let Some(shown) = self.panel_mut(side).list_over_mut() else {
+            return self.focus_name(side, id);
+        };
+        let found = shown.list_mut().focus_id(id);
+        // A result under the cursor now is checked after its rest, as
+        // after a key's move (lane RP3b).
+        self.follow_results_row();
+        found
     }
 
     /// Marks or unmarks the rows with these names; returns how many
@@ -2034,12 +2042,14 @@ impl App {
     pub fn handle(&mut self, event: AppEvent) -> Vec<Effect> {
         let waiting = self.requests.len();
         let mut effects = self.handle_event(event);
+        effects.extend(self.check_lost_said());
         // A file opened or edited from diroxide joins the recent files.
         self.keep_recent(&effects, waiting);
         effects.extend(self.plugin_queue_next());
         effects.extend(self.jobs_queue_next());
         self.note_job_tabs();
         self.follow_cursor();
+        self.follow_results_row();
         self.follow_type_checks();
         effects.extend(self.follow_columns());
         self.mark_requests(effects)
@@ -2247,10 +2257,12 @@ impl App {
     /// [`Effect::AppRequests`] at the end when it queued requests.
     pub fn dispatch(&mut self, command: &Command) -> Vec<Effect> {
         let mut effects = self.dispatch_command(command);
+        effects.extend(self.check_lost_said());
         effects.extend(self.plugin_queue_next());
         effects.extend(self.jobs_queue_next());
         self.note_job_tabs();
         self.follow_cursor();
+        self.follow_results_row();
         self.follow_type_checks();
         effects.extend(self.follow_columns());
         self.mark_requests(effects)
@@ -2285,8 +2297,8 @@ impl App {
             return effects;
         }
         // Show picture would show the picture under the cursor of the
-        // folder a results list hides (alpha 7, lane RP3a).
-        if let Some(effects) = self.picture_over_results(&command.id) {
+        // folder a list hides (alpha 7, lanes RP3a and RP3b).
+        if let Some(effects) = self.picture_over_list(&command.id) {
             return effects;
         }
         // Show picture, everywhere: the viewer and the preview keep it

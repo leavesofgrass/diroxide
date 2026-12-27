@@ -269,8 +269,12 @@ fn the_marks_the_filter_and_remove_work_on_the_results_from_the_menus() {
     f.s.key("s");
     f.s.key("enter");
     let said = choose(&mut f.s, &ids::SEARCH_REMOVE_ROW);
-    let line = format!("Removed {label} from the results. The file stays.");
-    assert_eq!(said, [line]);
+    // The row now focused is said after it, in the same message.
+    let line = format!("Removed {label} from the results. The file stays. ");
+    assert_eq!(said.len(), 1, "{said:?}");
+    let row = said[0].strip_prefix(&line).unwrap();
+    assert_eq!(row, top_list(&f.s).announce_focus());
+    assert!(row.ends_with(", 1 of 3"), "{row}");
     assert_eq!(top_list(&f.s).len(), 3);
 }
 

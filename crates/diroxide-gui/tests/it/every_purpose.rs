@@ -1,5 +1,5 @@
 //! Every dialog purpose (R27's commit 25, R30's commit 114): the app's
-//! dialogs are 175 purposes drawn as seven shapes: the 77 variants of
+//! dialogs are 180 purposes drawn as seven shapes: the 78 variants of
 //! `Purpose` in `crates/diroxide-app/src/app.rs`, and the 35 lists and
 //! questions the alpha 4 lanes host under `Organize` and `RunArchive`,
 //! each with its own name (`Wants::purpose` in `app/organize.rs`), and
@@ -45,7 +45,7 @@ use crate::steps::step;
 /// whose dialog the Jobs list had replaced).
 const UNREACHABLE: &[(&str, &str)] = &[];
 
-/// How many purposes the app declares: 77 variants of `Purpose`, the
+/// How many purposes the app declares: 78 variants of `Purpose`, the
 /// 35 hosted lists and questions of alpha 4, the 4 of the tabs, and
 /// alpha 5's 37: batch rename's 17, compare and synchronize's 6,
 /// duplicates' 7 and the lists' 7 (lane AS added FlatCopy, the
@@ -53,7 +53,7 @@ const UNREACHABLE: &[(&str, &str)] = &[];
 /// 11, the extended-attribute editor's 6, tags and labels as text's 5,
 /// and the duplicates' follow-ups' 4 (lane FA: the link's kind and
 /// question, the delete for good's question and its typed count).
-const PURPOSES: usize = 179;
+const PURPOSES: usize = 180;
 
 /// The purposes whose scenario may say "not made on this system", each
 /// for its reason: a symbolic link needs Developer Mode on Windows; the
@@ -1465,6 +1465,14 @@ fn first_scenarios() -> Vec<(&'static str, &'static str, Open)> {
             rig.press("shift+f10");
             Some(rig)
         }),
+        ("ResultsHereMenu", "Actions on the results", |root| {
+            let mut rig = window(root, |_| {});
+            rig.run("search.largest");
+            wait(&mut rig);
+            rig.run("search.results-here");
+            rig.press("shift+f10");
+            Some(rig)
+        }),
         ("SaveSearchName", "Save the search", |root| {
             let mut rig = window(root, |_| {});
             saved_search(&mut rig);
@@ -2482,7 +2490,7 @@ fn checked(rig: &Rig) -> Result<(String, Role, String), String> {
 #[test]
 fn every_purpose_is_opened_or_said_why_not() {
     let variants = purpose_variants();
-    assert_eq!(variants.len(), 77, "{variants:?}");
+    assert_eq!(variants.len(), 78, "{variants:?}");
     let names = purpose_names();
     assert_eq!(names.len(), PURPOSES, "{names:?}");
     // Every variant has its name among them (Organize's from the hosted

@@ -263,11 +263,26 @@ impl App {
         if registry::is_plugin_command(&command.id) {
             return built_in.map(|_| vec![self.say(Message::warning(THIS_SHOWS_LIST))]);
         }
+        // Hex mode with no viewer open would read the file under the
+        // cursor of the folder beneath, whatever list hides it.
+        if command.id == ids::VIEWER_HEX {
+            return Some(self.list_refuses(side, true));
+        }
         let on_rows = acts_on_rows(&command.id, action);
-        if built_in == Some(BuiltIn::Results)
-            && let Some(refused) = self.results_here_refuses(&command.id)
-        {
-            return Some(refused);
+        // The results' own commands, each by its own arm here and below:
+        // never the dialog's table, which also copies, moves and deletes
+        // (alpha 7, lane RP3b).
+        let results = built_in == Some(BuiltIn::Results);
+        if results {
+            if let Some(refused) = self.results_here_refuses(&command.id) {
+                return Some(refused);
+            }
+            if command.id == ids::SEARCH_SHOW_IN_FOLDER {
+                return Some(self.results_here_show_in_folder());
+            }
+            if command.id == ids::SEARCH_REMOVE_ROW {
+                return Some(self.results_here_remove());
+            }
         }
         let Some(action) = action else {
             return (!passes(&command.id)).then(|| self.list_refuses(side, on_rows));
@@ -297,9 +312,7 @@ impl App {
             Action::Enter => match built_in {
                 Some(BuiltIn::Trash) => self.trash_here_enter(side),
                 Some(BuiltIn::Volumes) => self.volumes_here_enter(side),
-                Some(BuiltIn::Results) => {
-                    vec![self.say(Message::info("Enter does nothing here."))]
-                }
+                Some(BuiltIn::Results) => self.results_here_enter(),
                 None => self.list_activate(side),
             },
             Action::Trash | Action::DeletePermanently if built_in == Some(BuiltIn::Trash) => {
@@ -322,6 +335,10 @@ impl App {
                 Some(why) => vec![self.say(Message::info(why))],
                 None => self.list_sort_choices(side),
             },
+            Action::View if results => self.results_here_view(),
+            Action::ContextMenu if results => self.results_here_menu(side),
+            Action::Filter if results => self.results_here_refine(),
+            Action::FilterClear if results => self.results_here_refine_off(),
             Action::Filter => self.list_filter_prompt(side),
             Action::FilterClear => self.list_filter_off(side),
             Action::Cancel => self.list_cancel(side),
@@ -353,6 +370,7 @@ impl App {
             && matches!(self.keymap.lookup(&[Layer::List], key),
                 Lookup::Command(id) if id == ids::SEARCH_PAUSE)
         {
+            self.command_over_waiting(&ids::SEARCH_PAUSE);
             return Some(self.results_here_pause(side));
         }
         let layers = [Layer::Panel, Layer::List, Layer::Global];
@@ -363,6 +381,18 @@ impl App {
             return Some(self.list_row_letter(side, letter));
         }
         None
+    }
+
+    /// Show picture over a list in the panel: refused, since it would
+    /// show the picture under the cursor of the folder beneath.
+    pub(super) fn picture_over_list(&mut self, id: &CommandId) -> Option<Vec<Effect>> {
+        let side = self.active;
+        let over = *id == ids::VIEW_PICTURE
+            && self.dialogs.is_empty()
+            && self.viewing.is_none()
+            && !self.in_preview()
+            && self.panel(side).shows_list();
+        over.then(|| self.list_refuses(side, true))
     }
 
     fn not_a_file(&mut self) -> Vec<Effect> {
@@ -1328,14 +1358,15 @@ mod tests {
     }
 
     /// Every command for files, and those for the folder beneath, is
-    /// refused over results in words.
+    /// refused over results in words. The ones that read the rows (Enter,
+    /// View, Refine, the Actions list) are tested over a real search.
     #[test]
     fn no_file_command_over_results_reaches_the_folder_beneath() {
         let folder = tempfile::tempdir().unwrap();
         let mut app = with_results(folder.path());
         let routed = super::super::ROUTES
             .into_iter()
-            .filter(|(_, action)| acts_on_files(*action))
+            .filter(|(id, action)| acts_on_files(*action) && !reads_the_rows(id))
             .map(|(id, action)| (id, Some(action)));
         let others = [
             ids::CHECKSUM,
@@ -1361,12 +1392,22 @@ mod tests {
         only_says(&mut app, &ids::SHELL_HERE, THIS_SHOWS_LIST);
     }
 
+    fn reads_the_rows(id: &CommandId) -> bool {
+        [
+            ids::ENTER,
+            ids::VIEW,
+            ids::FILTER,
+            ids::FILTER_CLEAR,
+            ids::CONTEXT_MENU,
+        ]
+        .contains(id)
+    }
+
     #[test]
-    fn enter_reload_and_sort_over_results_are_refused_in_words() {
+    fn reload_and_sort_over_results_are_refused_in_words() {
         let folder = tempfile::tempdir().unwrap();
         let mut app = with_results(folder.path());
         for (id, line) in [
-            (ids::ENTER, "Enter does nothing here."),
             (ids::RELOAD, "Results are not read again here."),
             (ids::SORT_NAME, "Results are not sorted."),
             (ids::SORT_SIZE, "Results are not sorted."),

@@ -291,7 +291,7 @@ The keys in the results:
 - Space marks a result: "Selected notes.txt. 1 selected."
 - Backspace shows the result in its folder, with the entry focused. The Search menu has Show in its folder too.
 - Ctrl+S refines the results with a filter, without searching again: "Refined: 4 of 9 shown". Refining by file contents is not built yet: "Refining by contents is not built yet. Search again with Contains text."
-- Remove from results, in the Search menu, takes the focused row out of the list and leaves the file: "Removed notes.txt from the results. The file stays."
+- Remove from results, in the Search menu, takes the marked rows out of the list, or the focused one when none is marked, and leaves the files. You hear what went and then the row you are on now: "Removed notes.txt from the results. The file stays. report.txt, in work, 4 KB, 1 of 3", or "Removed 3 from the results. The files stay." and the row. When no row is left: "List is empty."
 - Shift+F10 lists the actions on the results, each with its key.
 - The palette and the menus open over the results too. A command that has a key here does the same as its key, on the marked results or the focused one. Say status and Help say what their keys say. Settings, the jobs, the keys and the plugins close the results and open as they always do. Any other command is refused, and nothing changes: "Not over the results. Escape closes them."
 - Escape closes the list once the search has ended: "Results closed. Search results opens them again." Search results, in the Search menu, opens them again. Find files in the list starts a new search.
@@ -323,10 +323,17 @@ Results in this panel shows the results as a list inside the active panel, over 
 - F2 pauses the search and goes on with it. Escape stops a running search and leaves the list open. The next Escape leaves the list.
 - Left, Backspace, Alt+Up, Back and Forward leave the list. A search still running stops: "Stopped at 12 found." Then you hear "Results list closed" and the folder, which is as it was, with its cursor and its marks.
 - Largest items below here and Newest files cannot be paused or stopped while they look. F2 says "This search cannot be paused." Leaving says "Still looking. Search results opens it."
+- Enter opens a file with its program, and the list stays. Enter on a folder or an archive opens it in this panel, and the list closes. A file inside an archive opens in the viewer.
+- F3 views the file at the match. When you close the viewer you are back on the list, and hear the row you left. Next file and Previous file in the viewer go through the results, and the list's cursor stays where it was.
+- Shift+F10 lists the actions that work here: View, Show in its folder, Refine, Clear refine, Remove from results, Pause or Go on, and Search results. Clear refine is there only while a refine is on, and Pause only while a search runs that can be paused.
+- Ctrl+S refines the results: "Refined: 2 of 4 shown." and then the row you are on. When no row fits: "No item matches the filter." Clear filter, in the View menu and the palette, takes the refine off: "Refine off. 4 shown." With none on: "No refine to clear." Say status counts both: "4 found, refine shows 2. 1 selected, on notes.txt, 1 of 2". Leaving the list keeps the refine, as in the dialog.
+- Show in its folder, in the Actions list, the Search menu and the palette, closes the list and goes to the file in its folder. In the viewer, Show in folder does the same.
+- Remove from results works as in the dialog. The files stay.
+- The file under the cursor is checked when you rest on it, as in the dialog. When you leave the list or go to the other panel while View still checks its file, you hear "Check stopped. Nothing was done."
 - Search results opens the results in the dialog again, with the marks. The same results are in one panel at a time: the command in the other panel moves them there.
 - The next search closes the list, in whichever panel it is.
 
-Files are not opened or changed from this list yet. Enter, View, Edit, Copy, Move, Move to the trash, Delete for good, Rename and labels are refused in words, such as "This row is a search result.", and so are refining, Show in its folder and Remove from results. Search results opens the dialog, where they work. A command for the folder beneath says "This panel shows a list. Open a folder first."
+Files are not copied or changed from this list yet. Edit, Copy, Move, Move to the trash, Delete for good, Rename and labels are refused in words: "This row is a search result." Search results opens the dialog, where Edit, Copy, Move and the two deletes work. A command for the folder beneath says "This panel shows a list. Open a folder first."
 
 Compared folders, recent files, flat views, collections, labels and duplicates do not go into a panel: "Not for this list yet."
 

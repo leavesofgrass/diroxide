@@ -859,6 +859,7 @@ impl App {
             row: place.name().unwrap_or_default().to_owned(),
             siblings: Vec::new(),
             last_follow: None,
+            over_list: None,
         });
         let mut effects = vec![
             Effect::Redraw(Redraw::All),

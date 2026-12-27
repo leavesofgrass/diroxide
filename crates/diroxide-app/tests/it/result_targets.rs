@@ -23,6 +23,7 @@ use diroxide_vfs::{
 };
 
 use crate::archives::demo;
+use crate::results_commands::through_palette;
 use crate::support::{
     Recorder, Session, Setup, TestTrash, fixture, place, quiet_runtime, registry_with_trash, temp,
 };
@@ -177,7 +178,8 @@ fn marked_files_that_are_gone_stop_the_whole_job_and_are_named() {
         assert_eq!(list(&f.s).selected_count(), 4);
         assert_eq!(list(&f.s).focused().unwrap().id, focused);
         // Taken out of the results, the others go on.
-        f.s.command(ids::SELECT_NONE);
+        let said = through_palette(&mut f.s, &ids::SELECT_NONE);
+        assert_eq!(said, ["Nothing selected"], "the marks of the results");
         for label in ["notes.txt", "R\u{e9}sum\u{e9}.txt"] {
             focus_row(&mut f.s, label);
             f.s.command(ids::SEARCH_REMOVE_ROW);

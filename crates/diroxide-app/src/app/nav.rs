@@ -653,6 +653,8 @@ impl App {
     }
 
     pub(super) fn switch_panel(&mut self) -> Vec<Effect> {
+        // An action that waits on the results list left here (lane RP3b).
+        let stopped = self.check_stopped_said();
         self.active = self.active.other();
         let side = self.active;
         let text = format!(
@@ -669,6 +671,7 @@ impl App {
         } else {
             vec![Effect::Redraw(Redraw::All)]
         };
+        effects.extend(stopped);
         effects.push(self.say(Message::info(text)));
         if self.panel(side).watching() == Watching::No && !self.panel(side).is_loading() {
             let place = self.panel(side).place().clone();
@@ -694,6 +697,7 @@ impl App {
     }
 
     pub(super) fn swap_panels(&mut self) -> Vec<Effect> {
+        let mut effects = self.check_stopped_said();
         self.rooms.swap(0, 1);
         self.panels.swap(0, 1);
         for side in Side::BOTH {
@@ -713,7 +717,9 @@ impl App {
             leaf(Side::Left),
             leaf(Side::Right)
         );
-        vec![Effect::Redraw(Redraw::All), self.say(Message::info(text))]
+        effects.push(Effect::Redraw(Redraw::All));
+        effects.push(self.say(Message::info(text)));
+        effects
     }
 
     pub(super) fn show_in_other(&mut self) -> Vec<Effect> {

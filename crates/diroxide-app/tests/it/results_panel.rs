@@ -20,16 +20,16 @@ use crate::support::{
     Session, Setup, TestTrash, fixture, place, registry_with_trash, settings, temp,
 };
 
-const FOLDER: &str = "This panel shows a list. Open a folder first.";
-const ROW: &str = "This row is a search result.";
+pub const FOLDER: &str = "This panel shows a list. Open a folder first.";
+pub const ROW: &str = "This row is a search result.";
 const NOT_HERE: &str = "Not in a panel yet. Search results opens the dialog.";
 const NOT_THIS: &str = "Not for this list yet.";
 
-struct Fixture {
-    dir: tempfile::TempDir,
-    work: PathBuf,
+pub struct Fixture {
+    pub dir: tempfile::TempDir,
+    pub work: PathBuf,
     trash: Arc<TestTrash>,
-    s: Session,
+    pub s: Session,
 }
 
 fn open_with(settings: Settings) -> Fixture {
@@ -53,18 +53,18 @@ fn open_with(settings: Settings) -> Fixture {
     }
 }
 
-fn open() -> Fixture {
+pub fn open() -> Fixture {
     open_with(settings())
 }
 
 /// What the folder under the list holds: its place, its cursor, its marks
 /// and its names.
-type Beneath = (String, String, Vec<String>, Vec<String>);
+pub type Beneath = (String, String, Vec<String>, Vec<String>);
 
 impl Fixture {
     /// A finished search for text files, its results in the left panel,
     /// the folder beneath with a mark and a cursor of its own.
-    fn in_panel() -> Self {
+    pub fn in_panel() -> Self {
         let mut f = open();
         search(&mut f.s, "*.txt");
         f.s.key("escape");
@@ -89,7 +89,7 @@ impl Fixture {
     }
 
     /// The same, its results in the left panel before any row came.
-    fn running() -> (Self, u64) {
+    pub fn running() -> (Self, u64) {
         let mut f = open();
         let search = f.asked();
         let said = f.s.command(ids::SEARCH_RESULTS_HERE);
@@ -97,7 +97,7 @@ impl Fixture {
         (f, search)
     }
 
-    fn found(&mut self, search: u64, names: &[&str]) -> Vec<String> {
+    pub fn found(&mut self, search: u64, names: &[&str]) -> Vec<String> {
         let hits = names
             .iter()
             .map(|name| {
@@ -117,7 +117,7 @@ impl Fixture {
         self.s.run_quiet(effects)
     }
 
-    fn done(&mut self, search: u64, hits: u64, cancelled: bool) -> Vec<String> {
+    pub fn done(&mut self, search: u64, hits: u64, cancelled: bool) -> Vec<String> {
         let mut summary = SearchSummary::default();
         summary.hits = hits;
         summary.shown = hits;
@@ -128,7 +128,7 @@ impl Fixture {
         self.s.run_quiet(effects)
     }
 
-    fn beneath(&self) -> Beneath {
+    pub fn beneath(&self) -> Beneath {
         let panel = self.s.app.panel(Side::Left);
         let marks = panel.list().selected_ids();
         (
@@ -139,7 +139,7 @@ impl Fixture {
         )
     }
 
-    fn no_file_touched(&self) {
+    pub fn no_file_touched(&self) {
         assert_eq!(self.trash.count(), 0);
         let out = fs::read_dir(self.dir.path().join("out")).unwrap();
         assert_eq!(out.count(), 0);
@@ -147,23 +147,23 @@ impl Fixture {
     }
 }
 
-fn search(s: &mut Session, expression: &str) {
+pub fn search(s: &mut Session, expression: &str) {
     s.key("ctrl+f");
     s.type_text(expression);
     s.key("enter");
     assert!(s.app.results_shown());
 }
 
-fn shows(s: &Session, side: Side) -> bool {
+pub fn shows(s: &Session, side: Side) -> bool {
     let over = s.app.panel(side).list_over();
     over.is_some_and(|over| over.key() == ("", "results"))
 }
 
-fn list(s: &Session) -> &ListModel {
+pub fn list(s: &Session) -> &ListModel {
     s.app.active_panel().shown_list()
 }
 
-fn stops(s: &mut Session) -> bool {
+pub fn stops(s: &mut Session) -> bool {
     let asked = s.app.take_requests();
     asked.iter().any(|r| matches!(r, Request::StopSearch))
 }
@@ -659,7 +659,8 @@ fn f1_says_what_works_here_first() {
         "Space marks",
         "F2 pauses the search",
         "leaves the list",
-        "Files are not opened or changed here yet",
+        "Enter opens, F3 views, Shift+F10 lists actions. ",
+        "Files are not copied or changed here yet",
         "Search results opens the dialog",
     ] {
         assert!(first.contains(words), "{words}: {first}");
@@ -696,12 +697,18 @@ const ROUTED: &[&str] = &[
     "search.results",
     "search.results-here",
     "search.pause",
+    "file.view",
+    "file.context-menu",
+    "view.filter",
+    "view.filter-clear",
+    "search.remove-row",
 ];
+/// Routed, and the list goes: the folder it opens is in the panel then.
+const LEAVES: &[&str] = &["panel.enter", "search.show-in-folder"];
 /// Refused in words, nothing done.
 const REFUSED: &[&str] = &[
     "panel.show-in-other",
     "panel.this-in-other",
-    "panel.enter",
     "archive.open-as",
     "file.link",
     "file.relink",
@@ -728,7 +735,6 @@ const REFUSED: &[&str] = &[
     "select.range",
     "select.next-rows",
     "select.restore",
-    "file.view",
     "file.edit",
     "file.copy",
     "file.move",
@@ -777,15 +783,12 @@ const REFUSED: &[&str] = &[
     "type.user7",
     "type.user8",
     "type.user9",
-    "file.context-menu",
     "file.run-command",
     "file.shell-here",
     "clipboard.copy",
     "clipboard.cut",
     "clipboard.paste",
     "view.hidden",
-    "view.filter",
-    "view.filter-clear",
     "compare.files",
     "compare.properties",
     "select.differences",
@@ -811,8 +814,6 @@ const REFUSED: &[&str] = &[
     "view.fill-columns",
     "sort.date-taken",
     "search.find",
-    "search.show-in-folder",
-    "search.remove-row",
     "search.locked-archives",
     "search.save",
     "search.space",
@@ -1037,18 +1038,18 @@ const PASSED: &[&str] = &[
     "app.tasks",
 ];
 
-const LINES: [&str; 6] = [
+const LINES: [&str; 5] = [
     FOLDER,
     ROW,
     NOT_HERE,
     "Results are not sorted.",
-    "Enter does nothing here.",
     "Results are not read again here.",
 ];
 
 #[test]
 fn every_command_of_the_catalog_is_routed_refused_or_passed_on_purpose() {
-    let lists = [ROUTED, REFUSED, PASSED];
+    let lists = [ROUTED, LEAVES, REFUSED, PASSED];
+    assert_eq!(lists.map(<[&str]>::len), [30, 2, 213, 112]);
     let mut unlisted = Vec::new();
     for info in CATALOG.iter() {
         let id = info.id.as_str();
@@ -1102,29 +1103,17 @@ fn file_commands_do_nothing_by_key_palette_or_menu() {
     let mut f = Fixture::in_panel();
     f.s.key("ctrl+a");
     let before = f.beneath();
-    for key in [
-        "f3",
-        "f4",
-        "f5",
-        "f6",
-        "delete",
-        "shift+delete",
-        "shift+f10",
-    ] {
+    for key in ["f4", "f5", "f6", "delete", "shift+delete"] {
         assert_eq!(f.s.key(key), [ROW], "{key}");
     }
     assert_eq!(f.s.key("f7"), [FOLDER]);
     assert_eq!(f.s.key("ctrl+f"), [FOLDER]);
-    assert_eq!(f.s.key("ctrl+s"), [NOT_HERE]);
     for id in [
-        ids::VIEW,
         ids::EDIT,
         ids::COPY,
         ids::MOVE,
         ids::TRASH,
         ids::DELETE_PERMANENTLY,
-        ids::SEARCH_SHOW_IN_FOLDER,
-        ids::SEARCH_REMOVE_ROW,
         ids::VIEW_PICTURE,
         ids::VIEWER_HEX,
     ] {
