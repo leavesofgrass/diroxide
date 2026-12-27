@@ -78,6 +78,14 @@ These are for people who build diroxide; the program itself does not change.
 - The devices are asked for in a folder you can see. Before, the Volume actions plugin could be started in a folder hidden under a list.
 - The guides give the keys that open the Tools menu in the Worker preset: F9, T, Enter in a terminal, and F9, then T in the window's menu bar.
 
+### Search results in a panel
+
+- Results in this panel, a new command in the results' Actions list, the Search menu and the palette, shows the search results as a list inside the active panel, over its folder: "Results, 4 found, left panel, name matches *.txt, in work". Marks and focus come along. The results dialog stays as it was. The command has no key of its own.
+- Rows join the list as they are found, without a word. F2 pauses the search, Escape stops it, and leaving the list stops it too: "Stopped at 12 found." The folder beneath is as it was.
+- Say status says how the search stands, then the marks and the row: "Searching, 4 found so far. 2 selected, on notes.txt, 1 of 4".
+- Nothing opens or changes a file from this list yet. File commands, Enter, refining, Show in its folder and Remove from results are refused in words. The dialog has them.
+- The next search closes the list. Recent files, flat views, collections, labels, duplicates and compared folders stay in the dialog: "Not for this list yet."
+
 ### The folder tree as the system's tree, on Windows
 
 - The window now reads the setting "Folder tree read as" (`tree.roles`). With `tree`, on Windows, a screen reader gets the system's tree and tree items: the item's name is the folder's name, and its level, its place among its siblings and whether it is open are values the screen reader says in its own way. The default stays `list`, and the list is as it was. A change in the Settings list takes effect at once. No screen reader has been run on the tree yet.
@@ -104,6 +112,7 @@ These are for people who build diroxide; the program itself does not change.
 - The rows of gone files say "gone" right after the name, and your marks and the focus stay.
 - Move, Move to the trash and Delete for good on search results name a file that changed since it was listed, and do nothing at the first press: "Changed since listed: notes.txt. Press again to go on." For several: "2 of 5 changed since listed. Press again to go on. First: notes.txt." The next press of the same key goes on to the usual question. If another file changed in between, you hear the line again. Copy, View and Edit go on at once, as before.
 - The same holds for a file that could not be checked: "Could not check: notes.txt. Press again to go on."
+- The second press on a changed file counts from a second and a half after the line. Before, a key held down or pressed twice could go on before the line was heard.
 - The rows of those files say "changed" or "not checked" right after the name.
 - A folder in the results no longer says it changed when something inside it did, or when Windows listed an old time for it.
 - Move on results when the other panel shows an archive is refused before the files are checked.

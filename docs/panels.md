@@ -169,7 +169,7 @@ A plugin can show a list of rows that are not files inside a panel, such as the 
 
 ## Lists in a panel
 
-diroxide has two lists of its own that show inside a panel the same way: the trash and the volumes. Trash in this panel and Volumes in this panel, in the Go menu and the palette, open them in the active panel, and you hear "Trash, 12 items, left panel" or "Volumes, 5 items, left panel". What is said above of a plugin list's keys, of leaving it and of the folder beneath it holds here too, with these differences:
+diroxide has three lists of its own that show inside a panel the same way: the trash, the volumes and [search results](search.md#results-in-a-panel). Trash in this panel and Volumes in this panel, in the Go menu and the palette, open them in the active panel, and you hear "Trash, 12 items, left panel" or "Volumes, 5 items, left panel". What is said above of a plugin list's keys, of leaving it and of the folder beneath it holds here too, with these differences:
 
 - Its rows are called items, and no plugin's name closes its lines.
 - A file key says "This row is in the trash. Restore it first." or "This row is a volume. Enter for actions." A command that works in the folder beneath says "This panel shows a list. Open a folder first."
