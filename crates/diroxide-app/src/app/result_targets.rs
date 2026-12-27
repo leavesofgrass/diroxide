@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 
 use diroxide_core::format::{count, grouped};
-use diroxide_core::{CommandId, DialogId, JobKind, Place, Side};
+use diroxide_core::{CommandId, DialogId, JobKind, Place, Side, Timestamp};
 use diroxide_search::{Freshness, SearchHit};
 
 /// Said when Escape stops a check: nothing was done.
@@ -142,16 +142,19 @@ pub(super) struct Heard {
     /// The files that changed or could not be checked, and which of the
     /// two.
     doubts: HashMap<Place, Freshness>,
+    /// When the line was said.
+    pub said_at: Timestamp,
 }
 
 impl Heard {
-    /// What the line for this action was about.
-    pub(super) fn new(waiting: &Waiting, checked: &CheckedTargets) -> Self {
+    /// What the line for this action, said now, is about.
+    pub(super) fn new(waiting: &Waiting, checked: &CheckedTargets, now: Timestamp) -> Self {
         Self {
             search: waiting.search,
             command: waiting.command.clone(),
             stand: waiting.stand.clone(),
             doubts: checked.doubts(),
+            said_at: now,
         }
     }
 

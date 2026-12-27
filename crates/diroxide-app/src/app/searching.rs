@@ -61,6 +61,10 @@ const CONTENT_HISTORY: &str = "search-content";
 const PLACE_HISTORY: &str = "search-place";
 /// How long the focus rests on a result before its file is checked.
 const STALE_PAUSE_MS: u64 = 300;
+/// How long after "Press again to go on." was said the same command goes
+/// on: time to hear it, so a held key or a quick double press does not
+/// (alpha 7, lane RP3a).
+const PRESS_AGAIN_AFTER_MS: u64 = 1_500;
 /// Copy on results that are members of two archives, or of one beside
 /// files outside it: an unpack reads one archive.
 const COPY_ONE_ARCHIVE: &str = "Copy members of one archive at a time.";
@@ -1720,6 +1724,17 @@ impl App {
         }
     }
 
+    /// Whether this is the press that would go on, too soon after "Press
+    /// again to go on." was said for the owner to have heard it: a held key
+    /// or a quick double press. It does nothing, and the line stands.
+    fn pressed_too_soon(&self, id: &CommandId) -> bool {
+        self.searching.heard.as_ref().is_some_and(|heard| {
+            heard.command == *id
+                && millis_between(heard.said_at, self.now()) < PRESS_AGAIN_AFTER_MS
+                && self.results_stand().as_ref() == Some(&heard.stand)
+        })
+    }
+
     /// The check of the waiting action takes long: said once, so the wait
     /// is not silent.
     pub(super) fn targets_slow(&mut self, search: u64, token: u64) -> Vec<Effect> {
@@ -1770,7 +1785,8 @@ impl App {
         let mut effects = self.note_checked(&checked, doubt.is_some());
         if let Some(line) = doubt {
             effects.push(self.say(Message::warning(line)));
-            self.searching.heard = Some(Heard::new(&waiting, &checked));
+            let now = self.now();
+            self.searching.heard = Some(Heard::new(&waiting, &checked, now));
             return effects;
         }
         let focused = waiting.stand.focused.and_then(|row| self.hit_of(&row));
@@ -1885,6 +1901,7 @@ impl App {
             .waiting
             .as_ref()
             .is_some_and(|w| w.command == *id)
+            || self.pressed_too_soon(id)
         {
             return Some(Vec::new());
         }
