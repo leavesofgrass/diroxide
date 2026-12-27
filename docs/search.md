@@ -326,7 +326,7 @@ Results in this panel shows the results as a list inside the active panel, over 
 - Largest items below here and Newest files pause and stop in the same way, without a count: "Paused.", "Searching again." and "Stopped. Nothing was listed." Leaving the list while they look stops them. Search results then opens the empty list, which says that it was stopped. Start the command again to look again.
 - Enter opens a file with its program, and the list stays. Enter on a folder or an archive opens it in this panel, and the list closes. A file inside an archive opens in the viewer.
 - F3 views the file at the match. When you close the viewer you are back on the list, and hear the row you left. Next file and Previous file in the viewer go through the results, and the list's cursor stays where it was.
-- Shift+F10 lists the actions that work here: View, Show in its folder, Refine, Clear refine, Remove from results, Pause or Go on, and Search results. Clear refine is there only while a refine is on, and Pause only while a search runs.
+- Shift+F10 lists the actions that work here: View, Show in its folder, Copy to other panel, Move to other panel, Move to the trash, Refine, Clear refine, Remove from results, Pause or Go on, and Search results. Clear refine is there only while a refine is on, and Pause only while a search runs.
 - Ctrl+S refines the results: "Refined: 2 of 4 shown." and then the row you are on. When no row fits: "No item matches the filter." Clear filter, in the View menu and the palette, takes the refine off: "Refine off. 4 shown." With none on: "No refine to clear." Say status counts both: "4 found, refine shows 2. 1 selected, on notes.txt, 1 of 2". Leaving the list keeps the refine, as in the dialog.
 - Show in its folder, in the Actions list, the Search menu and the palette, closes the list and goes to the file in its folder. In the viewer, Show in folder does the same.
 - Remove from results works as in the dialog. The files stay.
@@ -334,7 +334,19 @@ Results in this panel shows the results as a list inside the active panel, over 
 - Search results opens the results in the dialog again, with the marks. The same results are in one panel at a time: the command in the other panel moves them there.
 - The next search closes the list, in whichever panel it is.
 
-Files are not copied or changed from this list yet. Edit, Copy, Move, Move to the trash, Delete for good, Rename and labels are refused in words: "This row is a search result." Search results opens the dialog, where Edit, Copy, Move and the two deletes work. A command for the folder beneath says "This panel shows a list. Open a folder first."
+F5 copies, F6 moves, and F8 or Delete moves to the trash. They act on the marked results, or on the focused one when none is marked, and never on the folder beneath.
+
+- They ask what they ask in a panel. Where you turned a question off, one press acts at once.
+- Every file is checked first, as in the dialog. When one of them is gone, nothing is done and you hear how many. A file that changed since it was listed, or that could not be checked, is named before a Move or a Move to the trash: "Changed since listed: notes.txt. Press again to go on." Press the same key again to go on, from a second and a half after the line.
+- In this list, everything else you do forgets the first press: moving the focus, changing a mark, refining, viewing, opening the Actions list, the palette or the dialog, and going to the other panel. The line then comes again. A press in the dialog does not count here, nor one here in the dialog.
+- The list is looked at again when the check answers, when the job is ready and when you say yes. If you left the list meanwhile: "Check stopped. Nothing was done." If the list changed: "The list changed. Nothing was done."
+- What was moved or trashed leaves the list, with every row of that file. The end line then names the row you are on: "Moved 2 items to the trash. They can be restored. notes.txt, in work, 14 bytes, 1 of 2". That is the row after the first one that left, or the one before it at the end of the list. If you went to another row meanwhile, you stay there. A copy takes no row away, and a file that failed or was skipped keeps its row.
+- The folder beneath keeps its cursor and its marks, whatever happens to the files.
+- When the other panel shows a list too, the question is always asked and names the folder under it: "Copy 1 item to backup, under the list".
+- A file inside an archive is unpacked by F5 and removed from its archive by Delete, after the question. F6 is refused there, as in a panel.
+- Undo is not run here: "Undo is not run over a list. Leave it first." Leave the list, and Undo takes back a job started from it like any other.
+
+Edit, Delete for good, Rename and labels are refused in words: "This row is a search result." Search results opens the dialog, where Edit and Delete for good work. A command for the folder beneath says "This panel shows a list. Open a folder first."
 
 Compared folders, recent files, flat views, collections, labels and duplicates do not go into a panel: "Not for this list yet."
 
