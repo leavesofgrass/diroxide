@@ -235,7 +235,7 @@ Results arrive in the order they are found and never move under your cursor. The
 
 - diroxide says what it is doing once: "Searching work for *.txt", or "Searching work for *.txt, containing total due".
 - The status line counts: "Searching: 214 found, 3,120 folders". In screen-reader mode it is spoken at the progress interval, every ten seconds by default (`progress_interval_seconds`), not on every change.
-- Escape stops the search: "Stopped at 214 found." F2 pauses: "Paused at 214 found." F2 again: "Searching again, 214 found so far." In another list, F2 says "No search is running."
+- Escape stops the search: "Stopped at 214 found." F2 pauses: "Paused at 214 found." F2 again: "Searching again, 214 found so far." F2 also holds the check of a collection's items while its list opens; the up to 50 items being checked at that moment still arrive. In a list with nothing running, F2 says "No search is running."
 - Largest items below here, Newest files, a label's items and a script's list come all at once at their end, so their lines have no count. F2 says "Paused.", and again "Searching again." Escape says "Stopped. Nothing was listed." and the list stays open and empty. Say status says "Searching, nothing listed yet." or "Paused, nothing listed yet."
 - A folder blocked on a dead share cannot be interrupted. The stop message then says "1 folder is still being read." and the search lets go of it.
 - When it ends: "Done: 4 found in 3 folders." The skips follow in words: "Hidden files skipped."

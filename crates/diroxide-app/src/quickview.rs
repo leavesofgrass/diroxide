@@ -268,7 +268,17 @@ pub struct QuickView {
     /// The file the Preview command asked for: its renders run the
     /// tool-backed previewers until the cursor leaves it.
     asked: Option<Place>,
+    /// Held while a list lies over the active panel: nothing of a file is
+    /// given or said, and what is shown is kept for when the list is left.
+    held: bool,
+    /// Why the file kept is read again once it is held no more: it
+    /// changed, or its read was stopped.
+    again: Option<Reason>,
 }
+
+/// What the quick view shows, and what its commands say, while a list lies
+/// over the active panel.
+pub const OVER_A_LIST: &str = "No quick view over a list.";
 
 impl QuickView {
     /// A quick view, off, reading through the registry (the runtime's,
@@ -301,6 +311,8 @@ impl QuickView {
             tools,
             cache,
             asked: None,
+            held: false,
+            again: None,
         }
     }
 
@@ -404,13 +416,18 @@ impl QuickView {
         self.on
     }
 
-    /// What it shows now.
+    /// What it shows now; nothing while it is held.
     pub fn shown(&self) -> Option<&Shown> {
-        self.shown.as_ref()
+        self.shown.as_ref().filter(|_| !self.held)
     }
 
     /// The document it shows, when it shows one.
     pub fn view(&self) -> Option<&DocView> {
+        self.kept_view().filter(|_| !self.held)
+    }
+
+    /// The document it shows, or keeps while it is held.
+    fn kept_view(&self) -> Option<&DocView> {
         match &self.shown.as_ref()?.showing {
             Showing::Document(view) => Some(view),
             _ => None,
@@ -436,7 +453,9 @@ impl QuickView {
     /// Whether it waits on something: a render due or running, colors
     /// being found. The frontend calls [`QuickView::tick`] while it does.
     pub fn wants_tick(&self) -> bool {
-        self.on && (self.target.is_some() || self.in_flight.is_some() || self.job.is_some())
+        self.on
+            && !self.held
+            && (self.target.is_some() || self.in_flight.is_some() || self.job.is_some())
     }
 
     /// How long until the waiting render is due, for the frontend's timer;
@@ -447,6 +466,59 @@ impl QuickView {
             return Some(Duration::ZERO);
         }
         Some((target.since + self.options.wait()).saturating_duration_since(now))
+    }
+
+    /// Whether it is held: a list lies over the active panel.
+    pub fn is_held(&self) -> bool {
+        self.held
+    }
+
+    /// Holds it while a list lies over the active panel: the region has
+    /// one line and no file, and no read, change or color is said. The
+    /// file shown is kept. Says nothing.
+    pub fn hold(&mut self) {
+        if !self.on || self.held {
+            return;
+        }
+        self.held = true;
+        let kept = self.shown.as_ref().map(|s| &s.place);
+        let target = self.target.as_ref().map(|t| (&t.place, t.reason));
+        let flight = self.in_flight.as_ref().map(|f| (&f.place, f.reason));
+        // A read of the file kept is asked for again; another file's comes
+        // with the cursor.
+        self.again = target
+            .or(flight)
+            .filter(|(place, _)| Some(*place) == kept)
+            .map(|(_, reason)| reason);
+        self.target = None;
+        self.cancel_in_flight();
+        self.in_flight = None;
+    }
+
+    /// Lets it go on once the list is left: the file kept is shown as it
+    /// was, and read again when it changed meanwhile.
+    pub fn release(&mut self, now: Instant) {
+        if !std::mem::take(&mut self.held) {
+            return;
+        }
+        let again = self.again.take();
+        if let (Some(reason), Some(shown)) = (again, self.shown.as_ref()) {
+            self.target = Some(Self::read_again(shown, reason, now));
+        }
+    }
+
+    /// A read of the file shown, after the wait.
+    fn read_again(shown: &Shown, reason: Reason, since: Instant) -> Target {
+        let mut entry = Entry::new(shown.name.clone(), diroxide_core::EntryKind::File);
+        entry.size = shown.size;
+        Target {
+            place: shown.place.clone(),
+            entry,
+            since,
+            now: false,
+            reason,
+            tools: false,
+        }
     }
 
     /// Turns it on or off. On, it shows the file under the cursor at once,
@@ -487,6 +559,8 @@ impl QuickView {
             return Vec::new();
         }
         self.on = false;
+        self.held = false;
+        self.again = None;
         self.target = None;
         self.cancel_in_flight();
         self.shown = None;
@@ -499,7 +573,7 @@ impl QuickView {
     /// the cursor to stop. Says nothing; a move to what is shown already
     /// does nothing.
     pub fn cursor_moved(&mut self, place: &Place, entry: &Entry, now: Instant) -> Vec<Message> {
-        if !self.on {
+        if !self.on || self.held {
             return Vec::new();
         }
         if self.target.as_ref().is_some_and(|t| t.place == *place) {
@@ -535,7 +609,8 @@ impl QuickView {
     /// The panel's folder watch reported a change: when it is the file
     /// shown (or the folder must be read again), the file renders again
     /// after the wait, once however many changes come, and says "Preview
-    /// updated: report.md changed". A removed file says so.
+    /// updated: report.md changed". A removed file says so. While it is
+    /// held nothing is said, and the change waits.
     pub fn watch_event(&mut self, event: &WatchEvent, now: Instant) -> Vec<Message> {
         if !self.on {
             return Vec::new();
@@ -555,6 +630,9 @@ impl QuickView {
                 if self.target.as_ref().is_some_and(|t| t.place == *p) {
                     self.target = None;
                 }
+                if self.held {
+                    return Vec::new();
+                }
                 return vec![Message::info(format!("Preview: {name} was removed"))];
             }
             WatchEvent::Gone => {
@@ -568,20 +646,15 @@ impl QuickView {
         if !self.options.settings.follow_changes {
             return Vec::new();
         }
+        if self.held {
+            self.again = Some(Reason::Changed);
+            return Vec::new();
+        }
         if self.target.as_ref().is_some_and(|t| t.place != shown.place) {
             // The cursor already moved on; that render comes first.
             return Vec::new();
         }
-        let mut entry = Entry::new(shown.name.clone(), diroxide_core::EntryKind::File);
-        entry.size = shown.size;
-        self.target = Some(Target {
-            place: shown.place.clone(),
-            entry,
-            since: now,
-            now: false,
-            reason: Reason::Changed,
-            tools: false,
-        });
+        self.target = Some(Self::read_again(shown, Reason::Changed, now));
         Vec::new()
     }
 
@@ -604,8 +677,12 @@ impl QuickView {
     /// Carries on: takes the renders that are done (a stale one is
     /// dropped), starts the waiting render once its wait is over and the
     /// worker is free, and puts the colors on code when they are ready.
-    /// Returns what to say: one line per render, never the text.
+    /// Returns what to say: one line per render, never the text; nothing
+    /// while it is held.
     pub fn tick(&mut self, now: Instant) -> Vec<Message> {
+        if self.held {
+            return Vec::new();
+        }
         let mut said = Vec::new();
         for answer in self.worker.answers() {
             said.extend(self.take(answer));
@@ -782,7 +859,7 @@ impl QuickView {
         encoding: Option<&'static Encoding>,
         now: Instant,
     ) -> Vec<Message> {
-        let Some(shown) = self.shown.as_ref() else {
+        let Some(shown) = self.shown() else {
             return vec![Message::status("Nothing shown to read again")];
         };
         let place = shown.place.clone();

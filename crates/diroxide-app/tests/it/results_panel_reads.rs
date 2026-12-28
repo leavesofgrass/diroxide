@@ -851,6 +851,65 @@ fn a_file_gone_or_changed_since_is_said_once() {
     );
 }
 
+/// The list of the results in the dialog on top, or in the left panel.
+fn rows_of(s: &Session) -> ListModel {
+    match s.dialog() {
+        Some(Dialog::Choose { list, .. }) => list.clone(),
+        _ => list(s).clone(),
+    }
+}
+
+/// The row's own check puts its word on that row at once (lane RP6), in
+/// the panel and in the dialog: the line is said once, and the other rows,
+/// the marks and the focus stay.
+#[test]
+fn a_row_found_changed_or_gone_has_its_word_at_once_and_is_said_once() {
+    for in_panel in [true, false] {
+        let mut f = open();
+        search(&mut f.s, "*.txt");
+        if in_panel {
+            f.s.command(ids::SEARCH_RESULTS_HERE);
+        }
+        f.s.key("ctrl+a");
+        fs::write(f.work.join("notes.txt"), b"other words").unwrap();
+        fs::remove_file(f.work.join("raccoon \u{1f99d}.txt")).unwrap();
+        for (name, word) in [("notes.txt", "changed"), ("raccoon \u{1f99d}.txt", "gone")] {
+            f.s.key("home");
+            while rows_of(&f.s).focused().unwrap().label != name {
+                f.s.key("down");
+            }
+            let before = rows_of(&f.s);
+            let said = rest(&mut f.s);
+            let line = format!("{name}, {word} since this list was made");
+            assert_eq!(said, [line], "in a panel: {in_panel}");
+            let after = rows_of(&f.s);
+            assert_eq!(after.focus_index(), before.focus_index());
+            assert_eq!(after.selected_count(), 4, "in a panel: {in_panel}");
+            for (old, new) in before.rows().iter().zip(after.rows()) {
+                if old.label == name {
+                    assert_eq!(new.details[0], word, "in a panel: {in_panel}");
+                    assert_eq!(new.details[1..], old.details[..]);
+                } else {
+                    assert_eq!(new, old, "in a panel: {in_panel}");
+                }
+            }
+            assert!(rest(&mut f.s).is_empty(), "once");
+        }
+    }
+}
+
+/// A file as listed changes nothing: no line, no row, no drawing.
+#[test]
+fn a_row_found_as_listed_draws_nothing() {
+    let mut f = Fixture::in_panel();
+    go(&mut f.s, "notes.txt");
+    let before = rows_of(&f.s);
+    f.s.effects.clear();
+    assert!(rest(&mut f.s).is_empty());
+    assert!(f.s.effects.is_empty(), "{:?}", f.s.effects);
+    assert_eq!(rows_of(&f.s).rows(), before.rows());
+}
+
 // ---- What stays refused ----
 
 #[test]

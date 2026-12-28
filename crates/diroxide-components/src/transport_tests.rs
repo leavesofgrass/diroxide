@@ -3,7 +3,6 @@
 //! `fetch` feature. Nothing here goes past 127.0.0.1.
 
 use std::io::Read;
-use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -54,13 +53,10 @@ fn real_curl() -> Option<PathBuf> {
     }
 }
 
-/// A loopback address where nothing listens.
-fn closed_port() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    drop(listener);
-    format!("http://{addr}/nothing.bin")
-}
+/// A loopback address where nothing listens: port 1, a reserved port no
+/// ordinary service uses. A free port taken and let go could be given to
+/// another test's server before this one asks.
+const CLOSED_PORT: &str = "http://127.0.0.1:1/nothing.bin";
 
 #[test]
 fn curl_fetches_and_resumes_with_the_neutral_user_agent() {
@@ -182,9 +178,8 @@ fn curl_exit_codes_match_the_sentences() {
         );
     }
     assert!(server.seen().iter().any(|seen| seen.path == "/gone.bin"));
-    let closed = closed_port();
     assert_eq!(
-        fetch_all(&curl, &request(&closed, 0, &cancel)).unwrap_err(),
+        fetch_all(&curl, &request(CLOSED_PORT, 0, &cancel)).unwrap_err(),
         FetchError::Connect
     );
     let cut = server.url("cut.bin");
@@ -316,9 +311,8 @@ mod builtin {
         let mut capped = request(&long, 0, &cancel);
         capped.limit = 8000;
         assert_eq!(fetch_all(&http, &capped).unwrap_err(), FetchError::TooLarge);
-        let closed = closed_port();
         assert_eq!(
-            fetch_all(&http, &request(&closed, 0, &cancel)).unwrap_err(),
+            fetch_all(&http, &request(CLOSED_PORT, 0, &cancel)).unwrap_err(),
             FetchError::Connect
         );
     }

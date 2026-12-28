@@ -22,7 +22,7 @@ use diroxide_core::names::spell_out;
 use diroxide_core::{ListModel, ListRow, Message, Move};
 use diroxide_preview::doc::{DocView, RowKind};
 
-use super::{QuickView, Showing};
+use super::{OVER_A_LIST, QuickView, Showing};
 use crate::viewer::CONTINUED;
 
 /// Something the quick view asks the app to do for it.
@@ -119,12 +119,17 @@ pub(super) struct Region {
     /// The link the last link move landed on.
     link_at: Option<usize>,
     width: usize,
+    /// The empty list given in place of the region while the quick view is
+    /// held.
+    held: ListModel,
 }
 
 impl Default for Region {
     fn default() -> Self {
         let mut list = ListModel::new("Preview");
         list.set_empty_text("Nothing shown");
+        let mut held = ListModel::new("Preview");
+        held.set_empty_text(OVER_A_LIST);
         Self {
             list,
             parts: Vec::new(),
@@ -134,6 +139,7 @@ impl Default for Region {
             asking: None,
             link_at: None,
             width: 0,
+            held,
         }
     }
 }
@@ -235,7 +241,7 @@ impl QuickView {
             0
         };
         let width = self.region.width;
-        self.region = match self.view() {
+        self.region = match self.kept_view() {
             Some(view) => Region::new(
                 view,
                 self.options.settings.line_numbers,
@@ -250,8 +256,12 @@ impl QuickView {
     }
 
     /// The region as a list, for the frontend to draw: the focused row is
-    /// where the hardware cursor goes, at its first cell.
+    /// where the hardware cursor goes, at its first cell. While the quick
+    /// view is held it has no rows, and says why.
     pub fn region(&self) -> &ListModel {
+        if self.is_held() {
+            return &self.region.held;
+        }
         &self.region.list
     }
 
@@ -267,7 +277,7 @@ impl QuickView {
     /// The region's title, the file's name after "Preview": "Preview,
     /// quarter.md".
     pub fn region_title(&self) -> String {
-        match &self.shown {
+        match self.shown() {
             Some(shown) => format!("Preview, {}", shown.name),
             None => "Preview".to_owned(),
         }
@@ -296,7 +306,7 @@ impl QuickView {
     /// Say Status in the region: the file and the line, with the reader's
     /// notes after.
     pub fn region_status(&self) -> Vec<Message> {
-        let Some(shown) = self.shown.as_ref() else {
+        let Some(shown) = self.shown() else {
             return vec![Message::info(self.region_title())];
         };
         let mut said = vec![Message::info(format!(
@@ -333,7 +343,7 @@ impl QuickView {
     /// frontend's click (lane A5), which its own focus follows. A table
     /// cell's place is left, as a move by line leaves it.
     pub fn region_focus_id(&mut self, id: &str) -> bool {
-        if !self.region.list.focus_id(id) {
+        if self.is_held() || !self.region.list.focus_id(id) {
             return false;
         }
         self.region.cell = None;

@@ -826,6 +826,25 @@ const REFUSED: &[&str] = &[
     "view.quick-view",
     "file.preview",
     "preview.textweaver",
+    "preview.next-heading",
+    "preview.previous-heading",
+    "preview.next-paragraph",
+    "preview.previous-paragraph",
+    "preview.next-table",
+    "preview.previous-table",
+    "preview.cell-left",
+    "preview.cell-right",
+    "preview.cell-up",
+    "preview.cell-down",
+    "preview.links",
+    "preview.next-link",
+    "preview.previous-link",
+    "preview.open-link",
+    "preview.find",
+    "preview.next-match",
+    "preview.previous-match",
+    "preview.next-file",
+    "preview.previous-file",
     "view.tree",
     "tree.expand",
     "tree.collapse",
@@ -980,25 +999,6 @@ const PASSED: &[&str] = &[
     "viewer.indent-child",
     "viewer.context",
     "preview.leave",
-    "preview.next-heading",
-    "preview.previous-heading",
-    "preview.next-paragraph",
-    "preview.previous-paragraph",
-    "preview.next-table",
-    "preview.previous-table",
-    "preview.cell-left",
-    "preview.cell-right",
-    "preview.cell-up",
-    "preview.cell-down",
-    "preview.links",
-    "preview.next-link",
-    "preview.previous-link",
-    "preview.open-link",
-    "preview.find",
-    "preview.next-match",
-    "preview.previous-match",
-    "preview.next-file",
-    "preview.previous-file",
     "keys.list",
     "keys.preset",
     "keys.reset-all",
@@ -1016,19 +1016,20 @@ const PASSED: &[&str] = &[
     "app.tasks",
 ];
 
-const LINES: [&str; 6] = [
+const LINES: [&str; 7] = [
     "Undo is not run over a list. Leave it first.",
     FOLDER,
     ROW,
     NOT_HERE,
     "Results are not sorted.",
     "Results are not read again here.",
+    "No quick view over a list.",
 ];
 
 #[test]
 fn every_command_of_the_catalog_is_routed_refused_or_passed_on_purpose() {
     let lists = [ROUTED, LEAVES, REFUSED, PASSED];
-    assert_eq!(lists.map(<[&str]>::len), [33, 2, 211, 111]);
+    assert_eq!(lists.map(<[&str]>::len), [33, 2, 230, 92]);
     let mut unlisted = Vec::new();
     for info in CATALOG.iter() {
         let id = info.id.as_str();

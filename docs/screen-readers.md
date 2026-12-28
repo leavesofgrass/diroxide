@@ -180,10 +180,11 @@ Results in this panel, in the Actions list on the results (Shift+F10), the Searc
 - Ctrl+D, Say status, has the count: "Searching, 4 found so far."
 - Space marks. A marked row says "selected" right after its name.
 - Ctrl+S refines: "Refined: 2 of 4 shown." and the row you are on. Remove from results: "Removed notes.txt from the results. The file stays." and the row you are on.
-- Rest on a file that changed, or is gone: "notes.txt, changed since this list was made", or "gone" in its place. The row itself has the word only when the list is next drawn anew, for example after a refine: "notes.txt, changed, in work".
+- Rest on a file that changed, or is gone: "notes.txt, changed since this list was made", or "gone" in its place. The row itself has the word at the same moment: "notes.txt, changed, in work". Whether your screen reader reads the changed row by itself, after the line, is not known yet. The results list in front of the panels does the same.
 - F6 or Delete on a changed file: "Changed since listed: notes.txt. Press again to go on." Press the same key again, not another door to the command.
 - After Delete and Yes: "Moved 2 items to the trash. They can be restored." and the row you are on, in one line.
-- Undo says "Undo is not run over a list. Leave it first."
+- Undo says "Undo is not run over a list. Leave it first." It says the same over the trash, the volumes and a plugin's list.
+- With the quick view on, Tab says "No quick view over a list." and you stay on the list. Shift+F3 says "Quick view off", and Tab then goes to the other panel. In the window the preview's empty list has the same line.
 - From the other panel, Say Other Panel starts "Other panel: Results, 4 found, on notes.txt". In the terminal's screen-reader mode, the list in the panel you left stays as it was drawn, and rows that arrive show when you come back.
 - Left, Backspace and Alt+Up leave it: "Results list closed", and then the folder's line. Escape stops a running search first, and leaves on the next press.
 

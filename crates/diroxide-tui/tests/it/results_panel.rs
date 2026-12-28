@@ -329,9 +329,9 @@ fn a_search_that_found_nothing_draws_its_words() {
 }
 
 /// A changed file is said once the cursor has rested on its row, in the
-/// status line. The row has the word when the rows are next drawn anew
-/// (recorded by lane RP5), here when View finds another file gone: each
-/// word right after the name.
+/// status line, and its row has the word on the same frame, the cursor
+/// still on it (lane RP6). A gone one is found by View here. Each word is
+/// right after the name.
 #[test]
 fn a_changed_and_a_gone_file_say_so_after_the_name() {
     let (dir, work, clock) = made();
@@ -354,13 +354,10 @@ fn a_changed_and_a_gone_file_say_so_after_the_name() {
     let words = "notes.txt, changed since this list was made";
     assert_eq!(last_said(&s), words);
     assert!(draws(&s, words), "{:#?}", s.screen().lines);
-    assert!(cursor_line(&s).starts_with("notes.txt, in work"));
-    press(&mut s, &clock, "ctrl+s");
-    type_text(&mut s, &clock, "notes*");
-    press(&mut s, &clock, "enter");
     let line = cursor_line(&s);
     assert!(line.starts_with("notes.txt, changed, in work"), "{line}");
-    run(&mut s, &clock, ids::FILTER_CLEAR);
+    let times = s.said().iter().filter(|m| m.text == words).count();
+    assert_eq!(times, 1, "said once");
     go(&mut s, &clock, resume);
     press(&mut s, &clock, "f3");
     assert!(!s.app().viewer_open());
@@ -386,32 +383,43 @@ fn quiet_view(s: &mut S<'_>, clock: &mut Clock) {
     panic!("the quick view never came to rest");
 }
 
-/// Recorded, not wanted (lane RP5): a quick view that was on before the
-/// list opened keeps showing the file under the hidden folder's cursor,
-/// whatever row the list's cursor is on. docs/known-limits.md says so.
+/// A quick view that was on before the list opened shows no file while the
+/// list is there, and Tab does not go into it; the folder's file is back
+/// when the list is left (lane RP6). In screen-reader mode, and in the
+/// other, which draws the preview's own rows.
 #[test]
-fn a_quick_view_already_on_keeps_the_hidden_folders_file() {
-    let (_dir, work, mut clock) = made();
-    let (mut a, mut r) = over(&work);
-    let mut s = session(&mut a, &mut r, 120, 24, true);
-    start(&mut s, &clock);
-    results_here(&mut s, &clock, "raccoon*");
-    press(&mut s, &clock, "backspace");
-    focus(&mut s, &clock, "notes.txt");
-    press(&mut s, &clock, "shift+f3");
-    quiet_view(&mut s, &mut clock);
-    run(&mut s, &clock, ids::SEARCH_RESULTS_HERE);
-    quiet_view(&mut s, &mut clock);
-    assert!(s.app().quick_view_on());
-    assert!(
-        cursor_line(&s).starts_with("raccoon"),
-        "{}",
-        cursor_line(&s)
-    );
-    press(&mut s, &clock, "tab");
-    quiet_view(&mut s, &mut clock);
-    assert!(s.app().in_preview());
-    let said = last_said(&s);
-    assert!(said.starts_with("Preview, notes.txt"), "{said}");
-    assert!(draws(&s, "Preview, notes.txt"), "{:#?}", s.screen().lines);
+fn a_quick_view_already_on_shows_no_file_over_the_list() {
+    let line = "No quick view over a list.";
+    for screen_reader in [true, false] {
+        let (_dir, work, mut clock) = made();
+        let (mut a, mut r) = over(&work);
+        let mut s = session(&mut a, &mut r, 120, 24, screen_reader);
+        start(&mut s, &clock);
+        results_here(&mut s, &clock, "raccoon*");
+        press(&mut s, &clock, "backspace");
+        focus(&mut s, &clock, "notes.txt");
+        press(&mut s, &clock, "shift+f3");
+        quiet_view(&mut s, &mut clock);
+        assert!(!draws(&s, line));
+        run(&mut s, &clock, ids::SEARCH_RESULTS_HERE);
+        quiet_view(&mut s, &mut clock);
+        assert!(s.app().quick_view_on());
+        assert!(draws(&s, line), "{:#?}", s.screen().lines);
+        assert!(!draws(&s, "Preview, notes.txt"));
+        assert!(cursor_line(&s).contains("raccoon"), "{}", cursor_line(&s));
+        press(&mut s, &clock, "tab");
+        quiet_view(&mut s, &mut clock);
+        assert!(!s.app().in_preview());
+        assert_eq!(last_said(&s), line);
+        assert!(cursor_line(&s).contains("raccoon"), "{}", cursor_line(&s));
+        press(&mut s, &clock, "backspace");
+        quiet_view(&mut s, &mut clock);
+        assert!(cursor_line(&s).contains("notes.txt"));
+        press(&mut s, &clock, "tab");
+        assert!(s.app().in_preview());
+        let said = last_said(&s);
+        assert!(said.starts_with("Preview, notes.txt"), "{said}");
+        assert!(draws(&s, "Preview, notes.txt"), "{:#?}", s.screen().lines);
+        assert!(!draws(&s, line), "{:#?}", s.screen().lines);
+    }
 }

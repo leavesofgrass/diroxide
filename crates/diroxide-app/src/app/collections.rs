@@ -663,7 +663,7 @@ impl App {
                 // The gone are marked before their rows arrive, so each
                 // row says "missing" as it shows.
                 for place in gone {
-                    let _ = self.stale_checked(list, place.to_string(), Freshness::Gone);
+                    self.keep_checked(list, place.to_string(), Freshness::Gone);
                 }
                 self.search_found(list, hits)
             }

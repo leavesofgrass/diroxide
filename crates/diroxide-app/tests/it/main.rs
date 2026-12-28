@@ -104,6 +104,10 @@ mod trash;
 // The trash as a list in a panel (alpha 7, lane LP1).
 mod panel_list_plugins;
 mod panel_list_trash;
+// Undo over each of the lists in a panel (alpha 7, lane RP6).
+mod panel_list_undo;
+// The quick view while a list lies over the panel (alpha 7, lane RP6).
+mod quick_view_over_list;
 // The volumes as a list in a panel (alpha 7, lane LP2).
 mod panel_list_volumes;
 // Streamed listings reach the panel (lane A2).
