@@ -145,8 +145,17 @@ mod window {
                 continue;
             }
             assert_eq!(node.role(), Role::ListBoxOption);
-            let selected = node.is_selected().unwrap_or(false);
-            options.push((name_of(&node), node.position_in_set(), selected));
+            // A mark is the selected state on Windows and Linux; on macOS
+            // it is the word in the name, with no state
+            // (`model::states_in_name`).
+            let name = name_of(&node);
+            let selected = if model::states_in_name() {
+                assert_eq!(node.is_selected(), None, "no state on macOS: {name}");
+                name.contains(", selected")
+            } else {
+                node.is_selected().unwrap_or(false)
+            };
+            options.push((name, node.position_in_set(), selected));
         }
         ListBox {
             name: name_of(&list),
