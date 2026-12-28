@@ -435,6 +435,17 @@ impl Rig {
     /// A mouse click (`count` 2 for a double click) on the middle of the
     /// node with `role` and a name that starts with `name`.
     pub fn click(&mut self, role: Role, name: &str, count: u8) {
+        self.click_with(masonry::core::PointerButton::Primary, role, name, count);
+    }
+
+    /// The same click with another button (the right one is `Secondary`).
+    pub fn click_with(
+        &mut self,
+        button: masonry::core::PointerButton,
+        role: Role,
+        name: &str,
+        count: u8,
+    ) {
         let at = {
             let state = self.h.access_tree().state();
             let mut stack = vec![state.root()];
@@ -461,12 +472,22 @@ impl Rig {
                 .or(at)
                 .unwrap_or_else(|| panic!("no {role:?} named {name:?} with bounds"))
         };
-        self.press_at(masonry::kurbo::Point::new(at.x, at.y), count);
+        self.press_with(button, masonry::kurbo::Point::new(at.x, at.y), count);
     }
 
     /// A mouse press and release at a window point.
     pub fn press_at(&mut self, at: masonry::kurbo::Point, count: u8) {
-        use masonry::core::{PointerButton, PointerButtonEvent, PointerEvent, PointerState};
+        self.press_with(masonry::core::PointerButton::Primary, at, count);
+    }
+
+    /// The same with this button.
+    fn press_with(
+        &mut self,
+        button: masonry::core::PointerButton,
+        at: masonry::kurbo::Point,
+        count: u8,
+    ) {
+        use masonry::core::{PointerButtonEvent, PointerEvent, PointerState};
         use masonry::dpi::PhysicalPosition;
         self.h.mouse_move(at);
         let state = PointerState {
@@ -478,14 +499,14 @@ impl Rig {
             .h
             .process_pointer_event(PointerEvent::Down(PointerButtonEvent {
                 pointer: masonry_testing::PRIMARY_MOUSE,
-                button: Some(PointerButton::Primary),
+                button: Some(button),
                 state: state.clone(),
             }));
         let _ = self
             .h
             .process_pointer_event(PointerEvent::Up(PointerButtonEvent {
                 pointer: masonry_testing::PRIMARY_MOUSE,
-                button: Some(PointerButton::Primary),
+                button: Some(button),
                 state,
             }));
         self.settle();
