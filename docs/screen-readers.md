@@ -171,6 +171,22 @@ Volumes in this panel, in the Go menu after Volumes and in the palette, shows th
 - From the other panel, Say Other Panel starts "Other panel: Volumes, 5 items, on Mounted: Backup".
 - Left, Backspace and Alt+Up leave it: "Volumes list closed", and then the folder's line.
 
+### Search results in a panel
+
+Results in this panel, in the Actions list on the results (Shift+F10), the Search menu and the palette, shows the results of the last search as a list inside the active panel. [Search and the filter language](search.md#results-in-a-panel) describes it. None of this has been heard on a screen reader yet. What you should hear:
+
+- The landing line: "Results, 4 found, left panel, name matches *.txt". While the search still runs: "Results, searching, left panel", then the first row once, when it is found. Rows after that join at the end in silence, and your cursor stays on its row.
+- Each row starts with the name, then where the file is: "notes.txt, in work, 4 KB". The title line starts "Results, left panel" and does not count, so it stays the same while rows arrive. In the window the list is named "Left panel, Results", and your screen reader gets the number of rows from the list itself.
+- Ctrl+D, Say status, has the count: "Searching, 4 found so far."
+- Space marks. A marked row says "selected" right after its name.
+- Ctrl+S refines: "Refined: 2 of 4 shown." and the row you are on. Remove from results: "Removed notes.txt from the results. The file stays." and the row you are on.
+- Rest on a file that changed, or is gone: "notes.txt, changed since this list was made", or "gone" in its place. The row itself has the word only when the list is next drawn anew, for example after a refine: "notes.txt, changed, in work".
+- F6 or Delete on a changed file: "Changed since listed: notes.txt. Press again to go on." Press the same key again, not another door to the command.
+- After Delete and Yes: "Moved 2 items to the trash. They can be restored." and the row you are on, in one line.
+- Undo says "Undo is not run over a list. Leave it first."
+- From the other panel, Say Other Panel starts "Other panel: Results, 4 found, on notes.txt". In the terminal's screen-reader mode, the list in the panel you left stays as it was drawn, and rows that arrive show when you come back.
+- Left, Backspace and Alt+Up leave it: "Results list closed", and then the folder's line. Escape stops a running search first, and leaves on the next press.
+
 ## Choosing a layout
 
 Side by side is the default and the first choice of sighted users. For a screen reader, stacked is recommended, because every line is one row at full width and Tab changes only the cursor, a marker and a title. Press Ctrl+P, type "layout" and press Enter to change it; the `layout` setting keeps the choice. The listening check will say which layout to recommend, and this guide will change if it finds that side by side reads well. [The panels guide](panels.md) has the reasons.
