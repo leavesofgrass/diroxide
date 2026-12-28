@@ -151,6 +151,21 @@ impl Sink<'_> {
         }
     }
 
+    /// Puts one row in the place of the one with its id, its mark and the
+    /// focus kept; a row that is not in the list is not added.
+    pub(super) fn replace_row(&mut self, row: ListRow) {
+        match self {
+            Sink::Dialog(list) => {
+                if let Some(at) = list.rows().iter().position(|r| r.id == row.id) {
+                    list.set_row(at, row);
+                }
+            }
+            Sink::Panel(list) => {
+                list.replace_row(panel_row(row));
+            }
+        }
+    }
+
     /// Puts the focus on the row with this id, or on the first row.
     pub(super) fn focus(&mut self, row: Option<&str>) {
         let list = match self {

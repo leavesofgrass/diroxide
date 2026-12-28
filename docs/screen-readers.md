@@ -180,7 +180,7 @@ Results in this panel, in the Actions list on the results (Shift+F10), the Searc
 - Ctrl+D, Say status, has the count: "Searching, 4 found so far."
 - Space marks. A marked row says "selected" right after its name.
 - Ctrl+S refines: "Refined: 2 of 4 shown." and the row you are on. Remove from results: "Removed notes.txt from the results. The file stays." and the row you are on.
-- Rest on a file that changed, or is gone: "notes.txt, changed since this list was made", or "gone" in its place. The row itself has the word only when the list is next drawn anew, for example after a refine: "notes.txt, changed, in work".
+- Rest on a file that changed, or is gone: "notes.txt, changed since this list was made", or "gone" in its place. The row itself has the word at the same moment: "notes.txt, changed, in work". Whether your screen reader reads the changed row by itself, after the line, is not known yet. The results list in front of the panels does the same.
 - F6 or Delete on a changed file: "Changed since listed: notes.txt. Press again to go on." Press the same key again, not another door to the command.
 - After Delete and Yes: "Moved 2 items to the trash. They can be restored." and the row you are on, in one line.
 - Undo says "Undo is not run over a list. Leave it first."

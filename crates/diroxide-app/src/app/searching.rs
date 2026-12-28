@@ -2100,10 +2100,7 @@ impl App {
                     Some(state)
                 }
             };
-            // A row's own check keeps its answer without drawing the row,
-            // so a word said now is drawn whatever was kept before.
-            redraw |= state_word(before) != state_word(after)
-                || (doubts_said && state_word(after).is_some());
+            redraw |= state_word(before) != state_word(after);
         }
         if !redraw {
             return Vec::new();
@@ -2821,35 +2818,56 @@ impl App {
         });
     }
 
-    /// A result's file was checked: one that changed or is gone says so.
+    /// Keeps what a check found about one row, saying and drawing nothing:
+    /// the answer kept before, or `None` when this one is not kept or is
+    /// no news.
+    pub(super) fn keep_checked(
+        &mut self,
+        id: u64,
+        row: String,
+        freshness: Freshness,
+    ) -> Option<Option<Freshness>> {
+        // An action waits: its own check answers for its files, and the
+        // focused row is checked again after it, so nothing is said twice.
+        let waiting = self.searching.waiting.as_ref();
+        if waiting.is_some_and(|w| w.search == id) {
+            return None;
+        }
+        let search = self.searching.current.as_mut().filter(|s| s.id == id)?;
+        let before = search.stale.insert(row, freshness);
+        (before != Some(freshness)).then_some(before)
+    }
+
+    /// A result's file was checked: one that changed or is gone says so
+    /// when the cursor is on it, and its row has the word at once (alpha
+    /// 7, lane RP6). That row alone is drawn again; the marks and the
+    /// focus stay.
     pub(super) fn stale_checked(
         &mut self,
         id: u64,
         row: String,
         freshness: Freshness,
     ) -> Vec<Effect> {
-        // An action waits: its own check answers for its files, and the
-        // focused row is checked again after it, so nothing is said twice.
-        if self
-            .searching
-            .waiting
-            .as_ref()
-            .is_some_and(|w| w.search == id)
-        {
-            return Vec::new();
-        }
-        let name = self.hit_of(&row).map(|h| h.entry.name).unwrap_or_default();
-        let Some(search) = self.searching.current.as_mut().filter(|s| s.id == id) else {
+        let Some(before) = self.keep_checked(id, row.clone(), freshness) else {
             return Vec::new();
         };
-        if search.stale.insert(row.clone(), freshness) == Some(freshness) {
+        let Some(hit) = self.hit_of(&row) else {
             return Vec::new();
+        };
+        let mut effects = Vec::new();
+        if state_word(before) != state_word(Some(freshness)) {
+            let current = self.searching.current.as_ref();
+            let new_row = current.map(|search| Self::result_row(search, &hit));
+            if let (Some(new_row), Some(mut sink)) = (new_row, self.results_sink()) {
+                sink.replace_row(new_row);
+                effects.push(Effect::Redraw(Redraw::All));
+            }
         }
         let focused = self.results_row().as_deref() == Some(row.as_str());
-        match freshness.words(&name) {
-            Some(words) if focused => vec![self.say(Message::info(words))],
-            _ => Vec::new(),
+        if focused && let Some(words) = freshness.words(&hit.entry.name) {
+            effects.push(self.say(Message::info(words)));
         }
+        effects
     }
 
     /// Takes every open dialog off the stack while the viewer shows a file

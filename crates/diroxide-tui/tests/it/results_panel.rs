@@ -329,9 +329,9 @@ fn a_search_that_found_nothing_draws_its_words() {
 }
 
 /// A changed file is said once the cursor has rested on its row, in the
-/// status line. The row has the word when the rows are next drawn anew
-/// (recorded by lane RP5), here when View finds another file gone: each
-/// word right after the name.
+/// status line, and its row has the word on the same frame, the cursor
+/// still on it (lane RP6). A gone one is found by View here. Each word is
+/// right after the name.
 #[test]
 fn a_changed_and_a_gone_file_say_so_after_the_name() {
     let (dir, work, clock) = made();
@@ -354,13 +354,10 @@ fn a_changed_and_a_gone_file_say_so_after_the_name() {
     let words = "notes.txt, changed since this list was made";
     assert_eq!(last_said(&s), words);
     assert!(draws(&s, words), "{:#?}", s.screen().lines);
-    assert!(cursor_line(&s).starts_with("notes.txt, in work"));
-    press(&mut s, &clock, "ctrl+s");
-    type_text(&mut s, &clock, "notes*");
-    press(&mut s, &clock, "enter");
     let line = cursor_line(&s);
     assert!(line.starts_with("notes.txt, changed, in work"), "{line}");
-    run(&mut s, &clock, ids::FILTER_CLEAR);
+    let times = s.said().iter().filter(|m| m.text == words).count();
+    assert_eq!(times, 1, "said once");
     go(&mut s, &clock, resume);
     press(&mut s, &clock, "f3");
     assert!(!s.app().viewer_open());

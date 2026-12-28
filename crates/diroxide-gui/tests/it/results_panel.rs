@@ -315,8 +315,9 @@ mod window {
     }
 
     /// A changed file is said by the live region once the cursor has
-    /// rested on its row; a gone one when View finds it so. The options
-    /// then have the words, right after the name.
+    /// rested on its row, and its option has the word by then, the focus
+    /// still on it (lane RP6); a gone one is found by View here. Each word
+    /// is right after the name.
     #[test]
     fn a_changed_and_a_gone_file_say_so_after_the_name() {
         let (dir, work, there) = folders();
@@ -336,6 +337,10 @@ mod window {
         let changed = "notes.txt, changed since this list was made";
         let heard = |rig: &Rig| rig.spoken().iter().any(|l| l == changed);
         assert!(rig.settle_until(heard), "{:?}", rig.spoken());
+        let row = focused(&rig);
+        assert!(row.starts_with("notes.txt, changed, in work"), "{row}");
+        let times = rig.spoken().iter().filter(|l| *l == changed).count();
+        assert_eq!(times, 1, "said once");
         go(&mut rig, "a.txt");
         rig.press("f3");
         assert!(rig.f.app().viewer().is_none());
