@@ -170,7 +170,8 @@ impl Runtime {
 
     /// A collection's items checked in batches for its open list (alpha
     /// 6, lane FA): it takes the search's place, so Escape in the lister
-    /// stops it between two batches; each batch answers as it is checked.
+    /// stops it and F2 holds it, between two batches; each batch answers as
+    /// it is checked.
     fn check_items(&mut self, list: u64, name: String, places: Vec<Place>) {
         if let Some((_, old)) = self.search.take() {
             old.cancel();
@@ -179,37 +180,50 @@ impl Runtime {
         self.search = Some((list, control.clone()));
         let registry = Arc::clone(&self.registry);
         self.worker(move |shared| {
-            let items = places.len() as u64;
-            let (mut checked, mut gone, mut unknown) = (0u64, 0u64, 0u64);
-            let mut stopped = false;
-            for batch in places.chunks(CHECK_BATCH) {
-                if control.is_cancelled() {
-                    stopped = true;
-                    break;
-                }
-                let (hits, lost, not_known) = check_in_order(&registry, batch);
-                checked += batch.len() as u64;
-                gone += lost.len() as u64;
-                unknown += not_known;
-                let note = ListsNote::ItemsChecked {
-                    list,
-                    hits,
-                    gone: lost,
-                };
+            check_batches(&registry, &control, (list, name), &places, &mut |note| {
                 Self::lists_send(shared, note);
-            }
-            let note = ListsNote::ItemsDone {
-                list,
-                name,
-                checked,
-                items,
-                gone,
-                unknown,
-                stopped,
-            };
-            Self::lists_send(shared, note);
+            });
         });
     }
+}
+
+/// Checks a collection's items a batch at a time, each batch sent as it is
+/// checked and the counts at the end. Between two batches it waits while it
+/// is paused, and ends when it was stopped.
+fn check_batches(
+    registry: &Registry,
+    control: &SearchControl,
+    (list, name): (u64, String),
+    places: &[Place],
+    send: &mut dyn FnMut(ListsNote),
+) {
+    let items = places.len() as u64;
+    let (mut checked, mut gone, mut unknown) = (0u64, 0u64, 0u64);
+    let mut stopped = false;
+    for batch in places.chunks(CHECK_BATCH) {
+        if super::held_or_stopped(control) {
+            stopped = true;
+            break;
+        }
+        let (hits, lost, not_known) = check_in_order(registry, batch);
+        checked += batch.len() as u64;
+        gone += lost.len() as u64;
+        unknown += not_known;
+        send(ListsNote::ItemsChecked {
+            list,
+            hits,
+            gone: lost,
+        });
+    }
+    send(ListsNote::ItemsDone {
+        list,
+        name,
+        checked,
+        items,
+        gone,
+        unknown,
+        stopped,
+    });
 }
 
 /// How many of a collection's items are checked in one batch.
@@ -379,5 +393,51 @@ fn remove_gone(collections: &Collections, registry: &Registry, name: &str) -> Li
             places: gone,
         },
         Err(error) => failed(&error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+    use std::thread;
+
+    use super::*;
+
+    /// Lane RP6: Pause on a collection whose items are being checked holds
+    /// the check, until it goes on or is stopped.
+    #[test]
+    fn a_paused_check_of_items_waits_until_it_may_go_on_or_is_stopped() {
+        let places: Vec<Place> = (0..120)
+            .map(|n| Place::parse(&format!("sftp://made-up.example/{n}.txt")).unwrap())
+            .collect();
+        for stop in [false, true] {
+            let control = SearchControl::new();
+            control.pause();
+            let (tell, told) = mpsc::channel();
+            let (held, places) = (control.clone(), places.clone());
+            let checking = thread::spawn(move || {
+                let named = (7, "Trip".to_owned());
+                check_batches(&Registry::new(), &held, named, &places, &mut |note| {
+                    let _ = tell.send(note);
+                });
+            });
+            // Nothing comes while it is held.
+            assert!(told.recv_timeout(super::super::HELD_LOOK * 5).is_err());
+            if stop {
+                control.cancel();
+            } else {
+                control.resume();
+            }
+            checking.join().unwrap();
+            let notes: Vec<ListsNote> = told.iter().collect();
+            assert_eq!(notes.len(), if stop { 1 } else { 4 });
+            let Some(ListsNote::ItemsDone {
+                checked, stopped, ..
+            }) = notes.last()
+            else {
+                panic!("no end: {notes:?}");
+            };
+            assert_eq!((*checked, *stopped), (if stop { 0 } else { 120 }, stop));
+        }
     }
 }

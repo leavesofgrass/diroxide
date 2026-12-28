@@ -281,6 +281,21 @@ fn the_flat_view_command_elsewhere_does_not_stop_the_walk() {
     }
 }
 
+/// Lets the kept files be read, until their list is open.
+fn recent_files_open(f: &mut Fixture) {
+    for request in f.s.app.take_requests() {
+        f.s.runtime.request(request);
+    }
+    while !f.s.app.results_shown() {
+        let busy = f.s.runtime.is_busy();
+        for event in f.s.runtime.poll() {
+            f.s.app.handle(event);
+        }
+        assert!(busy || f.s.app.results_shown(), "no recent files");
+        std::thread::yield_now();
+    }
+}
+
 #[test]
 fn a_list_that_needs_no_walk_stops_the_one_it_replaces() {
     // Recent files starts no walk, so nothing else would end a paused one.
@@ -295,18 +310,56 @@ fn a_list_that_needs_no_walk_stops_the_one_it_replaces() {
         assert_eq!(asked(&mut f.s), (0, vec![true]), "{walk:?}");
         // The kept files are read first, then their list opens.
         quietly(&mut f.s, ids::RECENT_FILES);
-        for request in f.s.app.take_requests() {
-            f.s.runtime.request(request);
-        }
-        while !f.s.app.results_shown() {
-            let busy = f.s.runtime.is_busy();
-            for event in f.s.runtime.poll() {
-                f.s.app.handle(event);
-            }
-            assert!(busy || f.s.app.results_shown(), "no recent files");
-            std::thread::yield_now();
-        }
+        recent_files_open(&mut f);
         assert!(!shows(&f.s, Side::Left));
         assert_eq!(asked(&mut f.s), (1, Vec::new()), "{walk:?}");
     }
+}
+
+/// A Find files search that is held, its walk played by the test and one
+/// row found, its results in the dialog; notes.txt is a recent file.
+fn paused_search() -> Fixture {
+    let mut f = open();
+    f.s.focus("notes.txt");
+    f.s.key("enter");
+    f.s.key("ctrl+f");
+    f.s.type_text("*.txt");
+    f.s.key_quiet("enter");
+    let asked_for = f.s.app.take_requests();
+    let search = asked_for.into_iter().find_map(|r| match r {
+        Request::Search { search, .. } => Some(search),
+        _ => None,
+    });
+    f.found(search.unwrap(), &["notes.txt"]);
+    assert_eq!(f.s.key_quiet("f2"), ["Paused at 1 found."]);
+    assert_eq!(asked(&mut f.s), (0, vec![true]));
+    f
+}
+
+/// A held Find files search would wait for ever, its thread with it, once a
+/// list that starts no walk has taken its place (lane RP6).
+#[test]
+fn a_list_that_needs_no_walk_stops_a_paused_search() {
+    let mut f = paused_search();
+    quietly(&mut f.s, ids::SEARCH_RESULTS_HERE);
+    f.s.key_quiet("tab");
+    assert_eq!(asked(&mut f.s), (0, Vec::new()));
+    quietly(&mut f.s, ids::RECENT_FILES);
+    recent_files_open(&mut f);
+    assert_eq!(asked(&mut f.s), (1, Vec::new()));
+}
+
+/// Closed and not replaced, it is still held: Search results opens it
+/// again, and F2 goes on with it.
+#[test]
+fn a_paused_search_whose_results_close_is_not_stopped() {
+    let mut f = paused_search();
+    quietly(&mut f.s, ids::SEARCH_SHOW_IN_FOLDER);
+    assert!(!f.s.app.results_shown());
+    assert_eq!(asked(&mut f.s), (0, Vec::new()));
+    quietly(&mut f.s, ids::SEARCH_RESULTS);
+    assert!(f.s.app.results_shown());
+    let said = f.s.key_quiet("f2");
+    assert_eq!(said, ["Searching again, 1 found so far."]);
+    assert_eq!(asked(&mut f.s), (0, vec![false]));
 }

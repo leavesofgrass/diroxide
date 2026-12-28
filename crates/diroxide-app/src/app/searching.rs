@@ -3080,9 +3080,10 @@ impl App {
                 .as_ref()
                 .is_some_and(|s| s.kind == ListKind::Search && !s.hits.is_empty());
         // A list that is complete starts no walk of its own to take the
-        // place of this one, which could be held and would wait for ever.
+        // place of this one. A walk with no rows yet is of no more use, and
+        // a held one, a search's too, would wait for ever (lane RP6).
         let current = self.searching.current.as_ref();
-        if current.is_some_and(|s| s.running && s.at_once) {
+        if current.is_some_and(|s| s.running && (s.at_once || s.paused)) {
             self.request(Request::StopSearch);
         }
         self.searching.next += 1;
