@@ -184,6 +184,7 @@ Results in this panel, in the Actions list on the results (Shift+F10), the Searc
 - F6 or Delete on a changed file: "Changed since listed: notes.txt. Press again to go on." Press the same key again, not another door to the command.
 - After Delete and Yes: "Moved 2 items to the trash. They can be restored." and the row you are on, in one line.
 - Undo says "Undo is not run over a list. Leave it first." It says the same over the trash, the volumes and a plugin's list.
+- With the quick view on, Tab says "No quick view over a list." and you stay on the list. Shift+F3 says "Quick view off", and Tab then goes to the other panel. In the window the preview's empty list has the same line.
 - From the other panel, Say Other Panel starts "Other panel: Results, 4 found, on notes.txt". In the terminal's screen-reader mode, the list in the panel you left stays as it was drawn, and rows that arrive show when you come back.
 - Left, Backspace and Alt+Up leave it: "Results list closed", and then the folder's line. Escape stops a running search first, and leaves on the next press.
 

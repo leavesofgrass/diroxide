@@ -31,7 +31,7 @@ use crate::details::SharedCache;
 use crate::dialog::{Dialog, with_default_no};
 use crate::entry::{CompletionSource, EntryField};
 use crate::keymap::Lookup;
-use crate::quickview::{Outcome, QuickView, QuickViewOptions, QuickViewRequest};
+use crate::quickview::{OVER_A_LIST, Outcome, QuickView, QuickViewOptions, QuickViewRequest};
 use crate::request::SharedTools;
 use crate::request::{Request, SpawnKind};
 
@@ -204,8 +204,37 @@ impl App {
     }
 
     /// Whether the focus is in the preview region (Tab entered it).
+    /// Never while a list lies over the active panel.
     pub fn in_preview(&self) -> bool {
-        self.preview.focused && self.quick_view_on()
+        self.preview.focused && self.quick_view_on() && !self.active_panel().shows_list()
+    }
+
+    /// Holds the quick view while a list lies over the active panel, and
+    /// lets it go on when none does. Read from the state, after every
+    /// event and command and before the quick view does anything, so no
+    /// way of opening or leaving a list is missed (alpha 7, lane RP6).
+    fn hold_quick_view(&mut self) {
+        let over = self.active_panel().shows_list();
+        if over {
+            self.preview.focused = false;
+        }
+        match self.preview.view.as_mut() {
+            Some(view) if over => view.hold(),
+            Some(view) => view.release(Instant::now()),
+            None => {}
+        }
+    }
+
+    /// The line for what the quick view cannot do over a list in the
+    /// active panel; `None` when there is no list.
+    fn no_quick_view_here(&mut self) -> Option<Vec<Effect>> {
+        let over = self.active_panel().shows_list();
+        over.then(|| {
+            vec![
+                Effect::Redraw(Redraw::All),
+                self.say(Message::warning(OVER_A_LIST)),
+            ]
+        })
     }
 
     /// Puts the preview region's focus on the row with this id, as
@@ -242,6 +271,7 @@ impl App {
     /// stopped, a finished one taken, colors put on code. Its one line is
     /// said; the screen is drawn again when what it shows changed.
     pub fn quick_view_tick(&mut self) -> Vec<Effect> {
+        self.hold_quick_view();
         let Some(view) = self.preview.view.as_mut().filter(|v| v.is_on()) else {
             return Vec::new();
         };
@@ -365,9 +395,15 @@ impl App {
     }
 
     /// After a command or an event: the quick view follows the active
-    /// panel's cursor, rendering once it stops. Says nothing.
+    /// panel's cursor, rendering once it stops; a list over that panel
+    /// holds it. Says nothing.
     pub(super) fn follow_cursor(&mut self) {
-        if self.preview.focused || self.viewing.is_some() || !self.quick_view_on() {
+        self.hold_quick_view();
+        if self.active_panel().shows_list()
+            || self.preview.focused
+            || self.viewing.is_some()
+            || !self.quick_view_on()
+        {
             return;
         }
         let panel = self.panel(self.active);
@@ -387,6 +423,7 @@ impl App {
         if side != self.active {
             return;
         }
+        self.hold_quick_view();
         if let Some(view) = self.preview.view.as_mut().filter(|v| v.is_on()) {
             // Said when the render is done, by the tick.
             let _ = view.watch_event(event, Instant::now());
@@ -396,7 +433,12 @@ impl App {
     /// Tab with the quick view on: into the preview region, its title and
     /// the row under its cursor said as one line, one announcement for
     /// one change ("Preview, report.md, Report, heading 1, 1 of 40").
+    /// Over a list there is nothing to go into: "No quick view over a
+    /// list."
     pub(super) fn enter_preview(&mut self) -> Vec<Effect> {
+        if let Some(refused) = self.no_quick_view_here() {
+            return refused;
+        }
         self.refresh_siblings();
         self.preview.focused = true;
         let said = self
@@ -443,10 +485,15 @@ impl App {
     }
 
     /// Say Other Panel with the quick view on: the preview's own words
-    /// ("Other panel: Preview, report.md").
+    /// ("Other panel: Preview, report.md"), or why it shows none ("Other
+    /// panel: Preview. No quick view over a list.").
     pub(super) fn say_other_preview(&mut self) -> Option<Vec<Effect>> {
         let view = self.quick_view()?;
-        let text = format!("Other panel: {}", view.region_title());
+        let mut text = format!("Other panel: {}", view.region_title());
+        if view.is_held() {
+            text.push_str(". ");
+            text.push_str(OVER_A_LIST);
+        }
         Some(vec![
             Effect::Redraw(Redraw::All),
             self.say(Message::info(text)),
@@ -461,6 +508,11 @@ impl App {
         id: &CommandId,
     ) -> Option<Vec<Effect>> {
         if let Some(command) = preview_route(id) {
+            if command != PreviewCommand::Leave
+                && let Some(refused) = self.no_quick_view_here()
+            {
+                return Some(refused);
+            }
             if !self.quick_view_on() {
                 let key = self.key(&ids::QUICK_VIEW);
                 let text = if key.is_empty() {
@@ -697,6 +749,9 @@ impl App {
 
     /// The find prompt's text: "Match 2 of 7 in the preview".
     pub(super) fn preview_find(&mut self, text: &str) -> Vec<Effect> {
+        if let Some(refused) = self.no_quick_view_here() {
+            return refused;
+        }
         if !text.is_empty() {
             self.remember(FIND_HISTORY, text);
         }
@@ -712,6 +767,9 @@ impl App {
     /// A row of the links list: the region's cursor on the link, said
     /// ("Link 2 of 5: docs, to docs/index.md").
     pub(super) fn preview_link_chosen(&mut self, id: &str) -> Vec<Effect> {
+        if let Some(refused) = self.no_quick_view_here() {
+            return refused;
+        }
         let said = self
             .preview
             .view
@@ -761,8 +819,12 @@ impl App {
 
     /// What the preview region shows in screen-reader mode while the
     /// focus is in the panel, in place of the document: "Tab goes into the
-    /// preview", with the key that does it.
+    /// preview", with the key that does it; over a list, that there is
+    /// none.
     pub fn preview_placeholder(&self) -> String {
+        if self.quick_view().is_some_and(QuickView::is_held) {
+            return OVER_A_LIST.to_owned();
+        }
         let key = self.key(&ids::SWITCH_PANEL);
         if key.is_empty() {
             "Switch panels goes into the preview".to_owned()

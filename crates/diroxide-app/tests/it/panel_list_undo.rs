@@ -22,10 +22,10 @@ use crate::trash::TestBin;
 
 const LINE: &str = "Undo is not run over a list. Leave it first.";
 
-type Open = fn(&mut Session);
+pub type Open = fn(&mut Session);
 
 /// Each list, and how it opens in the active panel.
-const LISTS: [(&str, Open); 3] = [
+pub const LISTS: [(&str, Open); 3] = [
     ("the trash", |s| {
         s.command(ids::TRASH_BROWSE_HERE);
     }),
@@ -38,7 +38,7 @@ const LISTS: [(&str, Open); 3] = [
 ];
 
 /// notes.txt gone to the test's own trash, for Undo to bring back.
-fn start() -> (World, Arc<TestTrash>, Session) {
+pub fn start() -> (World, Arc<TestTrash>, Session) {
     let w = world(MANIFEST);
     enable(&w.paths);
     let rows = json!({"lister": "changes", "title": "Changed files", "rows": [
@@ -51,6 +51,7 @@ fn start() -> (World, Arc<TestTrash>, Session) {
     let (registry, trash) = registry_with_trash(&root.join("held"));
     let mut settings = settings();
     settings.confirm.trash = false;
+    settings.quick_view.wait_ms = 0;
     let setup = Setup {
         settings,
         paths: Some(w.paths.clone()),

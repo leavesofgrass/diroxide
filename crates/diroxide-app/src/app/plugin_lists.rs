@@ -359,6 +359,8 @@ impl App {
             Action::Cancel => self.list_cancel(side),
             Action::SayStatus => self.list_say_status(side),
             Action::Help => self.list_help(side),
+            // Off, from over a list too; on only over a folder (lane RP6).
+            Action::QuickView if self.quick_view_on() => self.toggle_quick_view(),
             action if acts_on_files(action) => self.list_refuses(side, on_rows),
             _ => return None,
         })

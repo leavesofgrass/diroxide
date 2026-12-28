@@ -401,11 +401,22 @@ mod window {
         assert!(!rig.f.app().panel(Side::Left).shows_list());
     }
 
-    /// Recorded, not wanted (lane RP5): a quick view that was on before
-    /// the list opened keeps showing the file under the hidden folder's
-    /// cursor. docs/known-limits.md says so.
+    /// The preview's list box: its name, its options and its empty label.
+    fn preview_box(rig: &Rig) -> (String, usize, Option<String>) {
+        let list = rig.h.access_node(rig.panel_id(Side::Right)).unwrap();
+        assert_eq!(list.role(), Role::ListBox);
+        let options = list.children().filter(|n| n.role() == Role::ListBoxOption);
+        let label = list.children().find(|n| n.role() == Role::Label);
+        (name_of(&list), options.count(), label.map(|n| name_of(&n)))
+    }
+
+    /// A quick view that was on before the list opened is an empty list
+    /// box while the list is there, its label the reason, and Tab does not
+    /// go into it; the folder's file is back when the list is left (lane
+    /// RP6).
     #[test]
-    fn a_quick_view_already_on_keeps_the_hidden_folders_file() {
+    fn a_quick_view_already_on_shows_no_file_over_the_list() {
+        let line = "No quick view over a list.";
         let (_dir, work, there) = folders();
         let mut rig = window(&work, &there);
         results_here(&mut rig, "a.txt");
@@ -417,11 +428,18 @@ mod window {
         let shows = |rig: &Rig| list_boxes(rig).iter().any(|n| n.starts_with(shown));
         assert!(rig.settle_until(shows), "{:?}", rig.walk());
         rig.run(ids::SEARCH_RESULTS_HERE.as_str());
-        assert!(focused(&rig).starts_with("a.txt"));
         for _ in 0..10 {
             rig.settle();
         }
-        assert!(shows(&rig), "{:?}", list_boxes(&rig));
+        let empty = ("Right panel, Preview".to_owned(), 0, Some(line.to_owned()));
+        assert_eq!(preview_box(&rig), empty);
+        assert!(focused(&rig).starts_with("a.txt"));
+        rig.press("tab");
+        assert!(!rig.f.app().in_preview());
+        assert!(focused(&rig).starts_with("a.txt"));
+        assert_eq!(rig.said().last().unwrap().text, line);
+        rig.press("backspace");
+        assert!(rig.settle_until(shows), "{:?}", list_boxes(&rig));
         rig.press("tab");
         assert!(rig.f.app().in_preview());
         assert!(rig.focus_list().unwrap().0.starts_with(shown));

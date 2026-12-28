@@ -95,6 +95,7 @@ These are for people who build diroxide; the program itself does not change.
 - When the list changes while a job waits for its check or its question, nothing is done: "The list changed. Nothing was done."
 - Undo is refused over the results, the trash, the volumes and a plugin's list until you leave the list: "Undo is not run over a list. Leave it first." Before, over the last three it changed files in the folder hidden beneath. Edit and Delete for good are refused over the results too, and the dialog has them.
 - Hex mode and Show picture are refused over every list in a panel. Before, over the trash, the volumes and a plugin's list they showed the file under the cursor of the hidden folder.
+- The quick view shows no file while a list lies over the active panel, whatever list it is: "No quick view over a list." Tab into it and its own commands say the same line, and Shift+F3 turns it off. Leaving the list brings the folder's file back with no extra line. Before, it showed, and could say, the file under the cursor of the hidden folder.
 - The next search closes the list. Recent files, flat views, collections, labels, duplicates and compared folders stay in the dialog: "Not for this list yet."
 
 ### The folder tree as the system's tree, on Windows
