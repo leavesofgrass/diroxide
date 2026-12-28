@@ -66,6 +66,10 @@ pub(super) const OTHER_SHOWS_LIST: &str = "Other panel shows a list. Open a fold
 /// list.
 pub(super) const THIS_SHOWS_LIST: &str = "This panel shows a list. Open a folder first.";
 
+/// Said for Undo over a list in the active panel, whatever list it is: it
+/// asks nothing, and could change the folder beneath, which he cannot see.
+const NO_UNDO_HERE: &str = "Undo is not run over a list. Leave it first.";
+
 /// A panel as it was when a built-in list was asked for in it: the list
 /// opens only where it was asked for, never over what came since.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -218,7 +222,6 @@ fn passes(id: &CommandId) -> bool {
             | "viewer"
             | "preview"
     ) || [
-        ids::UNDO,
         ids::TRASH_BROWSER,
         ids::VOLUMES,
         ids::VOLUMES_BROWSE_HERE,
@@ -273,6 +276,9 @@ impl App {
         // cursor of the folder beneath, whatever list hides it.
         if command.id == ids::VIEWER_HEX {
             return Some(self.list_refuses(side, true));
+        }
+        if action == Some(Action::Undo) {
+            return Some(vec![self.say(Message::warning(NO_UNDO_HERE))]);
         }
         let on_rows = acts_on_rows(&command.id, action);
         // The results' own commands, each by its own arm here and below:

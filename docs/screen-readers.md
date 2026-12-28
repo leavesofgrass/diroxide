@@ -183,7 +183,7 @@ Results in this panel, in the Actions list on the results (Shift+F10), the Searc
 - Rest on a file that changed, or is gone: "notes.txt, changed since this list was made", or "gone" in its place. The row itself has the word at the same moment: "notes.txt, changed, in work". Whether your screen reader reads the changed row by itself, after the line, is not known yet. The results list in front of the panels does the same.
 - F6 or Delete on a changed file: "Changed since listed: notes.txt. Press again to go on." Press the same key again, not another door to the command.
 - After Delete and Yes: "Moved 2 items to the trash. They can be restored." and the row you are on, in one line.
-- Undo says "Undo is not run over a list. Leave it first."
+- Undo says "Undo is not run over a list. Leave it first." It says the same over the trash, the volumes and a plugin's list.
 - From the other panel, Say Other Panel starts "Other panel: Results, 4 found, on notes.txt". In the terminal's screen-reader mode, the list in the panel you left stays as it was drawn, and rows that arrive show when you come back.
 - Left, Backspace and Alt+Up leave it: "Results list closed", and then the folder's line. Escape stops a running search first, and leaves on the next press.
 

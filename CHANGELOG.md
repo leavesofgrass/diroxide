@@ -93,7 +93,7 @@ These are for people who build diroxide; the program itself does not change.
 - F5 copies, F6 moves, and F8 or Delete moves to the trash from the list: the marked results, or the focused one. The files are checked first, as in the dialog: one that is gone stops the whole job, and a changed one is named before a Move or a Move to the trash. Nothing in the folder beneath is touched, and its cursor and marks stay.
 - What was moved or trashed leaves the list, and the end line names the row you are then on: "Moved 2 items to the trash. They can be restored. notes.txt, in work, 14 bytes, 1 of 2".
 - When the list changes while a job waits for its check or its question, nothing is done: "The list changed. Nothing was done."
-- Undo is refused over the results until you leave the list. Edit and Delete for good are refused there too, and the dialog has them.
+- Undo is refused over the results, the trash, the volumes and a plugin's list until you leave the list: "Undo is not run over a list. Leave it first." Before, over the last three it changed files in the folder hidden beneath. Edit and Delete for good are refused over the results too, and the dialog has them.
 - Hex mode and Show picture are refused over every list in a panel. Before, over the trash, the volumes and a plugin's list they showed the file under the cursor of the hidden folder.
 - The next search closes the list. Recent files, flat views, collections, labels, duplicates and compared folders stay in the dialog: "Not for this list yet."
 

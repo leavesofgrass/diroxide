@@ -54,10 +54,6 @@ const NOT_THIS_LIST: &str = "Not for this list yet.";
 /// Said for what works on the results in the dialog and not here yet.
 const NOT_IN_A_PANEL: &str = "Not in a panel yet. Search results opens the dialog.";
 
-/// Said for Undo: it asks nothing, and could change the folder beneath
-/// the list, which he cannot see.
-const NO_UNDO_HERE: &str = "Undo is not run over a list. Leave it first.";
-
 /// The commands that act on the rows of a results list in a panel.
 const ON_THE_ROWS: [CommandId; 10] = [
     ids::ENTER,
@@ -753,8 +749,8 @@ impl App {
 
     /// Why a command that runs over the other lists is refused over the
     /// results; `None` for any other. Find files would search the folder
-    /// hidden beneath, and Undo would change it unheard; the locked
-    /// archives belong to the dialog so far.
+    /// hidden beneath; the locked archives belong to the dialog so far.
+    /// Undo is refused over every list, before this.
     pub(in crate::app) fn results_here_refuses(&mut self, id: &CommandId) -> Option<Vec<Effect>> {
         if let Some(replaced) = self.results_replaced(self.active)
             && ON_THE_ROWS.contains(id)
@@ -763,8 +759,6 @@ impl App {
         }
         let line = if *id == ids::FIND {
             THIS_SHOWS_LIST
-        } else if *id == ids::UNDO {
-            NO_UNDO_HERE
         } else if *id == ids::SEARCH_LOCKED {
             NOT_IN_A_PANEL
         } else {
