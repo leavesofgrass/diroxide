@@ -33,12 +33,15 @@ use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use diroxide_core::{Place, Timestamp};
+use diroxide_core::{Entry, EntryKind, Place, Timestamp};
+use diroxide_search::SearchHit;
 use diroxide_vfs::{
     LocalPlace, OpContext, PlaceRole, PurgeCheck, Registry, TrashBin, TrashId, TrashedItem,
     VfsError, VolumeKind,
 };
 
+use crate::AppEvent;
+use crate::panel::place_leaf;
 use crate::runtime::{Launcher, OpenWithPrograms, Opener, Program, Runtime, SecurityDialog};
 use crate::typing::OpenWithRows;
 
@@ -49,6 +52,21 @@ pub fn mounts(places: impl IntoIterator<Item = Place>) -> Vec<LocalPlace> {
         .into_iter()
         .map(|place| LocalPlace::new(place, PlaceRole::Mount, VolumeKind::Removable))
         .collect()
+}
+
+/// The event a running search sends when it found the files at `places`
+/// (lane RP5): a screen's test plays the walk with it, since the search's
+/// own types are not the screens' to name. Nothing is read; each file has
+/// its name alone, with no size and no time.
+pub fn search_found(search: u64, places: impl IntoIterator<Item = Place>) -> AppEvent {
+    let hits = places
+        .into_iter()
+        .map(|place| {
+            let entry = Entry::new(place_leaf(&place), EntryKind::File);
+            SearchHit::new(place, entry)
+        })
+        .collect();
+    AppEvent::SearchFound { search, hits }
 }
 
 /// A runtime over `registry` with its four doors to the system closed:
