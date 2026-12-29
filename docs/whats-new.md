@@ -2,6 +2,50 @@
 
 This page says in plain words what each alpha added. [The changelog](../CHANGELOG.md) has the full list, by area, and [known limits](known-limits.md) says what is still missing.
 
+## Alpha 7
+
+What alpha 7 added, released on Monday, December 28, 2026: search inside archives made whole, files added to a zip, the trash, the volumes and the search results as lists inside a panel, the folder tree as the system's tree on Windows, and repairs. The owner's listening check of alpha 7 has not been done: nothing in this section has been heard on a screen reader or read on a Braille display.
+
+### Search inside archives
+
+- A result inside an archive says so right after its name: "notes.txt, in zip course.zip, week1, in work, 4.0 KB". `diro search` prints the same rows.
+- The search says what it could not search, and why: locked archives, archives that need 7-Zip, archives too deep to enter, and files too large to read. A locked archive never interrupts a search.
+- Search locked archives, a new command in the Search menu, asks for the password of each locked archive the last search skipped, and adds what it finds to the same results.
+- Enter on a result that is a file inside an archive opens it in the viewer. Copy on results inside one archive unpacks them into the other panel's folder.
+- The option stays off until you turn it on. [Search](search.md) has the guide.
+
+### Adding files to a zip
+
+- Copy, Move, Copy to, Move to and Paste add files and folders to a zip. Before, each was refused.
+- The question always comes, and starts on No. Every name that is taken is asked before anything is written: Skip, Replace, Keep both, or one answer for all.
+- The zip is written again beside the old one and tested before it takes the old one's place. The old one goes to the trash, so Undo brings it back. A cancel or a failure leaves the zip as it was.
+- A Move removes its sources only after the new zip is tested and in place, to the trash where there is one.
+- `diro archive add` does the same from a shell. It says its plan and asks first, with `--yes` for scripts and `--move` to remove the items afterward.
+- A 7z, a tar and an archive read through 7-Zip are still never changed. [Archives](archives.md) has the guide.
+
+### Lists inside a panel
+
+- Trash in this panel, Volumes in this panel and Results in this panel show their list inside the active panel, over its folder. The dialogs stay as they were. The commands are in the menus and the palette, and have no keys of their own.
+- In the trash list, Enter offers Restore, Delete for good and Empty the trash, with the trash browser's own questions.
+- In the volumes list, each row says its state first, and Enter offers the actions of the Volumes list.
+- In the results list, rows join as they are found. F2 pauses the search and Escape stops it. F5 copies, F6 moves, and F8 or Delete moves to the trash: the marked results, or the focused one.
+- The files are checked before a job on results. One that is gone stops the whole job, and one that changed since it was listed is named first: "Changed since listed: notes.txt. Press again to go on."
+- The folder beneath a list is not touched. Undo and the quick view are refused over a list, in words: "Undo is not run over a list. Leave it first." and "No quick view over a list."
+- [Panels](panels.md) and [Search](search.md) have the guides.
+
+### The folder tree as the system's tree, on Windows
+
+- With the setting "Folder tree read as" (`tree.roles`) at `tree`, a screen reader on Windows gets the system's tree and tree items, with the level, the place among siblings and whether a folder is open as values. The default stays `list`. No screen reader has been run on the tree yet.
+- On Linux and macOS the list stays, and one line says so once: "Folder tree: a list on this system." [The folder tree](folder-tree.md) has the guide.
+
+### Repairs
+
+- A command chosen in the palette or a menu over a results list acts on the results, as its key does. Before, it closed the results and ran on the panel beneath.
+- A job into a folder that a plugin's list covers always asks first, and names the folder.
+- Delete, Rename and Make folder inside a zip keep each file as it was, locked or plain.
+- A rare freeze on Windows, when a panel left a folder at the same instant another part of the program opened one, is repaired.
+- With `DIRO_NO_START` set to `1`, diroxide starts no program and opens nothing through the system. Test runs in the repository set it.
+
 ## Alpha 6
 
 What alpha 6 added, released on Wednesday, December 16, 2026: saved tasks, scripts saved from a plan, the folder tree in the terminal and in the window, extended attributes, music tags, rename by a file's details, duplicates replaced by links or deleted for good, new disk images, GitHub commands, phones over USB, and the follow-ups to alpha 5. The owner's own check of alpha 6 passed on Friday, December 11, 2026. No real phone, no real GitHub account and no real scheduler took part in the checks.

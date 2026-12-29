@@ -2,9 +2,9 @@
 
 Notable changes to diroxide, newest first. Agents write under a scratch heading with their id; the orchestrator regroups the entries by area before each alpha. Versions follow the alpha series in the plan; nothing is released until the owner says so.
 
-## Unreleased: alpha 7
+## 0.1.0-alpha.7
 
-Alpha 7 follows alpha 6 and is in the making, on the branch `alpha7`. This section was opened on Friday, December 18, 2026 with the work merged since alpha 6's tag, and the lanes still to come add their entries. What else alpha 7 holds is not decided yet. Nothing is released until the owner says so.
+Alpha 7 follows alpha 6 and was released on Monday, December 28, 2026: search inside archives, files added to a zip, the trash, the volumes and the search results as lists inside a panel, the folder tree as the system's tree on Windows, and repairs around lists, archives and tests.
 
 ### Search inside archives
 
